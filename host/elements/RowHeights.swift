@@ -172,6 +172,7 @@ extension NSScrollView {
         needsLayout = true
         needsDisplay = true
         tile()
+        layoutSubtreeIfNeeded()
     }
 
     func paintBackground(_ word: String?) {

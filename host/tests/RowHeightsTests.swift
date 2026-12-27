@@ -472,7 +472,7 @@ enum RowHeightsTests {
                 if row == 108 { continue }
                 batch += AlertTests.elem("ui-box", row + 100, in: row) + AlertTests.attr("height", "fixed:100", at: row + 100)
             }
-            batch += AlertTests.elem(kind, 20, in: 108) + AlertTests.attr("height", "fixed:200", at: 20)
+            batch += AlertTests.elem(kind, 20, in: 108) + AlertTests.attr("width", "fixed:200", at: 20) + AlertTests.attr("height", "fixed:200", at: 20)
             for row: UInt32 in 1000..<1050 {
                 batch += AlertTests.elem(kind == "ui-list" ? "ui-row" : "ui-outline-row", row, in: 20)
                 if kind != "ui-list" { batch += AlertTests.attr("depth", "0", at: row) + AlertTests.attr("disclosure", "leaf", at: row) }
