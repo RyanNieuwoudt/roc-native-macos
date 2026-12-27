@@ -289,14 +289,18 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
     /// keyboard stays where it was.
     @discardableResult func find() -> Bool {
         guard canFind, let owner else { return false }
-        if !isShown { owner.window.toggleToolbarShown(nil) }
+        let wasShown = isShown
+        if !wasShown { owner.window.toggleToolbarShown(nil) }
         // AppKit can leave a new item outside the title bar until its next layout.
         owner.window.layoutIfNeeded()
         if searchField?.window == nil {
             owner.window.toolbar?.validateVisibleItems()
             owner.window.displayIfNeeded()
         }
-        guard let field = searchField, let window = field.window, window === owner.window || window.canBecomeKey else { return false }
+        guard let field = searchField, let window = field.window, window === owner.window || window.canBecomeKey else {
+            if !wasShown, isShown { owner.window.toggleToolbarShown(nil) }
+            return false
+        }
         let before = KeptFocus(in: owner.window), key = NSApp?.keyWindow, wasHidden = field.isHidden
         // A panel such as Colors can have the keyboard.
         if let key, key !== window { window.makeKey() }
@@ -314,6 +318,7 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             field.isHidden = wasHidden
             if let key, key !== window { key.makeKey() }
             before.show()
+            if !wasShown, isShown { owner.window.toggleToolbarShown(nil) }
             return false
         }
         if window !== owner.window { _ = owner.window.makeFirstResponder(nil) }
