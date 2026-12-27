@@ -961,9 +961,9 @@ enum WindowPanesTests {
             let width = { @MainActor in panes.splitViewItems[0].viewController.view.frame.width }
             let squeezed = 640 - 420 - margins(panes).sidebar
             for (window, sidebar) in [(700.0, 250.0), (640, squeezed), (900, 250), (500, 250), (1000, 250)] {
-                owner.dragCorner(to: NSSize(width: window, height: owner.usableContentSize.height))
+                let stopped = owner.dragCorner(to: NSSize(width: window, height: owner.usableContentSize.height))
                 try check(width() == sidebar && owner.usableContentSize.width == window,
-                          "In a window of \(owner.usableContentSize.width) points the sidebar has \(width()), not \(sidebar).")
+                          "In a window of \(owner.usableContentSize.width) points (expected \(window)) the sidebar has \(width()), not \(sidebar). \(stopped ?? "") frame=\(owner.window.frame) screen=\(String(describing: owner.window.screen?.visibleFrame))")
             }
         }
     }

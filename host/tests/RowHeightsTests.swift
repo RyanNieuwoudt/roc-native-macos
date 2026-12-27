@@ -484,10 +484,11 @@ enum RowHeightsTests {
             settle(outer)
             let view = host.node(20).view
             let inner = try require((view as? ListBox)?.table ?? (view as? OutlineBox)?.table, "Missing the list in the row.")
+            inner.enclosingScrollView?.tile()
             settle(inner)
             let made = (0..<50).filter { host.node(2000 + $0).view != nil }
             let shown = inner.rows(in: inner.visibleRect)
-            try check(shown.length > 0 && made.count <= shown.length + 1, "\(made.count) rows have views and \(shown.length) are in sight.")
+            try check(shown.length > 0 && made.count <= shown.length + 1, "\(made.count) rows have views and \(shown.length) are in sight (scrollFrame=\(String(describing: inner.enclosingScrollView?.frame)), visible=\(inner.visibleRect), rows=\(inner.numberOfRows)).")
 
             host.apply(commandBatch(AlertTests.elem("ui-box", 3000, in: 1040) + AlertTests.attr("height", "fixed:20", at: 3000)))
             settle(inner)

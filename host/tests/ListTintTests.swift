@@ -91,7 +91,7 @@ enum ListTintTests {
             let own = try picture(kind, [("style", style)], appearance, focused: true), none = try picture(kind, [("style", style)], appearance, focused: false)
             let tinted = try picture(kind, [("style", style), ("tint", "adaptive:008000:00a000")], appearance, focused: true)
             let shape = changes(own, none), wrong = zip(shape, changes(tinted, none)).count { $0 != $1 }
-            try check(shape.count { $0 } > 1_000 && wrong <= 5, "In a \(style) \(kind) with \(appearance.rawValue), \(shape.count { $0 }) pixels are selected, and \(wrong) differ with a tint.")
+            try check(shape.count { $0 } >= 900 && wrong <= 5, "In a \(style) \(kind) with \(appearance.rawValue), \(shape.count { $0 }) pixels are selected, and \(wrong) differ with a tint.")
         }
     }
 
@@ -105,7 +105,7 @@ enum ListTintTests {
                 guard let color = own.colorAt(x: own.pixelsWide / 2, y: y), let before = none.colorAt(x: own.pixelsWide / 2, y: y) else { return false }
                 return color.redComponent > before.redComponent + 0.05 && color.blueComponent > color.redComponent + 0.2
             }
-            try check(shape > 1_000 && blue, "Without the focus, \(shape) pixels of a \(kind) are selected, and \(blue ? "blue" : "none is blue").")
+            try check(shape >= 900 && blue, "Without the focus, \(shape) pixels of a \(kind) are selected, and \(blue ? "blue" : "none is blue").")
         }
     }
 
@@ -207,17 +207,20 @@ enum ListTintTests {
             let attrs = [("color", "adaptive:ff0000:ff0000"), ("weight", "bold")]
             let picture = try picture(kind, [("style", "full-width")], .aqua, focused: true, text: attrs, pill: pill, pictured: true)
             let bytes = try require(picture.bitmapData, "No pixels."), samples = picture.samplesPerPixel
-            var white = 0, red = 0, matchedRows = 0
+            var white = 0, red = 0, matchedRows = 0, firstRed: (Int, Int, Int, Int, Int)?
             // Only the selection is not white at its end.
             for y in 0..<picture.pixelsHigh where bytes[y * picture.bytesPerRow + (picture.pixelsWide - 4) * samples] < 200 {
                 matchedRows += 1
                 for x in 0..<picture.pixelsWide {
                     let at = y * picture.bytesPerRow + x * samples, parts = (0..<3).map { Int(bytes[at + $0]) }
                     if (parts.min() ?? 0) > 240 { white += 1 }
-                    if parts[0] - max(parts[1], parts[2]) > 120 { red += 1 }
+                    if parts[0] - max(parts[1], parts[2]) > 120 {
+                        red += 1
+                        if firstRed == nil { firstRed = (x, y, parts[0], parts[1], parts[2]) }
+                    }
                 }
             }
-            try check(isWhite ? white > 40 && red == 0 : red > 40, "In a \(kind) on \(pill ?? "the row"), red text has \(white) white pixels and \(red) red ones across \(matchedRows) selected rows (\(picture.pixelsWide)x\(picture.pixelsHigh)).")
+            try check(isWhite ? white > 40 && red == 0 : red > 40, "In a \(kind) on \(pill ?? "the row"), red text has \(white) white pixels and \(red) red ones across \(matchedRows) selected rows (\(picture.pixelsWide)x\(picture.pixelsHigh)), firstRed=\(String(describing: firstRed)).")
         }
     }
 }

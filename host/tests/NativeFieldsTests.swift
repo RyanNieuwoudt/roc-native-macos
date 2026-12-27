@@ -163,7 +163,7 @@ enum NativeFieldsTests {
                 let usual = try shown()
                 host.setAttr(host.node(1), "enabled", "false")
                 let share = try shown() / usual
-                try check(usual > 0.6 && abs(share - ButtonFace.disabledOpacity) < 0.08, "A disabled \(kind) shows \(share) of its text, of which \(usual) shows else.")
+                try check(usual > 0.6 && abs(share - ButtonFace.disabledOpacity) < 0.08, "A disabled \(kind) shows \(share) of its text, of which \(usual) shows else (frame=\(field.frame), insets=\(field.alignmentRectInsets), textColor=\(String(describing: (field as? NSTextField)?.textColor))).")
                 host.setAttr(host.node(1), "enabled", "true")
                 try check(try shown() == usual, "The text of a \(kind) stays faint.")
             }

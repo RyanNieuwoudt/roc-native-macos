@@ -417,8 +417,11 @@ enum ToolbarItemsModelTests {
                 let toolbarShown = run.host.primaryWindow.toolbar.isShown
                 let isFindingNow = run.isFinding
                 let window = run.host.primaryWindow.window
+                let searchInfo = (run.host.primaryWindow.toolbar.node?.children.first { $0.name == ToolbarDelegate.searchName }?.view as? NSSearchField).map {
+                    "field(inWin=\($0.window === window),hidden=\($0.isHidden),editable=\($0.isEditable),enabled=\($0.isEnabled),frame=\($0.frame))"
+                } ?? "field=nil"
                 try check(isFindingNow == finding && toolbarShown == !hidden,
-                          "The search field has the wrong focus at step \(step) (\(action)): find()=\(String(describing: findResult)), toolbar.isShown=\(toolbarShown) (expected \(!hidden)), run.isFinding=\(isFindingNow) (expected \(finding)), window.isVisible=\(window.isVisible), firstResponder=\(String(describing: window.firstResponder)).")
+                          "The search field has the wrong focus at step \(step) (\(action)): find()=\(String(describing: findResult)), toolbar.isShown=\(toolbarShown) (expected \(!hidden)), run.isFinding=\(isFindingNow) (expected \(finding)), window.isVisible=\(window.isVisible), isKey=\(window.isKeyWindow), firstResponder=\(String(describing: window.firstResponder)), \(searchInfo).")
             }
             try walk.requireAll(["find", "find while hidden", "insert", "move", "remove", "press", "press a removed item", "press while hidden",
                                  "press under a sheet", "press a disabled item"])

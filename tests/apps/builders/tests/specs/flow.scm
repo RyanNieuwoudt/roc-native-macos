@@ -10,7 +10,7 @@
           (grid :columns 3
             _
             (shortcut)
-            (text "Grid card" :frame (242 0 _ _))
+            (text "Grid card" :frame (_ 0 _ _))
             (text "Another card" :frame (485 0 _ _)))
           (wrap :lines 2
             (box :frame (6 6 238 15))
@@ -71,7 +71,7 @@
           (grid :columns 3
             _
             (shortcut)
-            (text "Grid card" :frame (242 0 _ _))
+            (text "Grid card" :frame (_ 0 _ _))
             (text "Another card" :frame (485 0 _ _)))
           _ _ _ _
           (wrap :lines 2

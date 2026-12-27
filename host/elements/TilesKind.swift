@@ -30,6 +30,8 @@ final class TilesKind: ElementHandler, ElementKind {
         switch name {
         case "border":
             box.showBorder(value)
+            box.contentView.needsDisplay = true
+            box.collection.collectionViewLayout?.invalidateLayout()
             box.collection.needsLayout = true
             box.collection.needsDisplay = true
         case "background":

@@ -12,28 +12,30 @@ struct BareRoom {
 
     static let none = BareRoom(top: 0, leading: 0, bottom: 0, line: 0)
 
-    @MainActor private static var comboRooms: [NSControl.ControlSize.RawValue: BareRoom] = [:]
-    @MainActor private static var tokenRooms: [NSControl.ControlSize.RawValue: BareRoom] = [:]
+    @MainActor private static var comboRooms: [Int: BareRoom] = [:]
+    @MainActor private static var tokenRooms: [Int: BareRoom] = [:]
 
     @MainActor
     static func comboBox(_ size: NSControl.ControlSize) -> BareRoom {
-        if let cached = comboRooms[size.rawValue] { return cached }
+        let key = Int(size.rawValue)
+        if let cached = comboRooms[key] { return cached }
         let combo = NSComboBox()
         combo.isButtonBordered = false
         combo.stringValue = "HHHH"
         let room = measure(combo, size)
-        comboRooms[size.rawValue] = room
+        comboRooms[key] = room
         return room
     }
 
     @MainActor
     static func tokenField(_ size: NSControl.ControlSize) -> BareRoom {
-        if let cached = tokenRooms[size.rawValue] { return cached }
+        let key = Int(size.rawValue)
+        if let cached = tokenRooms[key] { return cached }
         let tokens = NSTokenField()
         tokens.tokenStyle = .plainSquared
         tokens.objectValue = ["HHHH"]
         let room = measure(tokens, size)
-        tokenRooms[size.rawValue] = room
+        tokenRooms[key] = room
         return room
     }
 
@@ -73,16 +75,23 @@ struct BareRoom {
         let scale: CGFloat = 2
         let wide = Int((part.width * scale).rounded(.up))
         let high = Int((part.height * scale).rounded(.up))
-        guard wide > 0, high > 0,
-              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: wide, pixelsHigh: high,
-                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        guard wide > 0, high > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = ctx.data
         else { return nil }
-        rep.size = part.size
-        view.cacheDisplay(in: part, to: rep)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: 0, y: CGFloat(high) / scale)
+        ctx.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        view.displayIgnoringOpacity(part, in: NSGraphicsContext.current!)
+        NSGraphicsContext.restoreGraphicsState()
+        let pixels = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: wide * high * 4)
         var (left, right, top, bottom) = (wide, -1, high, -1)
         for y in 0..<high {
-            for x in 0..<wide where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.3 {
+            let row = y * wide * 4
+            for x in 0..<wide where pixels[row + x * 4 + 3] > 76 {
                 left = min(left, x)
                 right = max(right, x)
                 top = min(top, y)

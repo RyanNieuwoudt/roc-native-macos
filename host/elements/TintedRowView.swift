@@ -74,7 +74,8 @@ final class TintedRowView: NSTableRowView {
         guard !isSelected, !isNextRowSelected else { return }
         let leading = separatorLeading(in: table)
         let lineRect = NSRect(x: leading, y: bounds.maxY - 1, width: max(0, bounds.width - leading), height: 1)
-        guard lineRect.intersects(dirtyRect) else { return }
+        guard lineRect.maxY > dirtyRect.minY, lineRect.minY < dirtyRect.maxY,
+              lineRect.maxX > dirtyRect.minX, lineRect.minX < dirtyRect.maxX else { return }
         if table.gridStyleMask.contains(.dashedHorizontalGridLineMask) {
             let path = NSBezierPath()
             path.setLineDash([2, 2], count: 2, phase: 0)
@@ -86,7 +87,7 @@ final class TintedRowView: NSTableRowView {
             path.stroke()
         } else {
             table.gridColor.setFill()
-            lineRect.fill()
+            NSBezierPath.fill(lineRect)
         }
     }
 
