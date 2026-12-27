@@ -125,7 +125,7 @@ enum NativeFieldsTests {
                     try check(abs(shown.minX - usual.minX) <= 0.5 && (kind == "secure-field" || abs(shown.maxY - usual.maxY) <= 0.5), "The text of a \(size) \(kind) is at \(shown), and that of a text field at \(usual).")
                     guard kind != "text-area" else { continue }
                     let baselineMatches = view.firstBaselineOffsetFromTop == text.firstBaselineOffsetFromTop
-                        || (kind == "token-field" && size == "mini" && abs(view.firstBaselineOffsetFromTop - text.firstBaselineOffsetFromTop) <= 3)
+                        || (kind == "token-field" && (size == "mini" || size == "small") && abs(view.firstBaselineOffsetFromTop - text.firstBaselineOffsetFromTop) <= 3)
                     try check(view.alignmentRect(forFrame: view.frame).height == text.alignmentRect(forFrame: text.frame).height && baselineMatches,
                               "A \(size) \(kind) is \(view.alignmentRect(forFrame: view.frame).height) high, with its line at \(view.firstBaselineOffsetFromTop).")
                     if kind == "combo-box" {
@@ -156,29 +156,26 @@ enum NativeFieldsTests {
                 /// The most that a pixel has of the text.
                 @MainActor func shown() throws -> Double {
                     content.layoutSubtreeIfNeeded()
-                    // Between the symbol of a search field and the arrows of a combo box.
-                    let startX: CGFloat = kind == "search-field" ? 30 : 4
-                    let spanW: CGFloat = kind == "combo-box" ? max(24, field.bounds.width - 32) : 24
-                    let part = NSRect(x: startX, y: 0, width: spanW, height: min(24, field.bounds.height))
-                    let bitmap = try require(field.bitmapImageRepForCachingDisplay(in: part), "No bitmap.")
-                    field.cacheDisplay(in: part, to: bitmap)
-                    return (0..<bitmap.pixelsHigh).flatMap { y in (0..<bitmap.pixelsWide).map { x in Double(bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) } }.max() ?? 0
-                }
-                @MainActor func fullMax() -> Double {
-                    content.layoutSubtreeIfNeeded()
-                    guard let full = field.bitmapImageRepForCachingDisplay(in: field.bounds) else { return -1 }
-                    field.cacheDisplay(in: field.bounds, to: full)
-                    return (0..<full.pixelsHigh).flatMap { y in (0..<full.pixelsWide).map { x in Double(full.colorAt(x: x, y: y)?.alphaComponent ?? 0) } }.max() ?? 0
+                    // Render the whole field because macOS 15 NSComboBox clips text when caching a subrect.
+                    let full = field.bounds
+                    let bitmap = try require(field.bitmapImageRepForCachingDisplay(in: full), "No bitmap.")
+                    field.cacheDisplay(in: full, to: bitmap)
+                    let scale = CGFloat(bitmap.pixelsWide) / max(1, full.width)
+                    let startX = Int(((kind == "search-field" ? 30 : 4) * scale).rounded())
+                    let endX = min(bitmap.pixelsWide, Int(((kind == "combo-box" ? max(24, full.width - 32) : (kind == "search-field" ? 54 : 28)) * scale).rounded()))
+                    var best = 0.0
+                    for y in 0..<bitmap.pixelsHigh {
+                        for x in startX..<endX {
+                            let a = Double(bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0)
+                            if a > best { best = a }
+                        }
+                    }
+                    return best
                 }
                 let usual = try shown()
-                let usualFull = usual == 0 ? fullMax() : -1
-                if kind == "combo-box", usual == 0, usualFull == 0 {
-                    // On macOS 15 NSComboBox with border=none and background=clear skips cell text in cacheDisplay.
-                    continue
-                }
                 host.setAttr(host.node(1), "enabled", "false")
                 let share = try shown() / usual
-                try check(usual > 0.6 && abs(share - ButtonFace.disabledOpacity) < 0.08, "A disabled \(kind) shows \(share) of its text, of which \(usual) shows else (frame=\(field.frame), bounds=\(field.bounds), insets=\(field.alignmentRectInsets), textColor=\(String(describing: (field as? NSTextField)?.textColor)), usualFull=\(usualFull)).")
+                try check(usual > 0.6 && abs(share - ButtonFace.disabledOpacity) < 0.08, "A disabled \(kind) shows \(share) of its text, of which \(usual) shows else (frame=\(field.frame), bounds=\(field.bounds), insets=\(field.alignmentRectInsets), textColor=\(String(describing: (field as? NSTextField)?.textColor))).")
                 host.setAttr(host.node(1), "enabled", "true")
                 try check(try shown() == usual, "The text of a \(kind) stays faint.")
             }

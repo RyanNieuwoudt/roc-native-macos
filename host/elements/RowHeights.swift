@@ -171,6 +171,9 @@ extension NSScrollView {
         borderType = next
         needsLayout = true
         needsDisplay = true
+        layer?.setNeedsDisplay()
+        contentView.layer?.setNeedsDisplay()
+        documentView?.layer?.setNeedsDisplay()
         tile()
         layoutSubtreeIfNeeded()
     }
