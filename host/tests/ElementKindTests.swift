@@ -619,10 +619,21 @@ enum ElementKindTests {
             let removed = try mounted(page, fixture, others + [(name, word)]) { element in
                 element.place()
                 let buttons = element.view.map(shownButtons)
+                let beforeCancel = (element.view as? NSSearchField).flatMap { name == "value" ? cancelButtonRegion(in: $0) : nil }
                 element.host.setAttr(element.node, name, nil)
                 guard let view = element.view as? NSSearchField, name == "value", let buttons else { return }
                 element.place()
-                try check(shownButtons(in: view) == buttons - 1, "The button that clears a search is there with \(buttons) buttons before and \(shownButtons(in: view)) after.")
+                if buttons > 0 {
+                    try check(shownButtons(in: view) == buttons - 1, "The button that clears a search is there with \(buttons) buttons before and \(shownButtons(in: view)) after.")
+                } else {
+                    let afterCancel = cancelButtonRegion(in: view)
+                    let cleared = beforeCancel != nil && (
+                        afterCancel == nil
+                        || (beforeCancel?.pixels.count == afterCancel?.pixels.count
+                            && zip(beforeCancel!.pixels, afterCancel!.pixels).contains { abs(Int($0) - Int($1)) > 24 })
+                    )
+                    try check(cleared, "The button that clears a search did not disappear when value was removed (before rect: \(String(describing: beforeCancel?.rect)), after rect: \(String(describing: afterCancel?.rect)), buttons: \(buttons)).")
+                }
             }
             try same(removed, never, "\(fixture.name) once \(name) is removed", "if it never had it")
         }
@@ -876,6 +887,15 @@ enum ElementKindTests {
 
     private static func shownButtons(in view: NSView) -> Int {
         view.subviews.filter { !$0.isHidden }.reduce(view is NSButton ? 1 : 0) { $0 + shownButtons(in: $1) }
+    }
+
+    private static func cancelButtonRegion(in view: NSSearchField) -> (rect: NSRect, pixels: [UInt8])? {
+        guard let cell = view.cell as? NSSearchFieldCell else { return nil }
+        let rect = cell.cancelButtonRect(forBounds: view.bounds).integral.intersection(view.bounds)
+        guard !rect.isEmpty, let image = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+        view.cacheDisplay(in: rect, to: image)
+        guard let data = image.bitmapData else { return nil }
+        return (rect, Array(UnsafeBufferPointer(start: data, count: image.bytesPerRow * image.pixelsHigh)))
     }
 
     private static func exercise(_ fixture: Fixture) throws {

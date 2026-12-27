@@ -234,6 +234,7 @@ extension Host {
         switch view {
         case let level as NSLevelIndicator: size = level.controlSize
         case let progress as NSProgressIndicator: size = progress.controlSize
+        case let toggle as NSSwitch: size = toggle.controlSize
         case let button as InputButton where button.imagePosition == .imageOnly && button.target is CheckboxKind: size = button.controlSize
         default: return nil
         }
@@ -388,7 +389,13 @@ extension Host {
     static func applyFrame(_ item: LayoutItem) {
         guard let view = item.view as? NSView, view.superview != nil else { return }
         let frame = view.frame(forAlignmentRect: NSRect(x: item.frame.x, y: item.frame.y, width: item.frame.width, height: item.frame.height))
-        if view.frame != frame { view.frame = frame }
+        if view.frame != frame {
+            view.frame = frame
+            if !frame.isEmpty, let scroll = view as? NSScrollView, scroll.enclosingScrollView != nil,
+               (scroll as? RoomScrollView)?.onRoom == nil {
+                scroll.tile()
+            }
+        }
         // A control draws inside its own frame, and only its shadow outside.
         if item.overflow != nil || item.isWiderThanCell && !(view is NSControl) {
             if !view.clipsToBounds {

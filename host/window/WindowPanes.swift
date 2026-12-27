@@ -382,7 +382,12 @@ final class WindowPanes: NSSplitViewController {
             guard has(role), owner?.hasAttachedSheet == false else { return false }
             // AppKit's answer also titles the item, and a toolbar button would
             // draw that title over its icon.
-            if !(item is NSMenuItem) { return true }
+            if let menuItem = item as? NSMenuItem, let index = sides.firstIndex(where: { $0.role == role }) {
+                let isCollapsed = wanted[index] ?? sides[index].item.isCollapsed
+                let label = role == "sidebar" ? "Sidebar" : "Inspector"
+                menuItem.title = "\(isCollapsed ? "Show" : "Hide") \(label)"
+            }
+            return true
         }
         return super.validateUserInterfaceItem(item)
     }

@@ -68,6 +68,38 @@ final class TintedRowView: NSTableRowView {
         if visibleRect.isEmpty, (superview as? any RowTable)?.hasRowLines == true { pool?.waitForSight(self) }
     }
 
+    override func drawSeparator(in dirtyRect: NSRect) {
+        if #available(macOS 26, *) { return super.drawSeparator(in: dirtyRect) }
+        guard let table = superview as? any RowTable, table.hasRowLines else { return super.drawSeparator(in: dirtyRect) }
+        guard !isSelected, !isNextRowSelected else { return }
+        let leading = separatorLeading(in: table)
+        let lineRect = NSRect(x: leading, y: bounds.maxY - 1, width: max(0, bounds.width - leading), height: 1)
+        guard lineRect.intersects(dirtyRect) else { return }
+        if table.gridStyleMask.contains(.dashedHorizontalGridLineMask) {
+            let path = NSBezierPath()
+            path.setLineDash([2, 2], count: 2, phase: 0)
+            path.lineWidth = 1
+            let y = bounds.maxY - 0.5
+            path.move(to: NSPoint(x: leading, y: y))
+            path.line(to: NSPoint(x: bounds.maxX, y: y))
+            table.gridColor.setStroke()
+            path.stroke()
+        } else {
+            table.gridColor.setFill()
+            lineRect.fill()
+        }
+    }
+
+    private func separatorLeading(in table: any RowTable) -> CGFloat {
+        guard table.headerView == nil, table.effectiveStyle == .inset || table.effectiveStyle == .sourceList else { return 0 }
+        for subview in subviews {
+            if let cell = subview as? NSTableCellView, let field = cell.textField {
+                return max(0, field.convert(field.bounds, to: self).minX)
+            }
+        }
+        return 0
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current else { return super.drawSelection(in: dirtyRect) }
         let own = ownColor
@@ -78,8 +110,58 @@ final class TintedRowView: NSTableRowView {
         guard let own else { return super.drawSelection(in: dirtyRect) }
         context.saveGraphicsState()
         defer { context.restoreGraphicsState() }
-        context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+        if #available(macOS 26, *) {
+            context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+            super.drawSelection(in: dirtyRect)
+            context.compositingOperation = .sourceIn
+            context.cgContext.setFillColor(own.cgColor)
+            context.cgContext.fill(bounds)
+            context.cgContext.endTransparencyLayer()
+            return
+        }
+        // On macOS 15 dark mode `super.drawSelection` can be translucent, which attenuates `own`'s alpha via `.sourceIn`.
+        // Capture its silhouette into an offscreen bitmap and normalize peak alpha to 255 before tinting.
+        let scale = max(1, window?.backingScaleFactor ?? 1)
+        let wide = Int((bounds.width * scale).rounded(.up)), high = Int((bounds.height * scale).rounded(.up))
+        guard wide > 0, high > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let mask = CGContext(data: nil, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4,
+                                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = mask.data else {
+            context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+            super.drawSelection(in: dirtyRect)
+            context.compositingOperation = .sourceIn
+            context.cgContext.setFillColor(own.cgColor)
+            context.cgContext.fill(bounds)
+            context.cgContext.endTransparencyLayer()
+            return
+        }
+        mask.scaleBy(x: scale, y: scale)
+        if isFlipped {
+            mask.translateBy(x: 0, y: CGFloat(high) / scale)
+            mask.scaleBy(x: 1, y: -1)
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: mask, flipped: isFlipped)
         super.drawSelection(in: dirtyRect)
+        NSGraphicsContext.restoreGraphicsState()
+        let pixels = UnsafeMutableBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: wide * high * 4)
+        var peak: UInt8 = 0
+        for at in stride(from: 3, to: pixels.count, by: 4) where pixels[at] > peak { peak = pixels[at] }
+        guard peak > 0 else { return }
+        if peak < 255 {
+            let factor = 255.0 / Double(peak)
+            for at in stride(from: 3, to: pixels.count, by: 4) where pixels[at] > 0 {
+                let alpha = UInt8(min(255, (Double(pixels[at]) * factor).rounded()))
+                pixels[at - 3] = alpha
+                pixels[at - 2] = alpha
+                pixels[at - 1] = alpha
+                pixels[at] = alpha
+            }
+        }
+        guard let image = mask.makeImage() else { return }
+        let size = NSSize(width: CGFloat(wide) / scale, height: CGFloat(high) / scale)
+        context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+        NSImage(cgImage: image, size: size).draw(in: NSRect(origin: bounds.origin, size: size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         context.compositingOperation = .sourceIn
         context.cgContext.setFillColor(own.cgColor)
         context.cgContext.fill(bounds)
@@ -88,7 +170,12 @@ final class TintedRowView: NSTableRowView {
 
     /// The colour of the selection, or nil for AppKit's.
     private var ownColor: NSColor? {
-        guard isEmphasized else { return tint != nil || hasGround ? Self.quiet : nil }
+        guard isEmphasized else {
+            guard tint != nil || hasGround else { return nil }
+            var resolved = NSColor.clear
+            effectiveAppearance.performAsCurrentDrawingAppearance { resolved = Self.quiet }
+            return resolved
+        }
         let contrast: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 7 : 4.5
         return tint.map { Self.shade(of: $0, in: effectiveAppearance, contrast: contrast) }
     }

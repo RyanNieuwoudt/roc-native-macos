@@ -223,6 +223,8 @@ enum DatePickerModelTests {
             batch += AlertTests.elem("ui-button", 21, in: 0) + InputOrderTests.listen("click", at: 21)
             host.apply(batch)
             let picker = try require(host.node(20).view as? CivilPicker, "Missing picker."), window = host.primaryWindow.window
+            picker.locale = Locale(identifier: "en_GB")
+            picker.calendar = Calendar(identifier: .gregorian)
             window.orderFrontRegardless()
             defer { window.orderOut(nil) }
             try check(window.makeFirstResponder(picker), "The picker took no focus.")

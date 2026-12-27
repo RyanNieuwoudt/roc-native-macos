@@ -30,10 +30,13 @@ enum ListTintTests {
     }
 
     /// A picture of four rows. The second is selected, and the third too for `both`, which only a list can do.
-    private static func picture(_ kind: String, _ attrs: [(String, String)], _ appearance: NSAppearance.Name, focused: Bool, selected: Bool = true, both: Bool = false, text: [(String, String)]? = nil, pill: String? = nil) throws -> NSBitmapImageRep {
+    private static func picture(_ kind: String, _ attrs: [(String, String)], _ appearance: NSAppearance.Name, focused: Bool, selected: Bool = true, both: Bool = false, text: [(String, String)]? = nil, pill: String? = nil, pictured: Bool = false) throws -> NSBitmapImageRep {
         var result: NSBitmapImageRep?
         try AlertTests.withHost { host in
             host.primaryWindow.window.appearance = NSAppearance(named: appearance)
+            let window = host.primaryWindow.window as? HostWindow
+            if pictured { window?.pictured = (focused, focused) }
+            defer { if pictured { window?.pictured = nil } }
             var batch: [UInt8] = [0] + AlertTests.elem(kind, 1, in: 0)
             for (name, value) in [("width", "fixed:200"), ("height", "fixed:140"), ("border", "none")] + (both ? [("selection", "many")] : []) + attrs { batch += AlertTests.attr(name, value, at: 1) }
             for index in 0..<4 {
@@ -202,18 +205,19 @@ enum ListTintTests {
         for (kind, pill, isWhite) in [("ui-list", nil, true), ("ui-outline", nil, true), ("ui-list", "clear", true), ("ui-list", "adaptive:ffff00:ffff00", false),
                                       ("ui-list", "gradient:to-bottom:adaptive:ffff00:ffff00,adaptive:ffffa0:ffffa0", false)] as [(String, String?, Bool)] {
             let attrs = [("color", "adaptive:ff0000:ff0000"), ("weight", "bold")]
-            let picture = try picture(kind, [("style", "full-width")], .aqua, focused: true, text: attrs, pill: pill)
+            let picture = try picture(kind, [("style", "full-width")], .aqua, focused: true, text: attrs, pill: pill, pictured: true)
             let bytes = try require(picture.bitmapData, "No pixels."), samples = picture.samplesPerPixel
-            var white = 0, red = 0
+            var white = 0, red = 0, matchedRows = 0
             // Only the selection is not white at its end.
             for y in 0..<picture.pixelsHigh where bytes[y * picture.bytesPerRow + (picture.pixelsWide - 4) * samples] < 200 {
+                matchedRows += 1
                 for x in 0..<picture.pixelsWide {
                     let at = y * picture.bytesPerRow + x * samples, parts = (0..<3).map { Int(bytes[at + $0]) }
                     if (parts.min() ?? 0) > 240 { white += 1 }
                     if parts[0] - max(parts[1], parts[2]) > 120 { red += 1 }
                 }
             }
-            try check(isWhite ? white > 40 && red == 0 : red > 40, "In a \(kind) on \(pill ?? "the row"), red text has \(white) white pixels and \(red) red ones.")
+            try check(isWhite ? white > 40 && red == 0 : red > 40, "In a \(kind) on \(pill ?? "the row"), red text has \(white) white pixels and \(red) red ones across \(matchedRows) selected rows (\(picture.pixelsWide)x\(picture.pixelsHigh)).")
         }
     }
 }

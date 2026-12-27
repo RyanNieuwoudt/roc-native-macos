@@ -607,7 +607,7 @@ enum WindowPanesTests {
     }
 
     private static func toolbarButtonIsDimmedWithoutItsPane() throws {
-        try withPanes(remember: "button") { host, owner, _ in
+        try withMenuBar(remember: "button") { host, owner, _, _ in
             var batch: [UInt8] = [0]
             batch += AlertTests.elem("ui-toolbar", 80, in: 3)
             batch += AlertTests.elem("ui-toolbar-toggle-sidebar", 81, in: 80)

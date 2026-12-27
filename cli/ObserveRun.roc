@@ -50,7 +50,7 @@ ObserveRun := [].{
 			".read ${Observe.queries_dir}/checks.sql",
 			".read ${Observe.queries_dir}/findings.sql",
 		]
-		args = ["-batch", "-bail", "-readonly", "-noheader", "-tabs"].concat(Observe.targets_args).append(Observe.file_arg(capture)).concat(Judge.asked_apart(asked))
+		args = ["-batch", "-bail", "-readonly", "-noheader", "-list", "-separator", "\t"].concat(Observe.targets_args).append(Observe.file_arg(capture)).concat(Judge.asked_apart(asked))
 		answered = match run_sqlite!(Cmd.new("sqlite3").args(args.map(OsStr.from_str)), "findings") {
 			Ok(output) => Judge.answers(Str.from_utf8_lossy(output.stdout_bytes))
 			Err(problem) => {
@@ -113,7 +113,7 @@ ObserveRun := [].{
 		reading = Growth({ medium, large })
 		write_queries!([])?
 		verify_capture!(small, reading)?
-		args = ["-batch", "-bail", "-readonly", "-noheader", "-tabs"].concat(Observe.setup_args(reading)).concat([Observe.file_arg(small), ".read ${Observe.queries_dir}/growth.sql"])
+		args = ["-batch", "-bail", "-readonly", "-noheader", "-list", "-separator", "\t"].concat(Observe.setup_args(reading)).concat([Observe.file_arg(small), ".read ${Observe.queries_dir}/growth.sql"])
 		output = run_sqlite!(Cmd.new("sqlite3").args(args.map(OsStr.from_str)), "growth")?
 		rows = Str.from_utf8_lossy(output.stdout_bytes).split_on("\n").drop_if(Str.is_empty)
 		Ok({ problems: rows.keep_oks(|row| SpecFile.growth_problem(spec, row)), loose: rows.keep_oks(SpecFile.loose_limit) })

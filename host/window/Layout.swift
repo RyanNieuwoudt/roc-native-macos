@@ -200,6 +200,9 @@ extension Host {
         }
         showWindows(showing)
         if !turnQueue.retired, !lifecycle.leaving {
+            for owner in showing where owner.host === self && owner.isPresented {
+                owner.syncPopovers(measure: false)
+            }
             for window in windows { window.syncSheets(using: self) }
             for window in windows { window.syncAlerts(using: self) }
         }

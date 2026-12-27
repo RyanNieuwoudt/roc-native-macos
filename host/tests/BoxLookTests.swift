@@ -160,7 +160,7 @@ enum BoxLookTests {
                 // Each side has its own colour, also beside another side in a corner.
                 set(host, "border", "sides:4 4 4 4:adaptive:ff0000:ff0000,adaptive:00ff00:00ff00,adaptive:0000ff:0000ff,adaptive:000000:000000")
                 let each = try picture(host)
-                let (top, leading, bottom, trailing) = try (each(box, 118, 1), each(box, 1, 2), each(box, 2, 79), each(box, 119, 78))
+                let (top, leading, bottom, trailing) = try (each(box, 117, 1), each(box, 1, 2), each(box, 2, 79), each(box, 119, 78))
                 try check(top.red > 0.8 && top.blue < 0.5 && leading.green > 0.8 && bottom.blue > 0.8 && trailing.red < 0.3 && trailing.blue < 0.3,
                           "The sides have the colours \(top), \(leading), \(bottom) and \(trailing).")
                 let middle4 = try each(box, 60, 40)

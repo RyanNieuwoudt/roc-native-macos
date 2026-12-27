@@ -20,10 +20,13 @@ extension WindowHost {
         if window.isMiniaturized {
             let delegate = window.delegate
             window.delegate = nil
+            let wasSelected = window.tabGroup?.selectedWindow === window
             let others = window.tabGroup?.windows.filter { $0 !== window } ?? []
             window.close()
             // AppKit takes the tabs beside it out of the Dock.
-            if let shown = others.first(where: { !$0.isMiniaturized && ($0.tabGroup?.selectedWindow ?? $0) === $0 }) { shown.miniaturize(nil) }
+            let target = others.first(where: { !$0.isMiniaturized && ($0.tabGroup?.selectedWindow ?? $0) === $0 })
+                ?? (wasSelected ? others.first(where: { !$0.isMiniaturized }) : nil)
+            if let shown = target { shown.miniaturize(nil) }
             window.delegate = delegate
         } else {
             window.orderOut(nil)

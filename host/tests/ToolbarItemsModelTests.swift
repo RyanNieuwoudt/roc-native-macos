@@ -354,46 +354,58 @@ enum ToolbarItemsModelTests {
             var hidden = false
             var sheet = false, finding = false
             var walk = Coverage()
-            for _ in 0..<400 {
+            for step in 0..<400 {
                 let id = pick(childCount)
                 let offset = pick(order.count + 1)
                 let before = offset < order.count ? order[offset] : -1
                 run.clearOutput()
-                switch pick(8) {
+                let choice = pick(8)
+                var action = "noop(\(choice))"
+                var findResult: Bool?
+                switch choice {
                 case 0 where !order.contains(id):
+                    action = "insert(\(id), before: \(before))"
                     try run.insertChild(id, before: before)
                     order.insert(id, at: offset)
                     walk.reach("insert")
                 case 1 where order.contains(id) && id != before:
+                    action = "move(\(id), before: \(before))"
                     try run.moveChild(id, before: before)
                     order.removeAll { $0 == id }
                     order.insert(id, at: order.firstIndex(of: before) ?? order.count)
                     walk.reach("move")
                 case 2 where order.contains(id):
+                    action = "remove(\(id))"
                     try run.removeChild(id)
                     order.removeAll { $0 == id }
                     disabled.remove(id)
                     if id == searchChild { finding = false }
                     walk.reach("remove")
                 case 3:
+                    action = "toggleShown"
                     try run.sendToggle()
                     hidden.toggle()
                     finding = false
                 case 4:
+                    action = "toggleSheet"
                     run.toggleSheet()
                     sheet.toggle()
                 case 6:
-                    run.find()
+                    action = "find"
+                    findResult = run.host.primaryWindow.toolbar.find()
                     if order.contains(searchChild), !sheet {
                         walk.reach(hidden ? "find while hidden" : "find")
                         (hidden, finding) = (false, true)
                     }
                 case 5 where id < keyCount && order.contains(id):
+                    action = "setEnabled(\(id))"
                     try run.setEnabled(id)
                     if !disabled.insert(id).inserted { disabled.remove(id) }
                 default:
                     if run.held[id] != nil {
-                        try run.press(id, fromOverflow: pick(2) == 0)
+                        let overflow = pick(2) == 0
+                        action = "press(\(id), overflow: \(overflow))"
+                        try run.press(id, fromOverflow: overflow)
                         let allowed = order.contains(id) && !hidden && !sheet && !disabled.contains(id)
                         walk.reach(allowed ? "press" : !order.contains(id) ? "press a removed item" : hidden ? "press while hidden"
                                    : sheet ? "press under a sheet" : "press a disabled item")
@@ -402,7 +414,11 @@ enum ToolbarItemsModelTests {
                 }
                 let expected = order.map { $0 < keyCount ? $0 : $0 == searchChild ? -3 : $0.isMultiple(of: 2) ? -1 : -2 }
                 try check(run.identifiers == expected, "The native item order differs from the engine order.")
-                try check(run.isFinding == finding && run.host.primaryWindow.toolbar.isShown == !hidden, "The search field has the wrong focus.")
+                let toolbarShown = run.host.primaryWindow.toolbar.isShown
+                let isFindingNow = run.isFinding
+                let window = run.host.primaryWindow.window
+                try check(isFindingNow == finding && toolbarShown == !hidden,
+                          "The search field has the wrong focus at step \(step) (\(action)): find()=\(String(describing: findResult)), toolbar.isShown=\(toolbarShown) (expected \(!hidden)), run.isFinding=\(isFindingNow) (expected \(finding)), window.isVisible=\(window.isVisible), firstResponder=\(String(describing: window.firstResponder)).")
             }
             try walk.requireAll(["find", "find while hidden", "insert", "move", "remove", "press", "press a removed item", "press while hidden",
                                  "press under a sheet", "press a disabled item"])

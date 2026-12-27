@@ -752,7 +752,9 @@ enum RowWindowModelTests {
             batch += listener("window", at: 10, handler: 40, kind: 1)
         }
         host.apply(batch)
-        return try require(host.node(10).view as? TilesBox, "Missing native tiles.")
+        let box = try require(host.node(10).view as? TilesBox, "Missing native tiles.")
+        box.scrollerStyle = .overlay
+        return box
     }
 
     private static func tile(_ id: UInt32, selected: Bool = false) -> [UInt8] {

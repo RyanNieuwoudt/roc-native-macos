@@ -161,11 +161,17 @@ final class RowHeights {
 extension NSScrollView {
     /// The frame around a list, an outline, tiles or a text area.
     func showBorder(_ word: String?) {
+        let next: NSBorderType
         switch word ?? "bezel" {
-        case "bezel": borderType = .bezelBorder
-        case "none": borderType = .noBorder
+        case "bezel": next = .bezelBorder
+        case "none": next = .noBorder
         case let other: fatal("border \(other) is not bezel or none")
         }
+        guard borderType != next else { return }
+        borderType = next
+        needsLayout = true
+        needsDisplay = true
+        tile()
     }
 
     func paintBackground(_ word: String?) {

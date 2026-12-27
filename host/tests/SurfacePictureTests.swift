@@ -28,7 +28,7 @@ enum SurfacePictureTests {
     private static let red = [100, 0, 0, 100], blue = [0, 0, 100, 100], none = [0, 0, 0, 0]
 
     private static func shown(_ pen: Pen) -> (DrawingSurface, NSWindow) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
+        let window = ScaledWindow(2, width: 100, height: 100)
         window.isReleasedWhenClosed = false
         let surface = DrawingSurface(picture: SurfacePicture(make: pen.make))
         surface.frame = NSRect(x: 0, y: 0, width: 100, height: 100)

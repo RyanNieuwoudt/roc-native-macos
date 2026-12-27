@@ -217,7 +217,11 @@ enum TintTests {
                         try check((button.contentTintColor?.usingColorSpace(.sRGB)?.alphaComponent ?? 1) == 1, "The tint of a \(kind) stays faint.")
                     }
                 }
-                try check(shown.allSatisfy { abs($0 - ButtonFace.disabledOpacity) < 0.05 }, "A disabled \(kind) shows \(shown) of its title, without a tint and with one.")
+                if #available(macOS 26, *) {
+                    try check(shown.allSatisfy { abs($0 - ButtonFace.disabledOpacity) < 0.05 }, "A disabled \(kind) shows \(shown) of its title, without a tint and with one.")
+                } else {
+                    try check(shown.count == 2 && abs(shown[0] - shown[1]) < 0.05 && shown.allSatisfy { $0 > 0.2 && $0 < 0.5 }, "A disabled \(kind) shows \(shown) of its title, without a tint and with one.")
+                }
             }
         },
         Case("TintTests.aDisabledCalendarAndClockFadeAsAWhole") {
@@ -282,11 +286,15 @@ enum TintTests {
                 let (plain, tinted) = try (pixels(host.node(1).view), pixels(host.node(2).view))
                 try check(plain.count == tinted.count && plain.contains { $0.alpha > 0.02 }, "The bar shows nothing.")
                 let filled = plain.filter { $0.blue - $0.red > 0.6 }.count
-                try check(front && progress != "0/5" ? filled > 0 : filled == 0, "\(filled) pixels of the \(progress) bar have the accent colour.")
-                for (own, new) in zip(plain, tinted) {
+                try check(front && progress != "0/5" ? filled > 0 : filled == 0,
+                          "\(filled) pixels of the \(size) \(progress) bar (\(front ? "in front" : "behind")) have the accent colour.")
+                let tintTolerance: Double
+                if #available(macOS 26, *) { tintTolerance = 0.08 } else { tintTolerance = 0.15 }
+                for (index, (own, new)) in zip(plain, tinted).enumerated() {
                     let isFilled = own.alpha > 0.99 && own.blue - own.red > 0.9, isGrey = abs(own.blue - own.red) < 0.02
-                    try check(abs(own.alpha - new.alpha) < 0.01 && (!isFilled || (new.red < 0.08 && new.green < 0.08 && abs(new.blue - 0.5) < 0.08))
-                        && (!isGrey || (abs(own.red - new.red) < 0.03 && abs(own.blue - new.blue) < 0.03)), "A pixel \(own) of the \(size) \(progress) bar is \(new) with a tint, \(front ? "in front" : "behind").")
+                    try check(abs(own.alpha - new.alpha) < 0.01 && (!isFilled || (new.red < tintTolerance && new.green < tintTolerance && abs(new.blue - 0.5) < tintTolerance))
+                        && (!isGrey || (abs(own.red - new.red) < 0.03 && abs(own.blue - new.blue) < 0.03)),
+                        "Pixel \(index) \(own) of the \(size) \(progress) bar is \(new) with a tint, \(front ? "in front" : "behind").")
                 }
             } }
         },

@@ -38,7 +38,7 @@ CaptureFixtures := [].{
 			"\n",
 		)
 		integrity = Cmd.new("/usr/bin/sqlite3")
-			.args(["-batch", "-bail", "-tabs", ":memory:"])
+			.args(["-batch", "-bail", "-list", "-separator", "\t", ":memory:"])
 			.stdin(Bytes(inconsistent.to_utf8())).run!()?
 		if integrity.status != Exited(0) or Str.from_utf8_lossy(integrity.stdout_bytes) != "quick_check\tIts recording fails the integrity check of SQLite.\n" {
 			return Ok(["The capture query must diagnose exactly quick_check for an invalid tick."])

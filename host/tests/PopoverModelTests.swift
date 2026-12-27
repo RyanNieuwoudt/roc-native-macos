@@ -276,6 +276,8 @@ enum PopoverModelTests {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 160),
                                   styleMask: [.titled], backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
+            window.setFrameOrigin(NSPoint(x: -2400, y: -1600))
+            window.orderFront(nil)
             owner = WindowHost(window)
         }
 

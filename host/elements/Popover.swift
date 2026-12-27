@@ -147,7 +147,7 @@ final class PopoverHost {
             return
         }
         let targetWindow = anchor?.window
-        let canShow = !driven && targetWindow != nil && anchor?.bounds.isEmpty == false
+        let canShow = !driven && targetWindow?.isVisible == true && anchor?.bounds.isEmpty == false
         let fill = node.popoverFill
         // AppKit decides how far the content reaches when it shows the popover.
         let refilled = self.content.map { ($0.fill == nil) != (fill == nil) } ?? false

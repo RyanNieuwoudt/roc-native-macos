@@ -111,7 +111,7 @@ private final class TextScroll: NSScrollView {
         self.init(frame: usual.frame)
         hasVerticalScroller = usual.hasVerticalScroller
         hasHorizontalScroller = usual.hasHorizontalScroller
-        autohidesScrollers = usual.autohidesScrollers
+        autohidesScrollers = true
         drawsBackground = usual.drawsBackground
         documentView = usual.documentView
         padding = text?.textContainer?.lineFragmentPadding ?? 0

@@ -65,6 +65,11 @@ class Label: NSTextField, LayoutMeasuring {
     /// A wrapping label keeps room for this many times its font's size.
     private static let leastEms: CGFloat = 8
 
+    /// The backing scale used to round single-line label widths to whole pixels.
+    private var backingScale: CGFloat {
+        max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1)
+    }
+
     /// The width of the text without wrapping, or `limit` if it is wider.
     private func textWidth(upTo limit: CGFloat) -> CGFloat {
         guard let cell = cell as? NSTextFieldCell else { return 0 }
@@ -72,7 +77,8 @@ class Label: NSTextField, LayoutMeasuring {
         let look = look(of: cell, width: LabelText.unbounded)
         if let widest, widest.look == look, widest.limit == limit || widest.width < min(limit, widest.limit) { return widest.width }
         let inside = LabelText.width(of: stringValue as NSString, upTo: limit + besideText, cell: copy(of: cell)) - besideText
-        let width = min(limit, max(0, (inside * 2).rounded(.up) / 2))
+        let scale = backingScale
+        let width = min(limit, max(0, (inside * scale).rounded(.up) / scale))
         widest = (look, limit, width)
         return width
     }
@@ -145,7 +151,10 @@ class Label: NSTextField, LayoutMeasuring {
         if isLong {
             guard let text = longText(width: width) else { return super.intrinsicContentSize }
             size = NSSize(width: 0, height: text.height(lines: lineLimit))
-            if !wraps { size.width = max(0, ((text.width - besideText) * 2).rounded(.up) / 2) }
+            if !wraps {
+                let scale = backingScale
+                size.width = max(0, ((text.width - besideText) * scale).rounded(.up) / scale)
+            }
         } else {
             size = super.intrinsicContentSize
             // AppKit can ask again for the same answer, which it keeps.

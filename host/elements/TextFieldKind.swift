@@ -212,10 +212,13 @@ extension Host {
     private static func faint(_ color: NSColor) -> NSColor { asFaint(as: .secondaryLabelColor, color) }
 
     /// The colour that shows the text of a field that can't be used as faint as `fadedTitle` shows a title.
-    /// Without a bezel AppKit draws a text twice, over itself, but that of a combo box once. It halves a
-    /// colour in a field that can't be used.
+    /// On macOS 26, without a bezel AppKit draws a text twice, over itself, but that of a combo box once.
+    /// It halves a colour in a field that can't be used.
     private static func faded(_ color: NSColor, in field: NSTextField) -> NSColor {
-        field is NSComboBox ? faint(color) { CGFloat(ButtonFace.disabledOpacity * 2) } : fadedTwice(color)
+        if #available(macOS 26, *) {
+            return field is NSComboBox ? faint(color) { CGFloat(ButtonFace.disabledOpacity * 2) } : fadedTwice(color)
+        }
+        return faint(color) { CGFloat(ButtonFace.disabledOpacity * 2) }
     }
 
     private nonisolated static let twice = CGFloat(2 * (1 - (1 - ButtonFace.disabledOpacity).squareRoot()))
