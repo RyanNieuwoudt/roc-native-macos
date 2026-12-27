@@ -125,7 +125,7 @@ enum NativeFieldsTests {
                     try check(abs(shown.minX - usual.minX) <= 0.5 && (kind == "secure-field" || abs(shown.maxY - usual.maxY) <= 0.5), "The text of a \(size) \(kind) is at \(shown), and that of a text field at \(usual).")
                     guard kind != "text-area" else { continue }
                     let baselineMatches = view.firstBaselineOffsetFromTop == text.firstBaselineOffsetFromTop
-                        || ((kind == "combo-box" || kind == "token-field") && size == "mini" && abs(view.firstBaselineOffsetFromTop - text.firstBaselineOffsetFromTop) <= 3)
+                        || (kind == "token-field" && size == "mini" && abs(view.firstBaselineOffsetFromTop - text.firstBaselineOffsetFromTop) <= 3)
                     try check(view.alignmentRect(forFrame: view.frame).height == text.alignmentRect(forFrame: text.frame).height && baselineMatches,
                               "A \(size) \(kind) is \(view.alignmentRect(forFrame: view.frame).height) high, with its line at \(view.firstBaselineOffsetFromTop).")
                     if kind == "combo-box" {
@@ -157,7 +157,9 @@ enum NativeFieldsTests {
                 @MainActor func shown() throws -> Double {
                     content.layoutSubtreeIfNeeded()
                     // Between the symbol of a search field and the arrows of a combo box.
-                    let part = NSRect(x: 30, y: 0, width: 24, height: min(24, field.bounds.height))
+                    let startX: CGFloat = kind == "search-field" ? 30 : 4
+                    let spanW: CGFloat = kind == "combo-box" ? max(24, field.bounds.width - 32) : 24
+                    let part = NSRect(x: startX, y: 0, width: spanW, height: min(24, field.bounds.height))
                     let bitmap = try require(field.bitmapImageRepForCachingDisplay(in: part), "No bitmap.")
                     field.cacheDisplay(in: part, to: bitmap)
                     return (0..<bitmap.pixelsHigh).flatMap { y in (0..<bitmap.pixelsWide).map { x in Double(bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) } }.max() ?? 0

@@ -882,7 +882,20 @@ enum ElementKindTests {
     private static func same(_ one: Look, _ other: Look, _ first: String, _ second: String) throws {
         try check(one.answers == other.answers, "\(first) measures \(one.answers), and \(second) \(other.answers).")
         try check(one.words == other.words, "\(first) is \(one.words), and \(second) \(other.words).")
-        try check(one.picture == other.picture, "\(first) looks different than \(second).")
+        if one.picture != other.picture {
+            var diffCount = 0, maxDiff = 0, firstAt = "none"
+            if let a = one.picture, let b = other.picture, a.count == b.count {
+                for (i, (x, y)) in zip(a, b).enumerated() {
+                    let d = abs(Int(x) - Int(y))
+                    if d > 0 {
+                        diffCount += 1
+                        if d > maxDiff { maxDiff = d }
+                        if firstAt == "none" { firstAt = "\(i):\(x)vs\(y)" }
+                    }
+                }
+            }
+            try check(false, "\(first) looks different than \(second) (bytes=\(one.picture?.count ?? -1) vs \(other.picture?.count ?? -1), diff=\(diffCount), max=\(maxDiff), first=\(firstAt)).")
+        }
     }
 
     private static func shownButtons(in view: NSView) -> Int {
