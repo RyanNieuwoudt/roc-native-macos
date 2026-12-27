@@ -435,7 +435,7 @@ final class OutlineBox: Box, RowPresenter, RowContainer, NSOutlineViewDataSource
     }
 
     func outlineView(_ outlineView: NSOutlineView, didRemove rowView: NSTableRowView, forRow row: Int) {
-        rowViews.giveBack(rowView)
+        rowViews.giveBack(rowView, limit: outlineView.numberOfRows)
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {

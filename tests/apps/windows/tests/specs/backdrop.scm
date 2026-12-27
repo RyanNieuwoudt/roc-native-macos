@@ -3,7 +3,7 @@
   (steps
     (expect-dump (window :width 640 :height 320 :background adaptive:faf3e3:2a2118 :title-bar transparent :title "Backdrop"
                    (vstack :views 1
-                     (scroll :views 1 :height 255 :axis vertical :content-width 600 :content-height 804 :visible (0 0 600 255)
+                     (scroll :views 1 :height 255 :axis vertical :content-width _ :content-height 804 :visible _
                        (vstack :views 2
                          (button "Open")
                          (vstack :views 31

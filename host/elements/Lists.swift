@@ -1561,7 +1561,7 @@ final class ListBox: Box, RowContainer, RowPresenter, NSTableViewDataSource, NST
 
     func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow index: Int) {
         if hasColumns { bindAnchor(rowView, to: nil) }
-        rowViews.giveBack(rowView)
+        rowViews.giveBack(rowView, limit: tableView.numberOfRows)
     }
 
     /// Look up an existing AppKit row without creating or retaining one.

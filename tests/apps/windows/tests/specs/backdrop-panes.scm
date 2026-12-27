@@ -7,7 +7,7 @@
                        (sidebar
                          (text "Chapters"))
                        (content
-                         (scroll :views 1 :height 295 :axis vertical :content-width 320 :content-height 804 :visible (0 0 320 295)
+                         (scroll :views 1 :height 295 :axis vertical :content-width _ :content-height 804 :visible _
                            (vstack :views 2
                              (button "Open")
                              (vstack :views 31

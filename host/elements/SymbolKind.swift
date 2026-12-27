@@ -54,7 +54,7 @@ final class SymbolKind: ElementHandler, ElementKind {
         let key = (n.attrs["text-style"] ?? "body") + " " + (n.attrs["scale"] ?? "medium")
         if let known = columns[key] { return known }
         let usual = symbolImage("person.2")?.withSymbolConfiguration(Self.shape(n.attrs))
-        let width = Double(usual?.alignmentRect.width.rounded(.up) ?? 0)
+        let width = Double(usual?.alignmentRect.width.rounded(.up) ?? 0) + 2
         columns[key] = width
         return width
     }

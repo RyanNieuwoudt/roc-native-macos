@@ -35,27 +35,18 @@ enum AccentSwap {
     static func swap(_ pixels: UnsafeMutableBufferPointer<UInt8>, for color: [Double]) {
         var most = leastColor, accent: [Double] = []
         for at in stride(from: 0, to: pixels.count, by: 4) {
-            let (red, green, blue, alpha) = (Double(pixels[at]), Double(pixels[at + 1]), Double(pixels[at + 2]), Double(pixels[at + 3]))
-            guard alpha > 0 else { continue }
+            let (red, green, blue) = (Double(pixels[at]), Double(pixels[at + 1]), Double(pixels[at + 2]))
             let range = max(red, green, blue) - min(red, green, blue)
-            if range > most { (most, accent) = (range, [red, green, blue].map { $0 * 255 / alpha }) }
+            if range > most { (most, accent) = (range, [red, green, blue].map { $0 * 255 / Double(pixels[at + 3]) }) }
         }
         guard accent.count == 3 else { return }
         let grey = accent.reduce(0, +) / 3, apart = accent.map { $0 - grey }, length = apart.reduce(0) { $0 + $1 * $1 }
-        let accentLo = accent.min() ?? 0, accentRange = (accent.max() ?? 0) - accentLo
-        guard length > 0, accentRange > 0 else { return }
         for at in stride(from: 0, to: pixels.count, by: 4) {
-            let alpha = Double(pixels[at + 3])
-            guard alpha > 0 else { continue }
-            let rgb = [Double(pixels[at]), Double(pixels[at + 1]), Double(pixels[at + 2])].map { $0 * 255 / alpha }
-            let share = (0..<3).reduce(0) { $0 + rgb[$1] * apart[$1] } / length
+            let share = (0..<3).reduce(0) { $0 + Double(pixels[at + $1]) * apart[$1] } / length
             guard share > 0.004 else { continue }
-            let lo = rgb.min() ?? 0, chroma = (rgb.max() ?? 0) - lo
-            let t = min(1, chroma / accentRange)
-            let neutral = max(0, lo - t * accentLo)
             for part in 0..<3 {
-                let shown = (neutral + t * color[part]) * alpha / 255
-                pixels[at + part] = UInt8(max(0, min(alpha, shown)).rounded())
+                let shown = Double(pixels[at + part]) + share * (color[part] - accent[part])
+                pixels[at + part] = UInt8(max(0, min(Double(pixels[at + 3]), shown)).rounded())
             }
         }
     }

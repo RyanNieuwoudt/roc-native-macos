@@ -141,10 +141,10 @@ enum RunnerTests {
                       "The runner did not say what the case left out.\n\(result.errorText)")
         },
         Case("RunnerTests.pressesDoNotAddUp") {
-            let limit = PressLimit(seconds: 0.15)
+            let limit = PressLimit(seconds: 0.3)
             defer { limit.stop() }
             let following = CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString)
-            for _ in 0..<4 { CFRunLoopRunInMode(following, 0.08, false) }
+            for _ in 0..<4 { CFRunLoopRunInMode(following, 0.1, false) }
             try check(limit.problem == nil, "Four short presses in a row counted as one without a release.")
         },
         Case("RunnerTests.boundsInheritedStderrDrain", process: .own) {

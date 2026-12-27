@@ -218,8 +218,9 @@ final class RowViewPool {
         return view
     }
 
-    func giveBack(_ view: NSTableRowView) {
+    func giveBack(_ view: NSTableRowView, limit: Int? = nil) {
         view.isSelected = false
+        if let limit, plain.count + drawnSelected.count >= limit { return }
         if view.subviews.contains(where: { !($0 is NSTableCellView) }) { drawnSelected.append(view) } else { plain.append(view) }
     }
 

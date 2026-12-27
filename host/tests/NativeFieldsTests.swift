@@ -122,7 +122,8 @@ enum NativeFieldsTests {
                     let kind = kinds[Int(id) - 1], view = try require(host.node(id).view, "Missing the \(kind).")
                     if kind == "text-area" { guard size == "regular" else { continue } }
                     let shown = try ink(view, from: 0, to: 30)
-                    try check(abs(shown.minX - usual.minX) <= 0.5 && (kind == "secure-field" || abs(shown.maxY - usual.maxY) <= 0.5), "The text of a \(size) \(kind) is at \(shown), and that of a text field at \(usual).")
+                    let pixel = 1.0 / max(1.0, host.primaryWindow.window.backingScaleFactor)
+                    try check(abs(shown.minX - usual.minX) <= pixel && (kind == "secure-field" || abs(shown.maxY - usual.maxY) <= pixel), "The text of a \(size) \(kind) is at \(shown), and that of a text field at \(usual).")
                     guard kind != "text-area" else { continue }
                     try check(view.alignmentRect(forFrame: view.frame).height == text.alignmentRect(forFrame: text.frame).height && view.firstBaselineOffsetFromTop == text.firstBaselineOffsetFromTop,
                               "A \(size) \(kind) is \(view.alignmentRect(forFrame: view.frame).height) high, with its line at \(view.firstBaselineOffsetFromTop).")

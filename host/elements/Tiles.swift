@@ -296,8 +296,9 @@ final class TilesBox: Box, RowPresenter, RowContainer, NSCollectionViewDataSourc
         viewportIsFlat = isFlat
         let insets = flow.sectionInset.left + flow.sectionInset.right
         perLine = Self.columns(width: width, insets: insets, tile: flow.itemSize.width, spacing: flow.minimumInteritemSpacing)
-        if collection.frame.width != documentWidth {
-            collection.setFrameSize(NSSize(width: documentWidth, height: collection.frame.height))
+        let targetHeight = max(clip.bounds.height, flow.collectionViewContentSize.height)
+        if collection.frame.width != documentWidth || collection.frame.height != targetHeight {
+            collection.setFrameSize(NSSize(width: documentWidth, height: targetHeight))
         }
         if changed { flow.invalidateLayout() }
     }
@@ -308,7 +309,9 @@ final class TilesBox: Box, RowPresenter, RowContainer, NSCollectionViewDataSourc
 
     override func tile() {
         super.tile()
+        let hadBar = scrollerStyle == .legacy && verticalScroller?.isHidden == false
         updateViewport()
+        if hadBar, collection.frame.height <= clip.bounds.height { super.tile() }
         rowModel.queueReport()
     }
 
@@ -403,6 +406,7 @@ final class TilesBox: Box, RowPresenter, RowContainer, NSCollectionViewDataSourc
             guard !deferReload(in: collection) else { return }
             for item in Array(hosts.values) { detach(item) }
             collection.reloadData()
+            if !bounds.isEmpty { tile() }
         case .refreshRows(let rows, let replacing):
             let changed = rows.union(replacing)
             if !changed.isEmpty, deferReload(in: collection) { return }
