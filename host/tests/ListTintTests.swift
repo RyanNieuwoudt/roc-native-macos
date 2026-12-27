@@ -157,8 +157,11 @@ enum ListTintTests {
     }
 
     private static func contrastToWhite(_ color: NSColor) -> CGFloat {
-        let parts = [color.redComponent, color.greenComponent, color.blueComponent].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
-        return 1.05 / (0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2] + 0.05)
+        func linear(_ value: CGFloat) -> CGFloat {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let r = linear(color.redComponent), g = linear(color.greenComponent), b = linear(color.blueComponent)
+        return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05)
     }
 
     private static func textCanBeReadOnAnyTint() throws {
