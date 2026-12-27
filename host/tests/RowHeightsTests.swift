@@ -485,6 +485,7 @@ enum RowHeightsTests {
 
             outer.scrollRowToVisible(8)
             settle(outer)
+            host.sync()
             let view = host.node(20).view
             let inner = try require((view as? ListBox)?.table ?? (view as? OutlineBox)?.table, "Missing the list in the row.")
             inner.enclosingScrollView?.tile()

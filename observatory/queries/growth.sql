@@ -178,7 +178,7 @@ counts (part, step, name, count) AS MATERIALIZED (
     WHERE o.is_turn
     GROUP BY s.part, s.step, c.name
 ),
-sides (step, name, small, medium, large, floor) AS (
+sides (step, name, small, medium, large, floor) AS MATERIALIZED (
     SELECT step, name,
            sum(CASE part WHEN 1 THEN count ELSE 0 END),
            sum(CASE part WHEN 2 THEN count ELSE 0 END),
@@ -193,24 +193,23 @@ idle (step) AS (
 ),
 -- macOS 15's /usr/bin/sqlite3 is built without SQLITE_ENABLE_MATH_FUNCTIONS,
 -- so compute natural logs without calling ln() or pow().
-ln_in (id, v) AS (
-    SELECT 'a:' || step || ':' || name, max(small, floor) * 1.0 FROM sides WHERE small <> medium OR medium <> large
-    UNION ALL
-    SELECT 'b:' || step || ':' || name, max(medium, floor) * 1.0 FROM sides WHERE small <> medium OR medium <> large
-    UNION ALL
-    SELECT 'c:' || step || ':' || name, max(large, floor) * 1.0 FROM sides WHERE small <> medium OR medium <> large
-    UNION ALL
-    SELECT 'z:small', small * 1.0 FROM sizes
-    UNION ALL
-    SELECT 'z:medium', medium * 1.0 FROM sizes
-    UNION ALL
-    SELECT 'z:large', large * 1.0 FROM sizes
-    UNION ALL
-    SELECT 'r:' || s.step || ':' || s.name,
-           (max(s.large - s.medium, 0) * 1.0 / (z.large - z.medium))
-           / (max(s.medium - s.small, s.floor) * 1.0 / (z.medium - z.small))
+ln_in (id, v) AS MATERIALIZED (
+    SELECT k.p || ':' || s.step || ':' || s.name,
+           CASE k.p
+               WHEN 'a' THEN max(s.small, s.floor) * 1.0
+               WHEN 'b' THEN max(s.medium, s.floor) * 1.0
+               WHEN 'c' THEN max(s.large, s.floor) * 1.0
+               ELSE (max(s.large - s.medium, 0) * 1.0 / (z.large - z.medium))
+                    / (max(s.medium - s.small, s.floor) * 1.0 / (z.medium - z.small))
+           END
     FROM sides AS s CROSS JOIN sizes AS z
-    WHERE (s.small <> s.medium OR s.medium <> s.large) AND s.large > s.medium
+    CROSS JOIN (SELECT 'a' AS p UNION ALL SELECT 'b' UNION ALL SELECT 'c' UNION ALL SELECT 'r') AS k
+    WHERE (s.small <> s.medium OR s.medium <> s.large) AND (k.p <> 'r' OR s.large > s.medium)
+    UNION ALL
+    SELECT 'z:' || k.p,
+           CASE k.p WHEN 'small' THEN z.small * 1.0 WHEN 'medium' THEN z.medium * 1.0 ELSE z.large * 1.0 END
+    FROM sizes AS z
+    CROSS JOIN (SELECT 'small' AS p UNION ALL SELECT 'medium' UNION ALL SELECT 'large') AS k
 ),
 ln_norm (id, m, k) AS (
     SELECT id, v, 0 FROM ln_in WHERE v > 0
@@ -224,7 +223,7 @@ ln_u (id, k, u, u2) AS (
     SELECT id, k, (m - 1.0) / (m + 1.0), ((m - 1.0) / (m + 1.0)) * ((m - 1.0) / (m + 1.0))
     FROM ln_norm WHERE m >= 0.7071067811865476 AND m < 1.4142135623730951
 ),
-ln_val (id, val) AS (
+ln_val (id, val) AS MATERIALIZED (
     SELECT id,
            k * 0.6931471805599453 + 2.0 * u * (
                1.0 + u2 * (1.0 / 3.0 + u2 * (1.0 / 5.0 + u2 * (1.0 / 7.0 + u2 / 9.0)))

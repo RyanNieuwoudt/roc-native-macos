@@ -393,7 +393,8 @@ enum ToolbarItemsModelTests {
                 case 6:
                     action = "find"
                     findResult = run.host.primaryWindow.toolbar.find()
-                    if order.contains(searchChild), !sheet {
+                    let mounted = run.host.primaryWindow.window.isVisible || findResult == true
+                    if order.contains(searchChild), !sheet, mounted {
                         walk.reach(hidden ? "find while hidden" : "find")
                         (hidden, finding) = (false, true)
                     }

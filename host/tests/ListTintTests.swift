@@ -31,7 +31,12 @@ enum ListTintTests {
 
     /// A picture of four rows. The second is selected, and the third too for `both`, which only a list can do.
     private static func picture(_ kind: String, _ attrs: [(String, String)], _ appearance: NSAppearance.Name, focused: Bool, selected: Bool = true, both: Bool = false, text: [(String, String)]? = nil, pill: String? = nil, pictured: Bool = false) throws -> NSBitmapImageRep {
-        var result: NSBitmapImageRep?
+        try pictureAndSelection(kind, attrs, appearance, focused: focused, selected: selected, both: both, text: text, pill: pill, pictured: pictured).0
+    }
+
+    /// A picture of four rows and the frame of row 1 (the selected row) in the scroll view.
+    private static func pictureAndSelection(_ kind: String, _ attrs: [(String, String)], _ appearance: NSAppearance.Name, focused: Bool, selected: Bool = true, both: Bool = false, text: [(String, String)]? = nil, pill: String? = nil, pictured: Bool = false) throws -> (NSBitmapImageRep, NSRect) {
+        var result: (NSBitmapImageRep, NSRect)?
         try AlertTests.withHost { host in
             host.primaryWindow.window.appearance = NSAppearance(named: appearance)
             let window = host.primaryWindow.window as? HostWindow
@@ -64,7 +69,7 @@ enum ListTintTests {
             host.primaryWindow.window.display()
             let picture = try require(scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds), "No picture.")
             scroll.cacheDisplay(in: scroll.bounds, to: picture)
-            result = picture
+            result = (picture, table.convert(table.rect(ofRow: 1), to: scroll))
         }
         return try require(result, "No picture.")
     }
@@ -205,13 +210,13 @@ enum ListTintTests {
         for (kind, pill, isWhite) in [("ui-list", nil, true), ("ui-outline", nil, true), ("ui-list", "clear", true), ("ui-list", "adaptive:ffff00:ffff00", false),
                                       ("ui-list", "gradient:to-bottom:adaptive:ffff00:ffff00,adaptive:ffffa0:ffffa0", false)] as [(String, String?, Bool)] {
             let attrs = [("color", "adaptive:ff0000:ff0000"), ("weight", "bold")]
-            let picture = try picture(kind, [("style", "full-width")], .aqua, focused: true, text: attrs, pill: pill, pictured: true)
+            let (picture, selectedRect) = try pictureAndSelection(kind, [("style", "full-width")], .aqua, focused: true, text: attrs, pill: pill, pictured: true)
             let bytes = try require(picture.bitmapData, "No pixels."), samples = picture.samplesPerPixel
+            let scale = CGFloat(picture.pixelsHigh) / 140
+            let firstY = max(0, Int((selectedRect.minY * scale).rounded(.up)))
+            let lastY = min(picture.pixelsHigh, Int((selectedRect.maxY * scale).rounded(.down)))
             var white = 0, red = 0, matchedRows = 0, firstRed: (Int, Int, Int, Int, Int)?
-            // Only the selected row shows the accent tint at its trailing end.
-            for y in 0..<picture.pixelsHigh {
-                let end = y * picture.bytesPerRow + (picture.pixelsWide - 4) * samples
-                guard Int(bytes[end + 2]) > Int(bytes[end]) + 30 else { continue }
+            for y in firstY..<lastY {
                 matchedRows += 1
                 for x in 0..<picture.pixelsWide {
                     let at = y * picture.bytesPerRow + x * samples, parts = (0..<3).map { Int(bytes[at + $0]) }

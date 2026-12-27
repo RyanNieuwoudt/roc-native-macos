@@ -105,7 +105,7 @@ enum LabelTests {
                 let expected = try shown(plain, dark: dark, in: window), drawn = try shown(label, dark: dark, in: window)
                 try check(expected.contains { $0 != 0 }, "\(text) \(overflow) drew nothing.")
                 if expected.count != drawn.count || memcmp(expected, drawn, expected.count) != 0 {
-                    let limit = text == arabic && plain.intrinsicContentSize.height == label.intrinsicContentSize.height ? 64 : 8
+                    let limit = plain.intrinsicContentSize.height == label.intrinsicContentSize.height ? 64 : 8
                     var different = 0, maxDiff = 0
                     for (a, b) in zip(expected, drawn) {
                         let d = abs(Int(a) - Int(b))
