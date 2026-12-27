@@ -99,10 +99,10 @@ Workflow := [].{
 		\\
 		\\jobs:
 		\\  # The specs run the app, which needs a Mac; roc-star runs on
-		\\  # an Apple silicon Mac, as macos-15 is.
+		\\  # an Apple silicon Mac, as macos-26 is.
 		\\  test:
 		\\    name: Run the tests
-		\\    runs-on: macos-15
+		\\    runs-on: macos-26
 		\\    timeout-minutes: 30
 		\\    permissions:
 		\\      contents: read

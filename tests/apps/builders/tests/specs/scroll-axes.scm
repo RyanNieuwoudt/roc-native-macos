@@ -98,7 +98,6 @@
     (press "shift+PageDown")
     (expect-visible (text "Far corner"))
     (press "PageUp")
-    (press "PageUp")
     (press "shift+PageUp")
     (press "shift+PageUp")
     (expect-visible (text "Preview start"))

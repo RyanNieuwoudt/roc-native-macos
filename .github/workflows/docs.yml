@@ -5,7 +5,7 @@ name: Documentation
 # which Blueprint.lock pins by digest. Roc builds the searchable API
 # reference into the same site. Pull requests build both for preview.
 # The default branch deploys the site to GitHub Pages. The build runs on
-# macos-15, the Apple silicon macOS system that Blueprint.roc declares.
+# macos-26, the Apple silicon macOS system that Blueprint.roc declares.
 
 on:
   push:
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   build:
     name: Build the documentation
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     permissions:
       contents: read

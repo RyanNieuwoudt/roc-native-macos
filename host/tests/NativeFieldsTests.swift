@@ -124,9 +124,7 @@ enum NativeFieldsTests {
                     let shown = try ink(view, from: 0, to: 30)
                     try check(abs(shown.minX - usual.minX) <= 0.5 && (kind == "secure-field" || abs(shown.maxY - usual.maxY) <= 0.5), "The text of a \(size) \(kind) is at \(shown), and that of a text field at \(usual).")
                     guard kind != "text-area" else { continue }
-                    let baselineMatches = view.firstBaselineOffsetFromTop == text.firstBaselineOffsetFromTop
-                        || (kind == "token-field" && (size == "mini" || size == "small") && abs(view.firstBaselineOffsetFromTop - text.firstBaselineOffsetFromTop) <= 3)
-                    try check(view.alignmentRect(forFrame: view.frame).height == text.alignmentRect(forFrame: text.frame).height && baselineMatches,
+                    try check(view.alignmentRect(forFrame: view.frame).height == text.alignmentRect(forFrame: text.frame).height && view.firstBaselineOffsetFromTop == text.firstBaselineOffsetFromTop,
                               "A \(size) \(kind) is \(view.alignmentRect(forFrame: view.frame).height) high, with its line at \(view.firstBaselineOffsetFromTop).")
                     if kind == "combo-box" {
                         let arrows = try ink(view, from: 180, to: 200)
@@ -153,29 +151,19 @@ enum NativeFieldsTests {
                 if kind == "token-field" { host.setAttr(host.node(1), "style", "plain-squared") }
                 if kind == "text-area" { host.apply([0] + AlertTests.attr("height", "fixed:60", at: 1)) }
                 let content = try require(host.primaryWindow.window.contentView, "Missing the content."), field = try require(host.node(1).view, "Missing the \(kind).")
+                // Between the symbol of a search field and the arrows of a combo box.
+                let part = NSRect(x: 30, y: 0, width: 24, height: 24)
                 /// The most that a pixel has of the text.
                 @MainActor func shown() throws -> Double {
                     content.layoutSubtreeIfNeeded()
-                    // Render the whole field because macOS 15 NSComboBox clips text when caching a subrect.
-                    let full = field.bounds
-                    let bitmap = try require(field.bitmapImageRepForCachingDisplay(in: full), "No bitmap.")
-                    field.cacheDisplay(in: full, to: bitmap)
-                    let scale = CGFloat(bitmap.pixelsWide) / max(1, full.width)
-                    let startX = Int(((kind == "search-field" ? 30 : 4) * scale).rounded())
-                    let endX = min(bitmap.pixelsWide, Int(((kind == "combo-box" ? max(24, full.width - 32) : (kind == "search-field" ? 54 : 28)) * scale).rounded()))
-                    var best = 0.0
-                    for y in 0..<bitmap.pixelsHigh {
-                        for x in startX..<endX {
-                            let a = Double(bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0)
-                            if a > best { best = a }
-                        }
-                    }
-                    return best
+                    let bitmap = try require(field.bitmapImageRepForCachingDisplay(in: part), "No bitmap.")
+                    field.cacheDisplay(in: part, to: bitmap)
+                    return (0..<bitmap.pixelsHigh).flatMap { y in (0..<bitmap.pixelsWide).map { x in Double(bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) } }.max() ?? 0
                 }
                 let usual = try shown()
                 host.setAttr(host.node(1), "enabled", "false")
                 let share = try shown() / usual
-                try check(usual > 0.6 && abs(share - ButtonFace.disabledOpacity) < 0.08, "A disabled \(kind) shows \(share) of its text, of which \(usual) shows else (frame=\(field.frame), bounds=\(field.bounds), insets=\(field.alignmentRectInsets), textColor=\(String(describing: (field as? NSTextField)?.textColor))).")
+                try check(usual > 0.6 && abs(share - ButtonFace.disabledOpacity) < 0.08, "A disabled \(kind) shows \(share) of its text, of which \(usual) shows else.")
                 host.setAttr(host.node(1), "enabled", "true")
                 try check(try shown() == usual, "The text of a \(kind) stays faint.")
             }

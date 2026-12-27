@@ -46,10 +46,7 @@ enum RowHeightsTests {
         return try require((view as? ListBox)?.table ?? (view as? OutlineBox)?.table, "Missing the table.")
     }
 
-    private static func settle(_ table: NSTableView) {
-        table.tile()
-        table.window?.contentView?.layoutSubtreeIfNeeded()
-    }
+    private static func settle(_ table: NSTableView) { table.window?.contentView?.layoutSubtreeIfNeeded() }
 
     /// Every text of the rows that AppKit made has the height that it needs.
     private static func fits(_ host: Host, _ table: NSTableView, _ what: String) throws {
@@ -472,7 +469,7 @@ enum RowHeightsTests {
                 if row == 108 { continue }
                 batch += AlertTests.elem("ui-box", row + 100, in: row) + AlertTests.attr("height", "fixed:100", at: row + 100)
             }
-            batch += AlertTests.elem(kind, 20, in: 108) + AlertTests.attr("width", "fixed:200", at: 20) + AlertTests.attr("height", "fixed:200", at: 20)
+            batch += AlertTests.elem(kind, 20, in: 108) + AlertTests.attr("height", "fixed:200", at: 20)
             for row: UInt32 in 1000..<1050 {
                 batch += AlertTests.elem(kind == "ui-list" ? "ui-row" : "ui-outline-row", row, in: 20)
                 if kind != "ui-list" { batch += AlertTests.attr("depth", "0", at: row) + AlertTests.attr("disclosure", "leaf", at: row) }
@@ -485,17 +482,12 @@ enum RowHeightsTests {
 
             outer.scrollRowToVisible(8)
             settle(outer)
-            host.sync()
             let view = host.node(20).view
-            if let rowView = outer.rowView(atRow: 8, makeIfNecessary: false) {
-                rowView.layoutSubtreeIfNeeded()
-            }
             let inner = try require((view as? ListBox)?.table ?? (view as? OutlineBox)?.table, "Missing the list in the row.")
-            inner.enclosingScrollView?.tile()
             settle(inner)
             let made = (0..<50).filter { host.node(2000 + $0).view != nil }
             let shown = inner.rows(in: inner.visibleRect)
-            try check(shown.length > 0 && made.count <= shown.length + 1, "\(made.count) rows have views and \(shown.length) are in sight (outer=\(outer.frame), col=\(String(describing: outer.tableColumns.first?.width)), cell=\(String(describing: view?.superview?.frame)), scrollFrame=\(String(describing: inner.enclosingScrollView?.frame)), visible=\(inner.visibleRect), rows=\(inner.numberOfRows)).")
+            try check(shown.length > 0 && made.count <= shown.length + 1, "\(made.count) rows have views and \(shown.length) are in sight.")
 
             host.apply(commandBatch(AlertTests.elem("ui-box", 3000, in: 1040) + AlertTests.attr("height", "fixed:20", at: 3000)))
             settle(inner)

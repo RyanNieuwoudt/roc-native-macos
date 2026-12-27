@@ -619,21 +619,10 @@ enum ElementKindTests {
             let removed = try mounted(page, fixture, others + [(name, word)]) { element in
                 element.place()
                 let buttons = element.view.map(shownButtons)
-                let beforeCancel = (element.view as? NSSearchField).flatMap { name == "value" ? cancelButtonRegion(in: $0) : nil }
                 element.host.setAttr(element.node, name, nil)
                 guard let view = element.view as? NSSearchField, name == "value", let buttons else { return }
                 element.place()
-                if buttons > 0 {
-                    try check(shownButtons(in: view) == buttons - 1, "The button that clears a search is there with \(buttons) buttons before and \(shownButtons(in: view)) after.")
-                } else {
-                    let afterCancel = cancelButtonRegion(in: view)
-                    let cleared = beforeCancel != nil && (
-                        afterCancel == nil
-                        || (beforeCancel?.pixels.count == afterCancel?.pixels.count
-                            && zip(beforeCancel!.pixels, afterCancel!.pixels).contains { abs(Int($0) - Int($1)) > 24 })
-                    )
-                    try check(cleared, "The button that clears a search did not disappear when value was removed (before rect: \(String(describing: beforeCancel?.rect)), after rect: \(String(describing: afterCancel?.rect)), buttons: \(buttons)).")
-                }
+                try check(shownButtons(in: view) == buttons - 1, "The button that clears a search is there with \(buttons) buttons before and \(shownButtons(in: view)) after.")
             }
             try same(removed, never, "\(fixture.name) once \(name) is removed", "if it never had it")
         }
@@ -882,33 +871,11 @@ enum ElementKindTests {
     private static func same(_ one: Look, _ other: Look, _ first: String, _ second: String) throws {
         try check(one.answers == other.answers, "\(first) measures \(one.answers), and \(second) \(other.answers).")
         try check(one.words == other.words, "\(first) is \(one.words), and \(second) \(other.words).")
-        if one.picture != other.picture {
-            var diffCount = 0, maxDiff = 0, firstAt = "none"
-            if let a = one.picture, let b = other.picture, a.count == b.count {
-                for (i, (x, y)) in zip(a, b).enumerated() {
-                    let d = abs(Int(x) - Int(y))
-                    if d > 0 {
-                        diffCount += 1
-                        if d > maxDiff { maxDiff = d }
-                        if firstAt == "none" { firstAt = "\(i):\(x)vs\(y)" }
-                    }
-                }
-            }
-            try check(false, "\(first) looks different than \(second) (bytes=\(one.picture?.count ?? -1) vs \(other.picture?.count ?? -1), diff=\(diffCount), max=\(maxDiff), first=\(firstAt)).")
-        }
+        try check(one.picture == other.picture, "\(first) looks different than \(second).")
     }
 
     private static func shownButtons(in view: NSView) -> Int {
         view.subviews.filter { !$0.isHidden }.reduce(view is NSButton ? 1 : 0) { $0 + shownButtons(in: $1) }
-    }
-
-    private static func cancelButtonRegion(in view: NSSearchField) -> (rect: NSRect, pixels: [UInt8])? {
-        guard let cell = view.cell as? NSSearchFieldCell else { return nil }
-        let rect = cell.cancelButtonRect(forBounds: view.bounds).integral.intersection(view.bounds)
-        guard !rect.isEmpty, let image = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
-        view.cacheDisplay(in: rect, to: image)
-        guard let data = image.bitmapData else { return nil }
-        return (rect, Array(UnsafeBufferPointer(start: data, count: image.bytesPerRow * image.pixelsHigh)))
     }
 
     private static func exercise(_ fixture: Fixture) throws {

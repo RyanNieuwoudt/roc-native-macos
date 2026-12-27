@@ -143,7 +143,7 @@ enum DisclosureGroupTests {
             node.append(child)
             host.refresh(node)
             let item = try require(node.item, "Expected the box's layout item.")
-            box.frame = box.frame(forAlignmentRect: NSRect(x: 0, y: 0, width: 200, height: 100))
+            box.setFrameSize(NSSize(width: 200, height: 100))
             item.place(LayoutFrame(width: 200, height: 100), scale: 1, mirrored: false, visit: { if $0 !== item { Host.applyFrame($0) } })
             let frame = label.alignmentRect(forFrame: label.frame), room = container.bounds
             try check(label.superview === container && box.contentViewMargins == .zero && frame.minX == 7 && frame.minY == 3

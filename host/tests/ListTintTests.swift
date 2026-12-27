@@ -30,18 +30,10 @@ enum ListTintTests {
     }
 
     /// A picture of four rows. The second is selected, and the third too for `both`, which only a list can do.
-    private static func picture(_ kind: String, _ attrs: [(String, String)], _ appearance: NSAppearance.Name, focused: Bool, selected: Bool = true, both: Bool = false, text: [(String, String)]? = nil, pill: String? = nil, pictured: Bool = false) throws -> NSBitmapImageRep {
-        try pictureAndSelection(kind, attrs, appearance, focused: focused, selected: selected, both: both, text: text, pill: pill, pictured: pictured).0
-    }
-
-    /// A picture of four rows and the frame of row 1 (the selected row) in the scroll view.
-    private static func pictureAndSelection(_ kind: String, _ attrs: [(String, String)], _ appearance: NSAppearance.Name, focused: Bool, selected: Bool = true, both: Bool = false, text: [(String, String)]? = nil, pill: String? = nil, pictured: Bool = false) throws -> (NSBitmapImageRep, NSRect) {
-        var result: (NSBitmapImageRep, NSRect)?
+    private static func picture(_ kind: String, _ attrs: [(String, String)], _ appearance: NSAppearance.Name, focused: Bool, selected: Bool = true, both: Bool = false, text: [(String, String)]? = nil, pill: String? = nil) throws -> NSBitmapImageRep {
+        var result: NSBitmapImageRep?
         try AlertTests.withHost { host in
             host.primaryWindow.window.appearance = NSAppearance(named: appearance)
-            let window = host.primaryWindow.window as? HostWindow
-            if pictured { window?.pictured = (focused, focused) }
-            defer { if pictured { window?.pictured = nil } }
             var batch: [UInt8] = [0] + AlertTests.elem(kind, 1, in: 0)
             for (name, value) in [("width", "fixed:200"), ("height", "fixed:140"), ("border", "none")] + (both ? [("selection", "many")] : []) + attrs { batch += AlertTests.attr(name, value, at: 1) }
             for index in 0..<4 {
@@ -69,7 +61,7 @@ enum ListTintTests {
             host.primaryWindow.window.display()
             let picture = try require(scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds), "No picture.")
             scroll.cacheDisplay(in: scroll.bounds, to: picture)
-            result = (picture, table.convert(table.rect(ofRow: 1), to: scroll))
+            result = picture
         }
         return try require(result, "No picture.")
     }
@@ -96,7 +88,7 @@ enum ListTintTests {
             let own = try picture(kind, [("style", style)], appearance, focused: true), none = try picture(kind, [("style", style)], appearance, focused: false)
             let tinted = try picture(kind, [("style", style), ("tint", "adaptive:008000:00a000")], appearance, focused: true)
             let shape = changes(own, none), wrong = zip(shape, changes(tinted, none)).count { $0 != $1 }
-            try check(shape.count { $0 } >= 900 && wrong <= 5, "In a \(style) \(kind) with \(appearance.rawValue), \(shape.count { $0 }) pixels are selected, and \(wrong) differ with a tint.")
+            try check(shape.count { $0 } > 1_000 && wrong <= 5, "In a \(style) \(kind) with \(appearance.rawValue), \(shape.count { $0 }) pixels are selected, and \(wrong) differ with a tint.")
         }
     }
 
@@ -110,7 +102,7 @@ enum ListTintTests {
                 guard let color = own.colorAt(x: own.pixelsWide / 2, y: y), let before = none.colorAt(x: own.pixelsWide / 2, y: y) else { return false }
                 return color.redComponent > before.redComponent + 0.05 && color.blueComponent > color.redComponent + 0.2
             }
-            try check(shape >= 900 && blue, "Without the focus, \(shape) pixels of a \(kind) are selected, and \(blue ? "blue" : "none is blue").")
+            try check(shape > 1_000 && blue, "Without the focus, \(shape) pixels of a \(kind) are selected, and \(blue ? "blue" : "none is blue").")
         }
     }
 
@@ -210,24 +202,18 @@ enum ListTintTests {
         for (kind, pill, isWhite) in [("ui-list", nil, true), ("ui-outline", nil, true), ("ui-list", "clear", true), ("ui-list", "adaptive:ffff00:ffff00", false),
                                       ("ui-list", "gradient:to-bottom:adaptive:ffff00:ffff00,adaptive:ffffa0:ffffa0", false)] as [(String, String?, Bool)] {
             let attrs = [("color", "adaptive:ff0000:ff0000"), ("weight", "bold")]
-            let (picture, selectedRect) = try pictureAndSelection(kind, [("style", "full-width")], .aqua, focused: true, text: attrs, pill: pill, pictured: true)
+            let picture = try picture(kind, [("style", "full-width")], .aqua, focused: true, text: attrs, pill: pill)
             let bytes = try require(picture.bitmapData, "No pixels."), samples = picture.samplesPerPixel
-            let scale = CGFloat(picture.pixelsHigh) / 140
-            let firstY = max(0, Int((selectedRect.minY * scale).rounded(.up)))
-            let lastY = min(picture.pixelsHigh, Int((selectedRect.maxY * scale).rounded(.down)))
-            var white = 0, red = 0, matchedRows = 0, firstRed: (Int, Int, Int, Int, Int)?
-            for y in firstY..<lastY {
-                matchedRows += 1
+            var white = 0, red = 0
+            // Only the selection is not white at its end.
+            for y in 0..<picture.pixelsHigh where bytes[y * picture.bytesPerRow + (picture.pixelsWide - 4) * samples] < 200 {
                 for x in 0..<picture.pixelsWide {
                     let at = y * picture.bytesPerRow + x * samples, parts = (0..<3).map { Int(bytes[at + $0]) }
                     if (parts.min() ?? 0) > 240 { white += 1 }
-                    if parts[0] - max(parts[1], parts[2]) > 120 {
-                        red += 1
-                        if firstRed == nil { firstRed = (x, y, parts[0], parts[1], parts[2]) }
-                    }
+                    if parts[0] - max(parts[1], parts[2]) > 120 { red += 1 }
                 }
             }
-            try check(isWhite ? white > 40 && red == 0 : red > 40, "In a \(kind) on \(pill ?? "the row"), red text has \(white) white pixels and \(red) red ones across \(matchedRows) selected rows (\(picture.pixelsWide)x\(picture.pixelsHigh)), firstRed=\(String(describing: firstRed)).")
+            try check(isWhite ? white > 40 && red == 0 : red > 40, "In a \(kind) on \(pill ?? "the row"), red text has \(white) white pixels and \(red) red ones.")
         }
     }
 }

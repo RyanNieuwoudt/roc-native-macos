@@ -10,14 +10,14 @@ name: Release
 #
 #   validate   the version, the default branch, an unused tag, the notes,
 #              the pinned compiler, the latest final release (workflow -- validate)
-#   build      macos-15: the version against that release (roc bump), the
+#   build      macos-26: the version against that release (roc bump), the
 #              whole check gate, then the bundle from the very
 #              hosts the gate built and tested (Apple silicon and Intel), the
 #              tool bundle, the examples and fixtures archives, every archived app
 #              built against the served bundle and run, an app created, built
 #              and tested with the installed tool, the bundle's SBOM sidecars and the
 #              notes
-#   intel      macos-15-intel: the same candidate's files on an Intel Mac:
+#   intel      macos-26-intel: the same candidate's files on an Intel Mac:
 #              every archived app built natively against the served
 #              bundle and run, and an app created, built (universal) and
 #              tested with the installed tool
@@ -25,7 +25,7 @@ name: Release
 #              archived app cross-compiled for arm64mac and x64mac from
 #              the bundle, an app created, checked, built and packaged with the
 #              installed tool, and each archived app with assets/ built with it
-#   cross-run  macos-15 and macos-15-intel: those cross-compiled apps run
+#   cross-run  macos-26 and macos-26-intel: those cross-compiled apps run
 #              their specs, each Mac its own programs and the
 #              universal .apps
 #   attest     build provenance for every published file
@@ -50,7 +50,7 @@ jobs:
   # Pass the pinned version to the cross-build jobs, which have no checkout.
   validate:
     name: Validate the release
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 10
     permissions:
       contents: read
@@ -86,7 +86,7 @@ jobs:
   build:
     name: Build and test the release on macOS
     needs: validate
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 75
     permissions:
       contents: read
@@ -226,7 +226,7 @@ jobs:
   intel:
     name: Test the release on an Intel Mac
     needs: [validate, build]
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 60
     permissions:
       contents: read
@@ -467,8 +467,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, target: arm64mac }
-          - { runner: macos-15-intel, target: x64mac }
+          - { runner: macos-26, target: arm64mac }
+          - { runner: macos-26-intel, target: x64mac }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

@@ -8,11 +8,11 @@ name: Linker inputs
 # request's branch with release_candidate set, verifies this run and its
 # attestations, publishes the archive and commits link-inputs.lock.json.
 #
-#   build     macos-15: the archive twice (identical bytes required), then the
+#   build     macos-26: the archive twice (identical bytes required), then the
 #             hosts built from the same commit (Apple silicon and Intel) linked
 #             against it: each example and fixture app built for Apple silicon and its
 #             specs run (the final link and the run)
-#   intel     macos-15-intel: the same candidate, the stubs' x86_64 slice,
+#   intel     macos-26-intel: the same candidate, the stubs' x86_64 slice,
 #             with the hosts that job built: the audit of the Intel `roc`'s
 #             run shims, each example and fixture app built for Intel and its specs
 #             run, the counter's also through `roc src/main.roc`
@@ -44,7 +44,7 @@ concurrency:
 jobs:
   build:
     name: Build the stubs twice and link every example against them
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     permissions:
       contents: read
@@ -94,7 +94,7 @@ jobs:
   intel:
     name: Link and run every example against the stubs on an Intel Mac
     needs: build
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 60
     permissions:
       contents: read

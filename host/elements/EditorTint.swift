@@ -183,11 +183,8 @@ final class ComboBox: NSComboBox, EditorTinted, TypedField {
     /// The room that AppKit keeps for a bezel around the text, beyond that of a text field.
     private var spare: BareRoom { isBezeled || drawsBackground ? .none : .comboBox(controlSize) }
     override var alignmentRectInsets: NSEdgeInsets { spare.beside(super.alignmentRectInsets, userInterfaceLayoutDirection) }
-    // AppKit takes the insets out of the size itself, but not out of the lines of text on macOS 26.
-    override var firstBaselineOffsetFromTop: CGFloat {
-        if #available(macOS 26, *) { return super.firstBaselineOffsetFromTop - spare.line }
-        return super.firstBaselineOffsetFromTop
-    }
+    // AppKit takes the insets out of the size itself, but not out of the lines of text.
+    override var firstBaselineOffsetFromTop: CGFloat { super.firstBaselineOffsetFromTop - spare.line }
     override var lastBaselineOffsetFromBottom: CGFloat { super.lastBaselineOffsetFromBottom + spare.line - spare.top - spare.bottom }
 }
 

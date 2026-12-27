@@ -295,7 +295,7 @@ baseline Intel target, which a machine whose CPU does not report x86-64-v3
 (Rosetta, and some virtual machines) builds for natively. Nobody needs an
 Intel Mac to work on it: an Apple silicon Mac cross-compiles the Intel host,
 and the linker stubs serve both. CI runs what depends on the CPU on GitHub's
-Intel runner, `macos-15-intel`:
+Intel runner, `macos-26-intel`:
 
 * `deep.yml`'s `Full gate on an Intel Mac` job runs `scripts/check_all.roc --
   glue build test star examples fixtures models matrix bundle` with the hosts the `host` job

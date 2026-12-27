@@ -53,12 +53,10 @@ final class SymbolKind: ElementHandler, ElementKind {
     private func column(_ n: Node) -> Double {
         let key = (n.attrs["text-style"] ?? "body") + " " + (n.attrs["scale"] ?? "medium")
         if let known = columns[key] { return known }
-        let config = Self.shape(n.attrs)
-        let width = ["person.2", "bubble.left.and.exclamationmark.bubble.right"].compactMap {
-            symbolImage($0)?.withSymbolConfiguration(config)?.alignmentRect.width.rounded(.up)
-        }.max() ?? 0
-        columns[key] = Double(width)
-        return Double(width)
+        let usual = symbolImage("person.2")?.withSymbolConfiguration(Self.shape(n.attrs))
+        let width = Double(usual?.alignmentRect.width.rounded(.up) ?? 0)
+        columns[key] = width
+        return width
     }
 
     private func beginsSidebarRow(_ symbol: Node) -> Bool {

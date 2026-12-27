@@ -10,7 +10,7 @@ name: Deep check
 #   models   a long search of each Quint model with a fresh seed, its replay,
 #            and every transition of the captured runs
 #   intel    the gate's stages that build and run, on an Intel Mac
-#            (macos-15-intel) with the same hosts, the plain host tests and the
+#            (macos-26-intel) with the same hosts, the plain host tests and the
 #            long search of the worker runtime:
 #            the glue the Intel `roc` generates, the stub audit of the hosts
 #            and of the Intel `roc`'s own run shims, every example and fixture
@@ -38,7 +38,7 @@ jobs:
   host:
     name: Build the Swift host twice
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'deep'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     permissions:
       contents: read
@@ -67,7 +67,7 @@ jobs:
   check:
     name: Full gate
     needs: host
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     permissions:
       contents: read
@@ -103,7 +103,7 @@ jobs:
   models:
     name: Search the host models
     needs: host
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: read
@@ -137,7 +137,7 @@ jobs:
   intel:
     name: Full gate on an Intel Mac
     needs: host
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 90
     permissions:
       contents: read

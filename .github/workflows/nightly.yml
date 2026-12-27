@@ -41,7 +41,7 @@ jobs:
   # One pair, resolved once: every later job uses these tags.
   select:
     name: Select the nightly and the release
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 10
     permissions:
       contents: read
@@ -69,7 +69,7 @@ jobs:
   test:
     name: Run the release's examples on macOS
     needs: select
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     permissions:
       contents: read
