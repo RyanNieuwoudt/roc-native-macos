@@ -18,5 +18,5 @@
     (expect-visible (within (status-bar) (text "1 of 200")))
     (expect-selected (within (list "Contacts") (list-row "Alma Ruiz")) true)
     (expect-visible (text "Send the updated workshop schedule on Friday."))
-    (window-size 1080 620)
+    (window-size 960 620)
     (expect-selected (within (list "Groups") (list-row "Juniper Press")) true)))

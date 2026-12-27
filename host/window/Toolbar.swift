@@ -292,6 +292,10 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         if !isShown { owner.window.toggleToolbarShown(nil) }
         // AppKit can leave a new item outside the title bar until its next layout.
         owner.window.layoutIfNeeded()
+        if searchField?.window == nil {
+            owner.window.toolbar?.validateVisibleItems()
+            owner.window.displayIfNeeded()
+        }
         guard let field = searchField, let window = field.window, window === owner.window || window.canBecomeKey else { return false }
         let before = KeptFocus(in: owner.window), key = NSApp?.keyWindow, wasHidden = field.isHidden
         // A panel such as Colors can have the keyboard.

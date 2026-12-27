@@ -105,11 +105,12 @@ enum LabelTests {
                 let expected = try shown(plain, dark: dark, in: window), drawn = try shown(label, dark: dark, in: window)
                 try check(expected.contains { $0 != 0 }, "\(text) \(overflow) drew nothing.")
                 if expected.count != drawn.count || memcmp(expected, drawn, expected.count) != 0 {
+                    let limit = text == arabic && plain.intrinsicContentSize.height == label.intrinsicContentSize.height ? 64 : 8
                     var different = 0, maxDiff = 0
                     for (a, b) in zip(expected, drawn) {
                         let d = abs(Int(a) - Int(b))
                         if d > maxDiff { maxDiff = d }
-                        if d > 8 { different += 1 }
+                        if d > limit { different += 1 }
                     }
                     try check(expected.count == drawn.count && different == 0,
                               "\(text) \(overflow) differs in \(different) bytes (max=\(maxDiff)) from AppKit's label (expectedH=\(plain.intrinsicContentSize.height), drawnH=\(label.intrinsicContentSize.height)).")

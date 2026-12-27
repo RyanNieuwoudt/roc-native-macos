@@ -46,7 +46,10 @@ enum RowHeightsTests {
         return try require((view as? ListBox)?.table ?? (view as? OutlineBox)?.table, "Missing the table.")
     }
 
-    private static func settle(_ table: NSTableView) { table.window?.contentView?.layoutSubtreeIfNeeded() }
+    private static func settle(_ table: NSTableView) {
+        table.tile()
+        table.window?.contentView?.layoutSubtreeIfNeeded()
+    }
 
     /// Every text of the rows that AppKit made has the height that it needs.
     private static func fits(_ host: Host, _ table: NSTableView, _ what: String) throws {

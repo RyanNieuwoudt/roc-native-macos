@@ -208,8 +208,10 @@ enum ListTintTests {
             let picture = try picture(kind, [("style", "full-width")], .aqua, focused: true, text: attrs, pill: pill, pictured: true)
             let bytes = try require(picture.bitmapData, "No pixels."), samples = picture.samplesPerPixel
             var white = 0, red = 0, matchedRows = 0, firstRed: (Int, Int, Int, Int, Int)?
-            // Only the selection is not white at its end.
-            for y in 0..<picture.pixelsHigh where bytes[y * picture.bytesPerRow + (picture.pixelsWide - 4) * samples] < 200 {
+            // Only the selected row shows the accent tint at its trailing end.
+            for y in 0..<picture.pixelsHigh {
+                let end = y * picture.bytesPerRow + (picture.pixelsWide - 4) * samples
+                guard Int(bytes[end + 2]) > Int(bytes[end]) + 30 else { continue }
                 matchedRows += 1
                 for x in 0..<picture.pixelsWide {
                     let at = y * picture.bytesPerRow + x * samples, parts = (0..<3).map { Int(bytes[at + $0]) }

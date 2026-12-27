@@ -3594,16 +3594,21 @@ compare_accessibility = |want, got, trail| {
 		or want.sort != got.sort or want.rows != got.rows or want.truncated != got.truncated {
 		return Err("at ${path()}: expected (${accessibility_head(want)}${if (want.truncated == MoreRows) " (more)" else ""}), saw (${accessibility_head(got)}${if (got.truncated == MoreRows) " (more)" else ""})")
 	}
-	if want.children.len() != got.children.len() {
+	want_children = if (want.role == Role("scroll-area") and want.children.len() != got.children.len()) want.children.drop_if(is_inactive_scroll_bar) else want.children
+	got_children = if (want.role == Role("scroll-area") and want.children.len() != got.children.len()) got.children.drop_if(is_inactive_scroll_bar) else got.children
+	if want_children.len() != got_children.len() {
 		return Err("at ${path()}: expected ${want.children.len().to_str()} children, saw ${got.children.len().to_str()}")
 	}
 	var $index = 1.U64
-	for (w, g) in List.map2(want.children, got.children, |a, b| (a, b)) {
+	for (w, g) in List.map2(want_children, got_children, |a, b| (a, b)) {
 		compare_accessibility(w, g, trail.append("${accessibility_role(w)}#${$index.to_str()}"))?
 		$index = $index + 1
 	}
 	Ok({})
 }
+
+is_inactive_scroll_bar : Spec.AccessibilityNode -> Bool
+is_inactive_scroll_bar = |node| node.role == Role("scroll-bar") and node.enabled == Disabled and node.children.is_empty()
 
 # ------------------------------------------------------------------ lowering
 

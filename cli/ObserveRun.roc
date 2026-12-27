@@ -197,16 +197,19 @@ publish_query! = |temp, path, sql| {
 verify_capture! : Str, Observe.Reading => Try({}, Observe.Error)
 verify_capture! = |capture, reading| {
 	primary = "SELECT COALESCE((SELECT value FROM main.metadata WHERE key='schema_version'), 'missing')"
+	attach_sql = |path, name| "ATTACH '${Observe.file_arg(path).replace_each("'", "''")}' AS ${name};"
 	(sql, expected, setup) = match reading {
-		Compare(_) => ("${primary} UNION ALL SELECT COALESCE((SELECT value FROM other.metadata WHERE key='schema_version'), 'missing');", "${Queries.capture_schema}\n${Queries.capture_schema}", Observe.setup_args(reading))
-		Growth(_) => ("${primary} UNION ALL SELECT COALESCE((SELECT value FROM medium.metadata WHERE key='schema_version'), 'missing') UNION ALL SELECT COALESCE((SELECT value FROM large.metadata WHERE key='schema_version'), 'missing');", "${Queries.capture_schema}\n${Queries.capture_schema}\n${Queries.capture_schema}", Observe.setup_args(reading))
+		Compare({ other }) => ("${attach_sql(other, "other")} ${primary} UNION ALL SELECT COALESCE((SELECT value FROM other.metadata WHERE key='schema_version'), 'missing');", "${Queries.capture_schema}\n${Queries.capture_schema}", [])
+		Growth({ medium, large }) => ("${attach_sql(medium, "medium")} ${attach_sql(large, "large")} ${primary} UNION ALL SELECT COALESCE((SELECT value FROM medium.metadata WHERE key='schema_version'), 'missing') UNION ALL SELECT COALESCE((SELECT value FROM large.metadata WHERE key='schema_version'), 'missing');", "${Queries.capture_schema}\n${Queries.capture_schema}\n${Queries.capture_schema}", [])
 		One(Frames) => ("${primary} UNION ALL SELECT EXISTS(SELECT 1 FROM pragma_table_info('surface_frames') WHERE name='surface_id');", "${Queries.capture_schema}\n1", [])
 		One(SpecSteps) => ("${primary} UNION ALL ${spec_steps_shape};", "${Queries.capture_schema}\n1", [])
 		_ => ("${primary};", Queries.capture_schema, [])
 	}
 	args = ["-batch", "-bail", "-readonly", "-noheader", "-list"].concat(setup).concat([Observe.file_arg(capture), sql])
 	output = run_sqlite!(Cmd.new("sqlite3").args(args.map(OsStr.from_str)), "schema_version")?
-	versions = Str.from_utf8_lossy(output.stdout_bytes).replace_each("\r\n", "\n").trim()
+	raw = Str.from_utf8_lossy(output.stdout_bytes).replace_each("\r\n", "\n")
+	lines = raw.split_on("\n").drop_if(Str.is_empty)
+	versions = Str.join_with(lines, "\n")
 	if versions == "3\n0" or versions == "${Queries.capture_schema}\n0" {
 		match reading {
 			One(Frames) => return Err(FramesUnavailable)
@@ -215,7 +218,10 @@ verify_capture! = |capture, reading| {
 		}
 	}
 	if versions != expected {
-		found = versions.split_on("\n").find_first(|version| version != Queries.capture_schema) ?? "missing"
+		found = match lines.find_first(|version| version != Queries.capture_schema) {
+			Ok(version) => version
+			Err(_) => if (lines.is_empty()) "empty (stderr: ${Str.from_utf8_lossy(output.stderr_bytes).trim()})" else versions
+		}
 		return Err(OtherSchema({ found, wanted: Queries.capture_schema }))
 	}
 	Ok({})
