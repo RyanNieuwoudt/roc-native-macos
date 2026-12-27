@@ -191,15 +191,61 @@ idle (step) AS (
     SELECT step FROM plan
     WHERE step NOT IN (SELECT step FROM counts WHERE count > 0 GROUP BY step HAVING count(DISTINCT part) = 3)
 ),
+-- macOS 15's /usr/bin/sqlite3 is built without SQLITE_ENABLE_MATH_FUNCTIONS,
+-- so compute natural logs without calling ln() or pow().
+ln_in (id, v) AS (
+    SELECT 'a:' || step || ':' || name, max(small, floor) * 1.0 FROM sides WHERE small <> medium OR medium <> large
+    UNION ALL
+    SELECT 'b:' || step || ':' || name, max(medium, floor) * 1.0 FROM sides WHERE small <> medium OR medium <> large
+    UNION ALL
+    SELECT 'c:' || step || ':' || name, max(large, floor) * 1.0 FROM sides WHERE small <> medium OR medium <> large
+    UNION ALL
+    SELECT 'z:small', small * 1.0 FROM sizes
+    UNION ALL
+    SELECT 'z:medium', medium * 1.0 FROM sizes
+    UNION ALL
+    SELECT 'z:large', large * 1.0 FROM sizes
+    UNION ALL
+    SELECT 'r:' || s.step || ':' || s.name,
+           (max(s.large - s.medium, 0) * 1.0 / (z.large - z.medium))
+           / (max(s.medium - s.small, s.floor) * 1.0 / (z.medium - z.small))
+    FROM sides AS s CROSS JOIN sizes AS z
+    WHERE (s.small <> s.medium OR s.medium <> s.large) AND s.large > s.medium
+),
+ln_norm (id, m, k) AS (
+    SELECT id, v, 0 FROM ln_in WHERE v > 0
+    UNION ALL
+    SELECT id,
+           CASE WHEN m >= 1.4142135623730951 THEN m / 2.0 ELSE m * 2.0 END,
+           CASE WHEN m >= 1.4142135623730951 THEN k + 1 ELSE k - 1 END
+    FROM ln_norm WHERE m >= 1.4142135623730951 OR m < 0.7071067811865476
+),
+ln_u (id, k, u, u2) AS (
+    SELECT id, k, (m - 1.0) / (m + 1.0), ((m - 1.0) / (m + 1.0)) * ((m - 1.0) / (m + 1.0))
+    FROM ln_norm WHERE m >= 0.7071067811865476 AND m < 1.4142135623730951
+),
+ln_val (id, val) AS (
+    SELECT id,
+           k * 0.6931471805599453 + 2.0 * u * (
+               1.0 + u2 * (1.0 / 3.0 + u2 * (1.0 / 5.0 + u2 * (1.0 / 7.0 + u2 / 9.0)))
+           )
+    FROM ln_u
+),
 logs (step, name, a, b, c, x, y, z, first, second, up, further, floor) AS (
     SELECT s.step, s.name,
-           ln(max(s.small, s.floor)), ln(max(s.medium, s.floor)), ln(max(s.large, s.floor)),
-           ln(z.small), ln(z.medium), ln(z.large),
+           la.val, lb.val, lc.val,
+           lx.val, ly.val, lz.val,
            -- What the added items cost, each rise against the items added.
            max(s.medium - s.small, s.floor) * 1.0 / (z.medium - z.small),
            max(s.large - s.medium, 0) * 1.0 / (z.large - z.medium),
            s.medium - s.small, s.large - s.medium, s.floor
     FROM sides AS s CROSS JOIN sizes AS z
+    JOIN ln_val AS la ON la.id = 'a:' || s.step || ':' || s.name
+    JOIN ln_val AS lb ON lb.id = 'b:' || s.step || ':' || s.name
+    JOIN ln_val AS lc ON lc.id = 'c:' || s.step || ':' || s.name
+    JOIN ln_val AS lx ON lx.id = 'z:small'
+    JOIN ln_val AS ly ON ly.id = 'z:medium'
+    JOIN ln_val AS lz ON lz.id = 'z:large'
     WHERE s.small <> s.medium OR s.medium <> s.large
 ),
 -- to_medium and to_large are the slopes of the two rises, 0 for one below
@@ -208,11 +254,12 @@ rates (step, name, constant, slope, added, to_medium, to_large, last, rose) AS (
     SELECT l.step, l.name, p.declared LIKE '(expect-growth constant%',
            (3 * (l.a * l.x + l.b * l.y + l.c * l.z) - (l.a + l.b + l.c) * (l.x + l.y + l.z))
            / (3 * (l.x * l.x + l.y * l.y + l.z * l.z) - (l.x + l.y + l.z) * (l.x + l.y + l.z)),
-           CASE WHEN l.second <= 0 THEN 0 ELSE max(0, 1 + ln(l.second / l.first) * 2 / (l.z - l.x)) END,
+           CASE WHEN l.second <= 0 THEN 0 ELSE max(0, 1 + lr.val * 2 / (l.z - l.x)) END,
            CASE WHEN l.up >= l.floor THEN round((l.b - l.a) / (l.y - l.x), 2) ELSE 0 END,
            CASE WHEN l.further >= l.floor THEN (l.c - l.b) / (l.z - l.y) ELSE 0 END,
            (l.c - l.b) / (l.z - l.y), l.further >= l.floor
     FROM logs AS l JOIN plan AS p ON p.step = l.step
+    LEFT JOIN ln_val AS lr ON lr.id = 'r:' || l.step || ':' || l.name
 ),
 -- Whether the count levels off after the middle size, so that only its first
 -- rise is left to judge. A constant count does when it stays level over the
