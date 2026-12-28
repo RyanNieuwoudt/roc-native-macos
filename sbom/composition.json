@@ -321,9 +321,14 @@
       "reason": "Development or release task; the bundle's contents are stated by its components and archive members"
     },
     {
-      "input": "task:run",
+      "input": "task:example",
       "component": "",
       "reason": "Development task; it builds and starts one example and adds nothing to any released file"
+    },
+    {
+      "input": "task:captures",
+      "component": "",
+      "reason": "Development task; it inspects observatory captures and adds nothing to any released file"
     },
     {
       "input": "task:test-models",

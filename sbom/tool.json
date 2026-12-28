@@ -168,9 +168,14 @@
       "reason": "Development or release task; the tool's contents are stated by its components"
     },
     {
-      "input": "task:run",
+      "input": "task:example",
       "component": "",
       "reason": "Development task; it builds and starts one example and adds nothing to the tool"
+    },
+    {
+      "input": "task:captures",
+      "component": "",
+      "reason": "Development task; it inspects observatory captures and adds nothing to the tool"
     },
     {
       "input": "task:test-models",
