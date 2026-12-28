@@ -2,22 +2,22 @@
   "schema_version": 1,
   "kind": "link-inputs",
   "repository": "lukewilliamboswell/roc-native-macos",
-  "release": "linker-inputs-sha256-6412875a250dc105517494dd93899996be7d255de80a915f766054c0506d6a36",
+  "release": "linker-inputs-sha256-1d8f1d6ad9c76c0677e5a902a6c6a646630378677a45fd69e34a75fb85235975",
   "manifest": {
     "asset": "build-input-release.json",
-    "sha256": "6412875a250dc105517494dd93899996be7d255de80a915f766054c0506d6a36"
+    "sha256": "1d8f1d6ad9c76c0677e5a902a6c6a646630378677a45fd69e34a75fb85235975"
   },
   "source": {
-    "input_fingerprint": "0616c9e28e2ec12b4f0b630b6db979fc123b8926d80fab0129f8e716ffefd02c",
-    "ref": "refs/heads/integration",
+    "input_fingerprint": "d4ab815a8c7ea83e420ca7ae928207deebc9b0bd2e6ead57a0b6355128c2f9db",
+    "ref": "refs/heads/main",
     "repository": "lukewilliamboswell/roc-native-macos",
-    "sha": "60acaf75c266376a419f3dd2dfe4f7dda5ef385f",
+    "sha": "32f9b1f86d04f5fdb822197ae6f5e2dce1b3ae60",
     "workflow": "lukewilliamboswell/roc-native-macos/.github/workflows/link-inputs.yml"
   },
   "targets": {
     "macos": {
       "asset": "link-inputs-macos.tar",
-      "sha256": "d4e4f51dfa7503c9cc82f5a6cb025a2c607486c9ce68b26212dee2e3c7ca8cc4",
+      "sha256": "14268c552257cf8da62b29481a72e64eae078fedeadb43ea0764759c94fafe21",
       "size": 546816
     }
   }
