@@ -7,6 +7,7 @@ import HostCore
 package final class Grants {
     private var sealState = GrantSeal()
     private static var registering: Grants?
+    private static var specInfo: [String: Any]?
     private(set) var services = ServiceRegistry.core
     var table: GrantTable { sealState.table! }
     var sealingActive: Bool { Self.registering === self && sealState.phase == .sealing }
@@ -35,6 +36,17 @@ package final class Grants {
     static func launchInfo() throws -> [String: Any]? {
         if Settings.isInBundle { return Bundle.main.infoDictionary ?? [:] }
         return try Settings.current.infoPlist.map(GrantTable.info)
+    }
+
+    static func setSpecInfo(_ info: [String: Any]) {
+        specInfo = info
+    }
+
+    static func infoValue(_ key: String) -> Any? {
+        if Settings.isInBundle { return Bundle.main.object(forInfoDictionaryKey: key) }
+        if let value = specInfo?[key] { return value }
+        if let info = try? Settings.current.infoPlist.map(GrantTable.info) { return info[key] }
+        return nil
     }
 
     /// Without a Dock icon the app isn't in the App Switcher either, and its menus don't show.

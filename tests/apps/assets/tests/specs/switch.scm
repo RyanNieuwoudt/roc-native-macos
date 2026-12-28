@@ -13,7 +13,7 @@
                          (asset-image mark.pdf :pixels 160x160 :width 14 :height 14)
                          (text "Images from assets/, beside src/" :color tertiary-label :text-style caption1))))))
     (expect-accessible (image "The chosen image") :role image :label "The chosen image")
-    (expect-accessibility (window "assets-fixture" :enabled #f :focused #t
+    (expect-accessibility (window _ :enabled #f :focused #t
                             (scroll-area :enabled #f
                               (image "The chosen image")
                               (static-text :value "About")
@@ -27,7 +27,7 @@
     (choose "Vector")
     (expect-work (picture-decode = 0))
     (expect-absent (image "The chosen image"))
-    (expect-accessibility (window "assets-fixture" :enabled #f :focused #t
+    (expect-accessibility (window _ :enabled #f :focused #t
                             (scroll-area :enabled #f
                               (static-text :value "About")
                               (static-text :value "Version 1.0")

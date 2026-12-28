@@ -252,8 +252,12 @@ extension Host {
                 if Settings.isInBundle { break }
                 do {
                     let info = try GrantTable.info(json: line.fields[0])
+                    Grants.setSpecInfo(info)
                     try grants.check(infoDictionary: info, support: Settings.applicationSupport)
                     NSApp.setActivationPolicy(Grants.activationPolicy(info))
+                    if !reloading, info["CFBundleName"] != nil, let delegate = NSApp.delegate as? AppDelegate {
+                        Menus.buildStandardBar(delegate: delegate)
+                    }
                 } catch { fatal(String(describing: error)) }
             case "failure-shot":
                 guard line.fields.isEmpty else { fatal("spec input: failure-shot takes no arguments") }

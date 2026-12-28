@@ -153,7 +153,7 @@ enum PasteboardTests {
         },
         // A spec that finds its clipboard empty says with this whether another process emptied it.
         Case("PasteboardTests.aChangeByAnotherShowsInTheState") {
-            let board = Clipboard.ownBoard(), clipboard = Clipboard(board), name = board.name.rawValue
+            let board = Clipboard.ownBoard(), clipboard = Clipboard(board), name = "spec"
             defer { board.releaseGlobally() }
             let before = board.changeCount
             try check(PasteboardService.state(of: board, clipboard) == "board \(name) - \(before)", "A state without a copy names one.")

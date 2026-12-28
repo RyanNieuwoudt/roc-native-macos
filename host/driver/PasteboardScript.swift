@@ -34,7 +34,8 @@ extension PasteboardService {
     /// The name of the pasteboard, its change count after the app's last copy, or `-`, and
     /// the one now. They differ when something else has changed it since.
     static func state(of board: NSPasteboard, _ clipboard: Clipboard) -> String {
-        "board \(board.name.rawValue) \(clipboard.countAfterCopy.map(String.init) ?? "-") \(board.changeCount)"
+        let name = board.name.rawValue.hasPrefix("roc-native-macos.") ? "spec" : board.name.rawValue
+        return "board \(name) \(clipboard.countAfterCopy.map(String.init) ?? "-") \(board.changeCount)"
     }
 
     func specStep(_ line: SpecSteps.Line, host: Host) -> Host.Performed? {

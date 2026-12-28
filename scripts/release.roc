@@ -329,20 +329,29 @@ record_apps! = |top, work, version, dependencies, url, served| {
 			.cwd(Path.utf8(top)).env("XDG_CACHE_HOME", OsStr.from_str(cache)).env("ROC_CACHE_DIR", OsStr.from_str(cache)).env("NO_COLOR", "1").timeout(Duration.seconds(300))
 		step!(command, "roc-stable build ${path} --opt=dev")?
 		Programs.stamp!(exe)?
+		meta_path = "${app_dir}/${Meta.file}"
+		fields = if Path.exists!(Path.utf8(meta_path)) ?? Bool.False {
+			Meta.from_json(read!(meta_path)?) ? |_| "${app_name}/${Meta.file} is not valid"
+		} else {
+			Meta.none
+		}
+		base_info = Meta.launch_info(fields)
+		name_entries = "\"CFBundleDisplayName\":\"${app_name}\",\"CFBundleName\":\"${app_name}\""
+		info = if (base_info == "{}") "{${name_entries}}" else "${base_info.drop_suffix("}")},${name_entries}}"
 		var $cases = []
 		for { name, portable } in $specs {
-			$cases = $cases.append(record_case!(path, "${app_dir}/src", exe, name, portable)?)
+			$cases = $cases.append(record_case!(path, "${app_dir}/src", exe, name, portable, info)?)
 		}
 		$apps = $apps.append({ path, cases: $cases })
 	}
 	Release.suite({ release: version, dependencies, apps: $apps }).map_err(Release.describe_suite_error)
 }
 
-record_case! : Str, Str, Str, Str, Spec.Parsed => Try(Release.SuiteCase, Str)
-record_case! = |path, cwd, exe, name, portable| {
+record_case! : Str, Str, Str, Str, Spec.Parsed, Str => Try(Release.SuiteCase, Str)
+record_case! = |path, cwd, exe, name, portable, info| {
 	label = "${path} [${name}]"
 	args = ["--spec", ".."]
-	stdin = Spec.lower(portable)
+	stdin = Spec.with_info(Spec.lower(portable), info)
 	output = Cmd.new(OsStr.from_str(exe)).args(args.map(OsStr.from_str)).cwd(Path.utf8(cwd)).env("NO_COLOR", "1").envs([Spec.no_printers].map(|(key, setting)| (OsStr.from_str(key), OsStr.from_str(setting)))).stdin(Bytes(stdin.to_utf8())).timeout(Duration.seconds(300)).run!() ? |error| "${label} did not finish: ${Str.inspect(error)}"
 	stdout = Str.from_utf8(output.stdout_bytes) ? |_| "${label} wrote non-UTF-8 stdout"
 	stderr = Str.from_utf8(output.stderr_bytes) ? |_| "${label} wrote non-UTF-8 stderr"

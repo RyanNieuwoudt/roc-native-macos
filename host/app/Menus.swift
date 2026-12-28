@@ -31,7 +31,7 @@ enum Menus {
     }
 
     static var appName: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? ProcessInfo.processInfo.processName
+        (Grants.infoValue("CFBundleName") as? String) ?? ProcessInfo.processInfo.processName
     }
 
     static func buildStandardBar(delegate: AppDelegate) {

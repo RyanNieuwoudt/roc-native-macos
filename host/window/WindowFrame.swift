@@ -133,7 +133,7 @@ struct WindowDeclaration {
         let title = attrs["window-title"] ?? "app"
         let literalPrefix = "text:".utf8
         if title == "app" {
-            self.title = (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            self.title = (Grants.infoValue("CFBundleDisplayName") as? String)
                 ?? ProcessInfo.processInfo.processName
         } else if title.utf8.starts(with: literalPrefix) {
             self.title = String(decoding: title.utf8.dropFirst(literalPrefix.count), as: UTF8.self)

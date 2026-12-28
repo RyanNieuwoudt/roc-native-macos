@@ -2,7 +2,9 @@
 (test "report"
   (setup (worker-pool 1))
   (steps
-    (drop "tests/fixtures/=report, one.txt" "tests/fixtures/Guide.txt")
+    (scratch-file "tests/fixtures/report_one.txt")
+    (rename-scratch "tests/fixtures/report_one.txt" "=report, one.txt")
+    (drop "tests/fixtures/report_one.txt" "tests/fixtures/Guide.txt")
     (await-work)
     (fill (text-field "Expected SHA-256") "db63d1790f91ee7b4a53c5ddbe554d5338f089c478f8a0a4432c0d2e03d9e55c")
     (await-work)
