@@ -1113,6 +1113,7 @@ enum ListSelectionTests {
                     run.next.total = 3
                     try run.finish()
                 }
+                try MainLoop.wait { seen.count { $0.view != nil } <= 6 }
                 let few = try look("With three rows")
                 try check(few.shown == 3 && few.alive <= 6, "Three rows are left, with \(few.shown) shown and \(few.alive) row views alive.")
                 autoreleasepool { run.host.apply([0] + AlertTests.remove(10)) }

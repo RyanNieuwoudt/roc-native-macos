@@ -728,7 +728,7 @@ enum ListColumnsModelTests {
                 try check(AlertTests.events.isEmpty, "Restoring a saved layout echoed a sort event.")
             }
         },
-        Case("ListColumnsModelTests.mouseAndKeyboardPressReorderedHeader") {
+        Case("ListColumnsModelTests.mouseAndKeyboardPressReorderedHeader", process: .own) {
             try AlertTests.withHost(deferredWindow: false, nativeKeys: true) { host in
                 let box = try mount(host, id: 10, schema: 0)
                 let table = box.table

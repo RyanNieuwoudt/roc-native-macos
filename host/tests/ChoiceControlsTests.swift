@@ -574,15 +574,18 @@ enum ChoiceControlsTests {
         Case("ChoiceControlsTests.stepperTracksPointerAndIgnoresDisabledPress", process: .own) {
             try withControl("stepper", listens: "change") { host, node in
                 let stepper = try require(node.view as? InputStepper, "Expected a native stepper.")
+                let window = host.primaryWindow.window
+                window.orderFrontRegardless()
+                defer { window.orderOut(nil) }
                 host.setAttr(node, "value", "5")
                 stepper.frame.size = stepper.intrinsicContentSize
-                stepper.window?.contentView?.layoutSubtreeIfNeeded()
+                window.contentView?.layoutSubtreeIfNeeded()
                 let lower = NSPoint(x: stepper.bounds.midX, y: stepper.bounds.height / 4)
-                try pointerClick(stepper, at: lower, immediate: true)
+                try pointerClick(stepper, at: lower, viaWindow: true)
                 try check(events == [event("4")] && stepper.doubleValue == 0,
-                          "The native lower arrow must propose a decrement and restore its tracking value (events=\(events.map { String(decoding: $0.payload, as: UTF8.self) }), doubleValue=\(stepper.doubleValue), frame=\(stepper.frame), isFlipped=\(stepper.isFlipped)).")
+                          "The native lower arrow must propose a decrement and restore its tracking value (events=\(events.map { String(decoding: $0.payload, as: UTF8.self) }), doubleValue=\(stepper.doubleValue)).")
                 host.setAttr(node, "enabled", "false")
-                try pointerClick(stepper, at: lower, immediate: true)
+                try pointerClick(stepper, at: lower, viaWindow: true)
                 try check(events == [event("4")] && stepper.doubleValue == 0,
                           "A disabled stepper must ignore the pointer press.")
             }
@@ -645,7 +648,7 @@ enum ChoiceControlsTests {
         try check(slider.sendAction(slider.action, to: slider.target), "The slider should send a native action.")
     }
 
-    private static func pointerClick(_ control: NSControl, at point: NSPoint, immediate: Bool = false) throws {
+    private static func pointerClick(_ control: NSControl, at point: NSPoint, viaWindow: Bool = false) throws {
         let window = try require(control.window, "Expected a mounted native control.")
         let position = control.convert(point, to: nil)
         let windowNumber = window.windowNumber
@@ -653,15 +656,6 @@ enum ChoiceControlsTests {
                                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
                                                   context: nil, eventNumber: 1, clickCount: 1, pressure: 1),
                                "Could not create the pointer press.")
-        if immediate {
-            let up = try require(NSEvent.mouseEvent(with: .leftMouseUp, location: position, modifierFlags: [],
-                                                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
-                                                    context: nil, eventNumber: 2, clickCount: 1, pressure: 0),
-                                 "Could not create the pointer release.")
-            NSApp.postEvent(up, atStart: true)
-            control.mouseDown(with: down)
-            return
-        }
         let release = Timer(timeInterval: 0.04, repeats: false) { _ in
             MainActor.assumeIsolated {
                 if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: position, modifierFlags: [],
@@ -674,7 +668,7 @@ enum ChoiceControlsTests {
         RunLoop.main.add(release, forMode: .eventTracking)
         RunLoop.main.add(release, forMode: .common)
         defer { release.invalidate() }
-        control.mouseDown(with: down)
+        if viaWindow { window.sendEvent(down) } else { control.mouseDown(with: down) }
     }
 
     private static func focus(_ control: NSControl, in host: Host) throws {
