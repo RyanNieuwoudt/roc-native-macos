@@ -314,6 +314,10 @@
           "evidence": "floorf (ISO C 7.12.9.2), in libSystem's libsystem_m: the x86-64 run shims of Roc (roc-lang/roc src/machine_code_shim, src/interpreter_shim) call it, one of the math imports a shim may have (src/builtins/shim_symbols.zig, c_math_set)"
         },
         {
+          "name": "_fma",
+          "evidence": "fma (ISO C 7.12.13.1), in libSystem's libsystem_m, called by Swift's FloatingPoint.addingProduct (used by StrideTo on Double/CGFloat) on x86-64"
+        },
+        {
           "name": "_fmod",
           "evidence": "fmod (ISO C 7.12.10.1), which Roc-compiled code calls directly, in libSystem's libsystem_m"
         },
