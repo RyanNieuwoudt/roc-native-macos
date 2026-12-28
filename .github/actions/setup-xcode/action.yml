@@ -3,15 +3,15 @@ description: >-
   Select the Xcode, and so the Swift compiler, that builds the Swift host, and
   fail unless it is exactly the reviewed build. ci.yml and release.yml both use
   it, so the stub audit (scripts/build.roc) sees the same
-  Swift symbol references in every run. The macos-15 image's default Xcode
-  (16.4, Swift 6.1) references Swift runtime symbols that Swift 6.2 inlines.
+  Swift symbol references in every run. The runner image's default Xcode
+  can change over time and reference different Swift runtime symbols.
 
 # These defaults are the one pin of the host's toolchain: scripts/build.roc
 # reads them (Build.toolchain_pin) and refuses to build the host with any
 # other Xcode unless ROC_HOST_TOOLCHAIN=any.
 #
 # To move to another Xcode: pick one the runner image lists
-# (https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md),
+# (https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md),
 # change all four values below, run `blueprint run check` with it
 # (ROC_HOST_TOOLCHAIN=any until the pin is changed), and add any symbol the
 # audit names to host/interfaces.json with its owning library and evidence.

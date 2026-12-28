@@ -1,0 +1,17 @@
+; No page needs more room than the smallest window has with both sides open. A drag to that
+; size would close the sidebar of a page that does. Sorbet has the widest page.
+(test "narrow"
+  (setup (local-storage "theme" "Sorbet"))
+  (steps
+    (press "cmd+1" :heard true)
+    (window-size 900 600)
+    (expect-visible (list "Categories"))
+    (press "cmd+2" :heard true)
+    (window-size 900 600)
+    (expect-visible (list "Categories"))
+    (press "cmd+3" :heard true)
+    (window-size 900 600)
+    (expect-visible (list "Categories"))
+    (press "cmd+4" :heard true)
+    (window-size 900 600)
+    (expect-visible (list "Categories"))))
