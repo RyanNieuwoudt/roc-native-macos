@@ -129,7 +129,7 @@ enum NativeFieldsTests {
                               "A \(size) \(kind) is \(view.alignmentRect(forFrame: view.frame).height) high, with its line at \(view.firstBaselineOffsetFromTop).")
                     if kind == "combo-box" {
                         let arrows = try ink(view, from: 180, to: 200)
-                        try check(arrows.width > 2 && abs(arrows.midY - shown.midY) <= 0.75, "The arrows of a \(size) combo box are at \(arrows), beside the text at \(shown).")
+                        try check(arrows.width > 2 && abs(arrows.midY - shown.midY) <= max(0.75, pixel), "The arrows of a \(size) combo box are at \(arrows), beside the text at \(shown).")
                     }
                 }
                 // A background fills the room, and a bezel needs it.

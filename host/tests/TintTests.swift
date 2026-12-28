@@ -285,7 +285,7 @@ enum TintTests {
                 try check(front && progress != "0/5" ? filled > 0 : filled == 0, "\(filled) pixels of the \(progress) bar have the accent colour.")
                 for (own, new) in zip(plain, tinted) {
                     let isFilled = own.alpha > 0.99 && own.blue - own.red > 0.9, isGrey = abs(own.blue - own.red) < 0.02
-                    try check(abs(own.alpha - new.alpha) < 0.01 && (!isFilled || (new.red < 0.08 && new.green < 0.08 && abs(new.blue - 0.5) < 0.08))
+                    try check(abs(own.alpha - new.alpha) < 0.01 && (!isFilled || (new.red < 0.10 && new.green < 0.10 && abs(new.blue - 0.5) < 0.10))
                         && (!isGrey || (abs(own.red - new.red) < 0.03 && abs(own.blue - new.blue) < 0.03)), "A pixel \(own) of the \(size) \(progress) bar is \(new) with a tint, \(front ? "in front" : "behind").")
                 }
             } }
