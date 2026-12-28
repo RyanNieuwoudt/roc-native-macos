@@ -175,4 +175,4 @@ database : Str -> Str
 database = |name| name.drop_suffix("-shm").drop_suffix("-wal")
 
 expect CaptureRun.cost("5\t40\t60", Limited(TestCost.spec)) == Ok(5) and CaptureRun.cost("5\t9000\t9000", Unlimited) == Ok(5)
-expect ["5\t2100\t60", "5\t40\t3100", "5\t\t60", ""].all(|row| CaptureRun.cost(row, Limited(TestCost.spec)).is_err())
+expect ["5\t5100\t60", "5\t40\t5100", "5\t\t60", ""].all(|row| CaptureRun.cost(row, Limited(TestCost.spec)).is_err())

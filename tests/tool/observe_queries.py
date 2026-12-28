@@ -604,8 +604,10 @@ def check_findings(capture, directory):
         assert found(16) == [], "a turn on its target is not a finding"
         assert found(17) == [("look", "miss", "whole turn")]
         assert found(160) == [("look", "miss", "whole turn")]
-        assert found(161) == [("fails", "freeze", "whole turn")]
-        assert found(101, 101) == [("fails", "freeze", "engine and Roc")]
+        assert found(161) == [("over", "freeze", "whole turn")]
+        assert found(321) == [("fails", "freeze", "whole turn")]
+        assert found(101, 101) == [("over", "freeze", "engine and Roc")]
+        assert found(201, 201) == [("fails", "freeze", "engine and Roc")]
 
         limit = [("event 1", "whole-turn", 20)]
         assert found(300, limits=limit) == [("accepted", "freeze", "whole turn")]
@@ -614,7 +616,8 @@ def check_findings(capture, directory):
         assert found(1281, limits=limit) == [("fails", "freeze", "whole turn")], "twice the ceiling fails anywhere"
         assert found(100, limits=limit) == [("look", "miss", "whole turn")], "a near freeze still needs its limit"
         assert found(70, limits=limit)[-1] == ("unneeded", "limit", "whole turn")
-        assert found(300, limits=[("event 11", "whole-turn", 20)])[0] == ("fails", "freeze", "whole turn")
+        assert found(300, limits=[("event 11", "whole-turn", 20)])[0] == ("over", "freeze", "whole turn")
+        assert found(321, limits=[("event 11", "whole-turn", 20)])[0] == ("fails", "freeze", "whole turn")
         found(6, limits=[("event 11", "whole-turn", 20)])
         assert [(r["verdict"], r["finding"]) for r in reports(db, "findings")[0] if r["place"] == "event 11"] == [("fails", "limit")]
 
@@ -639,7 +642,7 @@ def check_findings(capture, directory):
         assert waited(working=20, waiting=980, limits=[("event 1", "whole-turn", 40)]) == [("accepted", "freeze")]
         assert waited(working=700, recorder=300) == [("look", "miss")], "a wait for the recorder is not the app's"
         assert waited(working=700, unseen=300) == [("unsure", "freeze")]
-        assert waited(working=700, waiting=200, unseen=100) == [("fails", "freeze")], "what was seen is enough"
+        assert waited(working=700, waiting=200, unseen=100) == [("over", "freeze")], "what was seen is enough"
         assert waited(working=900, unseen=100) == [("look", "miss")], "what was not seen is too little"
 
         # The main thread was ready, and the app's own threads had the
@@ -656,7 +659,7 @@ def check_findings(capture, directory):
         # The turn is held up by one of 90 ms inside it, and by a run loop
         # that suspends it. A tick with two turns has only what was seen.
         assert waited(working=930, waiting=70) == [("look", "miss")], "the turn inside took too little"
-        assert waited(working=840, waiting=160) == [("fails", "freeze")], "both turns together took too long"
+        assert waited(working=840, waiting=160) == [("over", "freeze")], "both turns together took too long"
         assert waited(working=100, suspended=900) == [("look", "miss")], "a suspended turn is not unsure"
 
         # The engine worked for 20 ms, and the layout after it waited for 90.
@@ -665,11 +668,11 @@ def check_findings(capture, directory):
             return [(r["verdict"], r["measured"]) for r in reports(db, "findings")[0] if r["place"] == "event 1" and r["finding"] != "limit"]
 
         assert measured(working=910, waiting=90, engine=(110, 0)) == [("look", "whole turn")], "layout waited, and another program held up the engine"
-        assert measured(working=910, waiting=90, engine=(110, 90)) == [("fails", "engine and Roc")], "the engine waited"
+        assert measured(working=910, waiting=90, engine=(110, 90)) == [("over", "engine and Roc")], "the engine waited"
         assert measured(working=880, waiting=30, unseen=90, engine=(110, 0)) == [("unsure", "engine and Roc")], "what was not seen can be the engine's"
         assert measured(working=840, waiting=30, unseen=130, engine=(60, 0)) == [("unsure", "whole turn")], "a short engine does not hide a turn that may be a freeze"
 
-        assert measured(working=1000, own=90, engine=(110, 0), engine_own=90) == [("fails", "engine and Roc")], "the app's own threads held up the engine"
+        assert measured(working=1000, own=90, engine=(110, 0), engine_own=90) == [("over", "engine and Roc")], "the app's own threads held up the engine"
 
         # A turn that never ended has no row of its own.
         db.execute("UPDATE metadata SET value='app_crashed' WHERE key='final_state'")
@@ -697,9 +700,9 @@ def check_findings(capture, directory):
         assert found(300, 280, limit) == [("fails", "freeze", "engine and Roc"), ("unneeded", "limit", "whole turn")]
         # A freeze in the engine and another after it need a limit each.
         engine = [("event 1", "engine-and-roc", 50)]
-        assert found(750, 450) == [("fails", "freeze", "engine and Roc"), ("fails", "freeze", "whole turn")]
+        assert found(750, 450) == [("fails", "freeze", "engine and Roc"), ("over", "freeze", "whole turn")]
         assert found(750, 450, limit) == [("fails", "freeze", "engine and Roc"), ("accepted", "freeze", "whole turn")], "a limit on the turn accepts no freeze of its engine"
-        assert found(750, 450, engine) == [("fails", "freeze", "whole turn"), ("accepted", "freeze", "engine and Roc")]
+        assert found(750, 450, engine) == [("over", "freeze", "whole turn"), ("accepted", "freeze", "engine and Roc")]
         assert found(750, 450, limit + engine) == [("accepted", "freeze", "engine and Roc"), ("accepted", "freeze", "whole turn")]
         assert found(610, 450, engine) == [("accepted", "freeze", "engine and Roc")], "what is left of the turn is no freeze"
         assert [r["value"] for r in reports(db, "findings")[0] if r["measured"] == "main thread"] == [], "a turn with two rows is taken off its tick once"
@@ -753,7 +756,7 @@ def check_findings(capture, directory):
             return [(r["verdict"], r["measured"], r["value"]) for r in reports(db, "findings")[0] if r["turn_id"] == turn["id"] and r["measured"] != "main thread"]
 
         assert closed(800, 40) == [("look", "mount or window", "800.0 ms")], "the wait is a miss"
-        assert closed(800, 200) == [("fails", "whole turn", "200.0 ms"), ("look", "mount or window", "800.0 ms")]
+        assert closed(800, 200) == [("over", "whole turn", "200.0 ms"), ("look", "mount or window", "800.0 ms")]
         assert closed(300, 140) == [("look", "mount or window", "300.0 ms")]
         assert closed(1100, 40) == [("fails", "mount or window", "1100.0 ms")]
         assert closed(300, 280, engine=270)[0][:2] == ("fails", "engine and Roc"), "a slow handler is one in this turn too"

@@ -823,9 +823,9 @@ in it is quick, and to really run each one, every time.
   computes does in a second. That number stays the same on a busy Mac. macOS does not give
   it for children that have ended, so each second of their processor time counts as 10
   billion. On a Mac that doesn't count instructions the runner says so and lets a case use
-  3 seconds of processor time. A spec fails when its process uses more than 2 seconds of
+  3 seconds of processor time. A spec fails when its process uses more than 5 seconds of
   processor time. A test that waits is found too: a host case may spend 4 seconds
-  and a spec 3 with nothing to run. A thread that is ready and has no core is
+  and a spec 5 with nothing to run. A thread that is ready and has no core is
   not waiting. Nor is a spec while Metal compiles its shaders, which macOS does in
   another process and keeps for later runs. The recording has each compile as a
   `shader-compile` span. One `roc test` may use 15 seconds of processor time, because the

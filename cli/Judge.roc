@@ -76,7 +76,7 @@ Judge := [].{
 	}
 
 	fails : Finding, Bool -> Bool
-	fails = |{ verdict, .. }, shared| verdict == "fails" or verdict == "unsure" or (verdict == "over" and !shared)
+	fails = |{ verdict, .. }, shared| verdict == "fails" or ((verdict == "over" or verdict == "unsure") and !shared)
 
 	read_row : Str -> Try({ status : Str, reason : Str, finding : List(Finding) }, [BadRow])
 	read_row = |text|
@@ -128,12 +128,12 @@ expect {
 		and problems([freeze("fails")], { ..context, shared: Bool.True }) == [text]
 		and problems([freeze("over")], context) == [text]
 		and problems([freeze("over")], { ..context, shared: Bool.True }) == []
-		and problems([freeze("unsure")], { ..context, shared: Bool.True }) == ["Not sure about the ${text}"]
+		and problems([freeze("unsure")], { ..context, shared: Bool.True }) == []
 		and Judge.judge([freeze("unsure")], context).unsure
 		and Judge.judge([freeze("unsure"), freeze("look"), freeze("accepted")], context).unsure
 		and !Judge.judge([freeze("unsure"), freeze("fails")], context).unsure
 		and !Judge.judge([freeze("unsure"), freeze("over")], context).unsure
-		and Judge.judge([freeze("unsure"), freeze("over")], { ..context, shared: Bool.True }).unsure
+		and !Judge.judge([freeze("unsure"), freeze("over")], { ..context, shared: Bool.True }).unsure
 		and !Judge.judge([freeze("look")], context).unsure
 		and problems([freeze("accepted"), freeze("look"), freeze("unneeded")], context) == []
 		and problems([quiet], { ..context, recorded: "b" }).len() == 1

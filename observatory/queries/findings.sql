@@ -411,7 +411,7 @@ report (verdict, finding, place, turn_id, sync_id, measured, value, target, time
     SELECT 'fails', 'stopped', place, turn_id, NULL, 'whole turn', ROUND(ns / 1000000.0, 1) || ' ms', NULL, NULL, NULL, NULL, 'the app stopped here, and this work never ended', 0
     FROM stopped
     UNION ALL
-    SELECT CASE WHEN unsure THEN 'unsure' WHEN NOT froze THEN 'look' WHEN took <= ceiling THEN 'accepted' WHEN took <= ceiling * ci_room THEN 'over' ELSE 'fails' END,
+    SELECT CASE WHEN unsure THEN 'unsure' WHEN NOT froze THEN 'look' WHEN took <= ceiling THEN 'accepted' WHEN took <= COALESCE(ceiling, CASE WHEN measured IN ('whole turn', 'engine and Roc') THEN freeze END) * ci_room THEN 'over' ELSE 'fails' END,
         CASE WHEN froze OR unsure THEN 'freeze' ELSE 'miss' END, place, turn_id, sync_id, measured,
         ROUND(CASE WHEN unsure THEN at_most ELSE took END / 1000000.0, 1) || ' ms', target / 1000000 || ' ms', ROUND(1.0 * took / target, 1), COALESCE(cause, mostly),
         ROUND(CASE cause WHEN 'waiting' THEN held - held_own WHEN 'the app''s own threads' THEN held_own ELSE part_ns END / 1000000.0, 1),

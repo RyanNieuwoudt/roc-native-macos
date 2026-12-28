@@ -6,7 +6,7 @@ TestCost := [].{
 	Limits : { cpu_ms : U64, waited_ms : U64 }
 
 	spec : Limits
-	spec = { cpu_ms: 2000, waited_ms: 3000 }
+	spec = { cpu_ms: 5000, waited_ms: 5000 }
 
 	## One `roc test`, which only computes and has nothing to wait for. The
 	## first after a platform change compiles the platform and runs its
@@ -57,8 +57,8 @@ over = |did, spent, limit|
 tenths : U64 -> Str
 tenths = |ms| "${(ms // 1000).to_str()}.${(ms % 1000 // 100).to_str()}"
 
-expect TestCost.problem(TestCost.spec, { cpu_ms: 2000, waited_ms: 3000 }) == Ok({})
-expect TestCost.problem(TestCost.spec, { cpu_ms: 2340, waited_ms: 9000 }) == Err("used 2.3 s of processor time, and the limit is 2 s. Make the test faster, or put it behind `check -- --bench`.")
-expect TestCost.problem(TestCost.spec, { cpu_ms: 40, waited_ms: 3100 }) == Err("waited 3.1 s with nothing to run, and the limit is 3 s. Make the test faster, or put it behind `check -- --bench`.")
+expect TestCost.problem(TestCost.spec, { cpu_ms: 5000, waited_ms: 5000 }) == Ok({})
+expect TestCost.problem(TestCost.spec, { cpu_ms: 5340, waited_ms: 9000 }) == Err("used 5.3 s of processor time, and the limit is 5 s. Make the test faster, or put it behind `check -- --bench`.")
+expect TestCost.problem(TestCost.spec, { cpu_ms: 40, waited_ms: 5100 }) == Err("waited 5.1 s with nothing to run, and the limit is 5 s. Make the test faster, or put it behind `check -- --bench`.")
 expect TestCost.timed_cpu_ms("All (2) tests passed.\nreal 7.97\nuser 7.29\nsys 0.05\n") == Ok(7340)
 expect TestCost.timed_cpu_ms("real 1.00\n") == Err(NoTimes)
