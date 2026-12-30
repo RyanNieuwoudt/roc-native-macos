@@ -491,8 +491,8 @@ To-Do keeps the outer app (undo/redo, SQLite workers, notifications, clipboard,
 menus and unsaved popover notes) in TEA, and embeds `SignalsUi.ordered_list` as
 a Signals island so drag reordering and fine-grained row updates stay fast.
 
-In `src/main.roc`, `Tea.island` mounts the island, pushes encoded props whenever
-the model changes, and receives compact event bytes in `on_emit`:
+In `src/main.roc`, `Tea.island` mounts the island, pushes typed `Wire.Sendable`
+props whenever the model changes, and receives typed events in `on_emit`:
 
 [source,roc]
 ----
@@ -500,8 +500,8 @@ include::../examples/todos/src/main.roc[tag=todos-island]
 ----
 
 In `src/TaskListIsland.roc`, `Tea.island_store` wires the island's own
-`pf.Signals` store (`island_store`), decodes incoming props into its
-`OrderedTable`, and forwards emitted events back to TEA via `Tea.emit_to_tea`:
+`pf.Signals` store (`island_store`), decodes incoming props automatically via
+`parser_for`, and forwards typed events back to TEA via `Tea.emit_to_tea`:
 
 [source,roc]
 ----

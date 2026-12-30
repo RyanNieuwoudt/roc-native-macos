@@ -104,7 +104,7 @@ StreamRemap := [].{
 					raw_before = read_u32(batch, $at + 8)?
 					raw_tpl = read_u32(batch, $at + 12)?
 					$at = $at + 16
-					$bound_refs = $bound_refs.remove(raw_node)
+					$bound_refs = drop_ref_key($bound_refs, raw_node)
 					holes = $templates.get(raw_tpl) ? |_| UnknownTemplate(raw_tpl)
 					$out = ServiceWire.put_u32(
 						ServiceWire.put_u32(
@@ -132,7 +132,7 @@ StreamRemap := [].{
 							4 => {
 								pid = read_u32(batch, $at)?
 								$at = $at + 4
-								$bound_refs = $bound_refs.remove(pid)
+								$bound_refs = drop_ref_key($bound_refs, pid)
 								$out = ServiceWire.put_u32($out, remap_child(pid))
 							}
 							5 => {
@@ -200,7 +200,7 @@ StreamRemap := [].{
 					raw_node = read_u32(batch, $at)?
 					raw_parent = read_u32(batch, $at + 4)?
 					raw_before = read_u32(batch, $at + 8)?
-					$bound_refs = $bound_refs.remove(raw_node)
+					$bound_refs = drop_ref_key($bound_refs, raw_node)
 					head = ServiceWire.put_u32(
 						ServiceWire.put_u32(
 							ServiceWire.put_u32($out.append(8), remap_child(raw_node)),
@@ -227,7 +227,7 @@ StreamRemap := [].{
 					raw_node = read_u32(batch, $at)?
 					raw_parent = read_u32(batch, $at + 4)?
 					raw_before = read_u32(batch, $at + 8)?
-					$bound_refs = $bound_refs.remove(raw_node)
+					$bound_refs = drop_ref_key($bound_refs, raw_node)
 					head = ServiceWire.put_u32(
 						ServiceWire.put_u32(
 							ServiceWire.put_u32($out.append(10), remap_child(raw_node)),
@@ -348,7 +348,7 @@ StreamRemap := [].{
 					raw_node = read_u32(batch, $at)?
 					raw_parent = read_u32(batch, $at + 4)?
 					raw_before = read_u32(batch, $at + 8)?
-					$bound_refs = $bound_refs.remove(raw_node)
+					$bound_refs = drop_ref_key($bound_refs, raw_node)
 					head = ServiceWire.put_u32(
 						ServiceWire.put_u32(
 							ServiceWire.put_u32($out.append(26), remap_child(raw_node)),
@@ -489,6 +489,10 @@ StreamRemap := [].{
 		Ok(ServiceWire.put_u64([255], host_gen - req_offset))
 	}
 }
+
+# TODO(dict-remove-retains-values)
+drop_ref_key : Dict(U32, {}), U32 -> Dict(U32, {})
+drop_ref_key = |refs, key| refs.update(key, |_| Err(Missing))
 
 read_u8 : List(U8), U64 -> Try(U8, StreamRemap.RemapError)
 read_u8 = |bytes, at| bytes.get(at).map_err(|_| Truncated(at))
@@ -1079,7 +1083,7 @@ expect {
 					),
 					Engine.watch_latest(
 						island_cells.ticks.signal(),
-						|n| [Effect.to_engine_ask(Clock.timer(if (n == 0) 500 else 250))],
+						|n| [Clock.timer(if (n == 0) 500 else 250)],
 						Engine.react(|_, _| [island_cells.emit.post("timer-fired")]),
 					),
 					Engine.element("ui-text", [], [Engine.text_s(island_cells.filter.signal())]),

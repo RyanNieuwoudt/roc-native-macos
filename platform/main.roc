@@ -9,7 +9,7 @@ platform ""
 		main : Program.Program(State)
 	}
 	exposes [App, Audio, Charts, Clipboard, Clock, Cmd, Effect, Files, Format, Grants, Http, Layout, Look, Notifications, Print, RowSet, Signals, SignalsUi, Sqlite, Storage, System, SystemFacts, Tcp, Tea, TeaUi, Wire, Worker, Workspace]
-	packages { engine: "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.11.0/engine-8VU7TTHm1Q4G4MsnVS2ZKHidEghvXSqzPVj4VHMB8gCC.tar.zst", time: "https://github.com/lukewilliamboswell/roc-time/releases/download/0.6.1/roc-time-BXJSgpnY5WHHL3ww6LnqE4M8K3uYU8p9G5bvvn2pdQAb.tar.zst" }
+	packages { engine: "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.12.0-rc1/engine-owLCHocYdfCxmR9gPQ1CovP1yASHdcndf9YXpCXxHzC.tar.zst", time: "https://github.com/lukewilliamboswell/roc-time/releases/download/0.6.1/roc-time-BXJSgpnY5WHHL3ww6LnqE4M8K3uYU8p9G5bvvn2pdQAb.tar.zst" }
 	provides {
 		"roc_engine_ask": ask_for_host!,
 		"roc_engine_collect": collect_for_host,
@@ -139,7 +139,7 @@ Step : { cmds : List(U8), state : Handle, work : List(U8) }
 Handle : Box(State)
 
 ## The wire protocol version the engine speaks (Appendix B of
-## https://github.com/lukewilliamboswell/roc-signals/blob/0.11.0/design.md).
+## https://github.com/lukewilliamboswell/roc-signals/blob/0.12.0-rc1/design.md).
 version_for_host : () -> U32
 version_for_host = || Program.driver(main).version
 
@@ -166,40 +166,28 @@ register_grants_for_host! = || GrantHost.register!(grants)
 
 ## Mount with the boot bytes the host read for those declarations.
 init_for_host : List(U8) -> Step
-init_for_host = |boot| {
-	(state, cmds, work) = (Program.driver(main).init)(boot)
-	{ cmds, state: Box.box(state), work }
-}
+init_for_host = |boot| (Program.host(main).init)(boot)
 
 ## Route an event (node id, handler number, payload bytes) through one
 ## turn, reusing the previous call's command and work buffers.
 event_for_host : Handle, List(U8), List(U8), U32, U32, List(U8) -> Step
-event_for_host = |boxed, buf, wbuf, node, handler, payload| {
-	(next, cmds, work) = (Program.driver(main).event)(Box.unbox(boxed), buf, wbuf, node, handler, payload)
-	{ cmds, state: Box.box(next), work }
-}
+event_for_host = |boxed, buf, wbuf, node, handler, payload| (Program.host(main).event)(boxed, buf, wbuf, node, handler, payload)
 
 ## Route an event that brings handles through one turn. The staged handles
 ## move into the runtime with the call.
 handles_for_host : Handle, List(U8), List(U8), U32, U32, List(U8), List(Box(U64)) -> Step
-handles_for_host = |boxed, buf, wbuf, node, handler, record, blobs| {
-	(next, cmds, work) = (Program.driver(main).handles)(Box.unbox(boxed), buf, wbuf, node, handler, record, blobs)
-	{ cmds, state: Box.box(next), work }
-}
+handles_for_host = |boxed, buf, wbuf, node, handler, record, blobs| (Program.host(main).handles)(boxed, buf, wbuf, node, handler, record, blobs)
 
 ## Run the handler of the answer to request `id` in a turn that it shares with the
 ## answers before it and after it. The staged handles move into the runtime with
 ## the call. The host calls `settle_for_host` before any other entry.
 collect_for_host : Handle, U64, List(U8), List(Box(U64)) -> Handle
-collect_for_host = |boxed, id, record, handles| Box.box((Program.driver(main).collect)(Box.unbox(boxed), id, record, handles))
+collect_for_host = |boxed, id, record, handles| (Program.host(main).collect)(boxed, id, record, handles)
 
 ## End the shared turn: refresh what its answers wrote, once, and hand over
 ## their commands as one batch.
 settle_for_host : Handle, List(U8), List(U8) -> Step
-settle_for_host = |boxed, buf, wbuf| {
-	(next, cmds, work) = (Program.driver(main).settle)(Box.unbox(boxed), buf, wbuf)
-	{ cmds, state: Box.box(next), work }
-}
+settle_for_host = |boxed, buf, wbuf| (Program.host(main).settle)(boxed, buf, wbuf)
 
 ## A worker instance's job
 ## (see `docs/architecture-services.adoc#workers`): run the task named in the payload

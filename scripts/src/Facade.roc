@@ -16,11 +16,8 @@ Facade := [].{
 		if name == "Signals" {
 			[
 				# The platform program carries boot declarations and worker registrations.
-				# Services and effects live on platform modules; Signals re-exports Effect and SignalsEffects conveniences.
 				# The host tells of no element's scroll or visibility, and of a size only through `Look.surface`.
-				upstream("Engine", ["Program", "ProgramBuilder", "ProgramProps", "program", "program_store", "program_startup", "program_startup_store", "mounts", "on_scroll", "on_size", "on_seen", "SeenProps", "Ask", "Command", "ServiceCommand", "command", "again", "Milliseconds", "on_cleanup", "watch", "keep_current", "watch_changes", "watch_latest", "resource", "gather", "on_post", "on_post_by"]),
-				local("Effect", "Effect", ["Ask", "Command", "ServiceCommand", "command", "again"]),
-				local("SignalsEffects", "SignalsEffects", ["on_cleanup", "watch", "keep_current", "watch_changes", "watch_latest", "resource", "gather", "on_post", "on_post_by"]),
+				upstream("Engine", ["Program", "ProgramBuilder", "ProgramProps", "program", "program_store", "program_startup", "program_startup_store", "mounts", "on_scroll", "on_size", "on_seen", "SeenProps", "Milliseconds"]),
 				local("ProgramCore", "ProgramCore", ["program", "program_boot", "program_store", "program_startup", "program_startup_store"]),
 				local("GivenInternal", "GivenInternal", ["FilesHandler", "on_files"]),
 				local("WorkerRuntime", "WorkerRuntime", ["Registration"]),
@@ -47,7 +44,7 @@ Facade := [].{
 	## The commit of roc-signals that an engine named by a path is built from.
 	## To try another engine, commit it there and name that commit here.
 	engine_commit : Str
-	engine_commit = "234cfa8181be121d986c0afdae17f6e5e83f42c0"
+	engine_commit = "64a1255bbd9d47dbfd6dfbae19918b6324d5cba4"
 
 	## Whether the checkout in `dir` is what `engine_commit` says: `head` is
 	## its commit, and `changes` what `git status` lists below `engine/`.

@@ -6,7 +6,6 @@ import Effect
 import Environment
 import Program
 import ServiceWire
-import SignalsEffects
 import WorkerRuntime
 
 ## The macOS program owns its declarations and validates boot facts before
@@ -80,14 +79,15 @@ RawProgram(st) : { shared : Shared.Program(st), snapshot_declarations : List(U8)
 
 to_program : RawProgram(st) -> Program.Program(EngineHost.App(st))
 to_program = |raw| Program.with_driver_builder(
-	program_driver(raw, []),
-	|worker_names| program_driver(raw, worker_names),
+	program_drivers(raw, []),
+	|worker_names| program_drivers(raw, worker_names),
 )
 
-program_driver : RawProgram(st), List(Str) -> Program.Driver(EngineHost.App(st))
-program_driver = |raw, worker_names| {
+program_drivers : RawProgram(st), List(Str) -> (Program.Driver(EngineHost.App(st)), Program.HostDriver(EngineHost.App(st)))
+program_drivers = |raw, worker_names| {
 	plain = engine_driver(raw, worker_names)
-	{
+	driver : Program.Driver(EngineHost.App(st))
+	driver = {
 		version: plain.version,
 		keys: plain.keys,
 		init: plain.init,
@@ -96,6 +96,27 @@ program_driver = |raw, worker_names| {
 		collect: plain.collect,
 		settle: EngineHost.settle_answers,
 	}
+	host : Program.HostDriver(EngineHost.App(st))
+	host = {
+		init: |boot| {
+			(state, cmds, work) = (plain.init)(boot)
+			{ cmds, state: Box.box(state), work }
+		},
+		event: |boxed, buf, wbuf, node, handler, payload| {
+			(next, cmds, work) = EngineHost.deliver_event(Box.unbox(boxed), buf, wbuf, node, handler, payload)
+			{ cmds, state: Box.box(next), work }
+		},
+		handles: |boxed, buf, wbuf, node, handler, record, blobs| {
+			(next, cmds, work) = EngineHost.deliver_handles(Box.unbox(boxed), buf, wbuf, node, handler, record, blobs)
+			{ cmds, state: Box.box(next), work }
+		},
+		collect: |boxed, id, record, handles| Box.box((plain.collect)(Box.unbox(boxed), id, record, handles)),
+		settle: |boxed, buf, wbuf| {
+			(next, cmds, work) = EngineHost.settle_answers(Box.unbox(boxed), buf, wbuf)
+			{ cmds, state: Box.box(next), work }
+		},
+	}
+	(driver, host)
 }
 
 engine_driver : RawProgram(st), List(Str) -> EngineHost.Driver(st)
@@ -210,7 +231,7 @@ expect {
 			[],
 			[
 				Shared.text_s(status.signal()),
-				SignalsEffects.watch_latest(
+				Shared.watch_latest(
 					Shared.const({}),
 					|_| [Clock.interval(47)],
 					status.on_result(
@@ -246,7 +267,7 @@ expect {
 			[],
 			[
 				Shared.text_s(status.signal()),
-				SignalsEffects.watch_latest(
+				Shared.watch_latest(
 					Shared.const({}),
 					|_| [Environment.media_changes(query)],
 					status.on_result(
@@ -282,7 +303,7 @@ expect {
 			[],
 			[
 				Shared.text_s(status.signal()),
-				SignalsEffects.watch_latest(
+				Shared.watch_latest(
 					Shared.const({}),
 					|_| [Environment.snapshot({})],
 					status.on_result(

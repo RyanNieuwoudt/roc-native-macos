@@ -676,7 +676,7 @@ the program above.
 - Name: `open-top-level`
 - Seen with: 0.1.0
 - Marked in: `bench/app/src/main.roc`, `bench/cells/src/main.roc`,
-  `bench/ordered/src/main.roc`,
+  `bench/ordered/src/main.roc`, `bench/tea/src/IslandList.roc`,
   `bench/waits/src/main.roc`, `docs/develop.adoc`, `docs/first-app.adoc`,
   `examples/contacts/src/State.roc`,
   `tests/apps/audio/src/main.roc`, `tests/apps/builders/src/main.roc`,
@@ -743,7 +743,9 @@ examples say why. Remove that too.
 - Name: `generic-record-write`
 - Seen with: 0.1.0
 - Marked in: `bench/ordered/tests/specs/ordered.scm`,
-  `bench/cells/tests/specs/cells.scm`, `docs/develop.adoc`, `platform/Sqlite.roc`
+  `bench/cells/tests/specs/cells.scm`, `bench/tea/tests/specs/island.scm`,
+  `docs/develop.adoc`, `examples/todos/src/TaskListIsland.roc`,
+  `platform/Sqlite.roc`, `platform/TeaRuntime.roc`
 - Upstream: none found.
 
 With `--specialize=no`, a value held in a field of a generic record or tuple is
@@ -2679,3 +2681,28 @@ We haven't confirmed that `sink` differs for that reason.
 a second form. Other loops over a list literal in the host are as they were,
 because no build has differed there. When the pinned Xcode has Swift 6.4 or later,
 remove the mark and this section. The code can stay.
+
+## `Dict.remove` copies the dictionary and retains removed values under `--specialize=no`
+
+- Name: `dict-remove-retains-values`
+- Seen with: 0.1.0
+- Marked in: `platform/TeaRuntime.roc`, `platform/StreamRemap.roc`
+- Upstream: [roc#13087](https://github.com/roc-lang/roc/issues/13087)
+
+In a build with `--opt=speed --specialize=no`, calling `Dict.remove` on a
+dictionary in a loop copies the dictionary on each removal (`roc#13087`) and
+retains roughly half of the removed values (`n // 2 + 1` of `n` removed entries)
+in a seamless-sliced backing array until a later mutation replaces the backing
+buffer. In `tests/apps/files` built with `--profile speed`, clicking Clear
+removed all handler closures holding `Files.File` handles from `TeaRuntime`'s
+handler dictionary, yet `paste.scm`, `paste-pictures.scm` and `promises.scm`
+still observed open `:file` handles until a subsequent turn ran. Under
+`--opt=dev` and `--opt=speed --specialize=yes` the handles were released on the
+Clear turn itself.
+
+Removing entries through a dedicated helper that calls
+`dict.update(key, |_| Err(Missing))` keeps the dictionary uniquely owned in
+`--opt=speed --specialize=no`, releasing removed values and their handles on the
+same turn and avoiding quadratic copying. Restore direct `.remove(key)` once
+the pinned compiler fixes `roc#13087` and `tests/apps/files` passes
+`paste`, `paste-pictures` and `promises` under `--profile speed`.

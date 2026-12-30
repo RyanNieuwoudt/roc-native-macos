@@ -2,6 +2,7 @@ import App
 import Effect
 import Program as HostProgram
 import TeaRuntime
+import Wire
 
 ## The Elm Architecture (TEA) for native macOS apps.
 ##
@@ -27,7 +28,10 @@ Tea := [].{
 	## Non-final transfer progress delivered by `send_with_progress` / `latest_with_progress`.
 	ProgressInfo : TeaRuntime.ProgressInfo
 
-	## A mounted Signals-inside-TEA island builder.
+	## A typed Signals-inside-TEA island whose props and emitted messages use `Wire.Sendable`.
+	Island(props, emit) : TeaRuntime.Island(props, emit)
+
+	## Low-level raw-byte island mount function.
 	IslandMount : TeaRuntime.IslandMount
 
 	## A type-erased live Signals-inside-TEA island runner.
@@ -184,24 +188,24 @@ Tea := [].{
 	map_view = TeaRuntime.map_view
 
 	## Embed a live Signals-inside-TEA island mounted inside a container node.
-	island : { key : Str, props : List(U8), mount : IslandMount, on_emit : List(U8) -> msg } -> View(msg)
+	## Props and emitted messages are encoded and decoded automatically via `Wire.Sendable`.
+	island : { key : Str, props : props, mount : Island(props, emit), on_emit : emit -> msg } -> View(msg)
+		where [props.Wire.Sendable, emit.Wire.Sendable]
 	island = TeaRuntime.island
 
-	## Build an ingress-enabled [IslandMount] from a Signals `Store`, `Elem` view,
-	## and props ingress decoder/handler without exposing `engine.EngineHost`.
+	## Build an ingress-enabled [Island] from a Signals `Store`, `Elem` view,
+	## and props handler without exposing `engine.EngineHost`.
 	island_store = TeaRuntime.island_store
 
-	## Wrap an `Engine.Program` (with or without `EngineHost.with_root_ingress`) as an [IslandMount].
-	island_from_engine = TeaRuntime.island_from_engine
-
-	## Wrap a `Program.Program` (such as `Signals.program_store`) as an [IslandMount].
+	## Wrap a standard `Program.Program` (such as `Signals.program_store`) as a zero-prop [Island].
 	island_from_program = TeaRuntime.island_from_program
 
 	## Service command kind intercepted by `StreamRemap` for Signals-to-TEA island messages.
 	island_emit_kind : U16
 	island_emit_kind = TeaRuntime.island_emit_kind
 
-	## Emit raw bytes from inside a Signals island back to its parent TEA program's `on_emit` handler.
-	emit_to_tea : List(U8) -> Effect.Command
-	emit_to_tea = |payload| Effect.service_command({ kind: TeaRuntime.island_emit_kind, payload, handles: [] })
+	## Emit a typed `Wire.Sendable` message from inside a Signals island back to its parent TEA program's `on_emit` handler.
+	emit_to_tea : emit -> Effect.Command
+		where [emit.Wire.Sendable]
+	emit_to_tea = TeaRuntime.emit_to_tea
 }

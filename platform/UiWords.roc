@@ -373,7 +373,7 @@ UiWords :: [].{
 		"brown" => Ok(Brown)
 		"gray" => Ok(Gray)
 		"clear" => Ok(Clear)
-		_ => match word.split_on(":") {
+		_ if word.starts_with("adaptive:") and word.count_utf8_bytes() == 22 => match word.split_on(":") {
 			["adaptive", light, dark] =>
 				match (UiWords.parse_hex6(light), UiWords.parse_hex6(dark)) {
 					(Ok(in_light), Ok(in_dark)) => Ok(Adaptive({ light: in_light, dark: in_dark }))
@@ -381,6 +381,7 @@ UiWords :: [].{
 				}
 			_ => Err(UnknownColor(word))
 		}
+		_ => Err(UnknownColor(word))
 	}
 
 	## The window fill or semantic material.
@@ -425,14 +426,12 @@ UiWords :: [].{
 		"full-screen-ui" => Ok(Material(FullScreenUi))
 		"tool-tip" => Ok(Material(ToolTip))
 		"selection" => Ok(Material(Selection))
-		_ => match word.split_first(":") {
-			Ok({ before: "solid", after }) =>
-				match UiWords.decode_color(after) {
-					Ok(color) => Ok(Solid(color))
-					Err(_) => Err(UnknownWindowBackground(word))
-				}
-			_ => Err(UnknownWindowBackground(word))
-		}
+		_ if word.starts_with("solid:") =>
+			match UiWords.decode_color(word.drop_prefix("solid:")) {
+				Ok(color) => Ok(Solid(color))
+				Err(_) => Err(UnknownWindowBackground(word))
+			}
+		_ => Err(UnknownWindowBackground(word))
 	}
 
 	## The title bar style.

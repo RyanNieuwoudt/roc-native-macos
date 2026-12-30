@@ -27,16 +27,22 @@ clock = |kind, delay, delivery| {
 		label = if (delivery == Subscription) "Interval" else "Timer"
 		crash "contract: ${label}(${delay.to_str()}) exceeds 2147483647 ms"
 	}
-	Effect.ask(
-		{
+	EngineHost.make_ask(
+		EngineHost.service_request({
 			kind,
 			payload: ServiceWire.put_u32([], delay),
 			handles: [],
 			policy: { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery, exclusive: 0 },
 			local_refusal: None,
-		},
-		read_clock,
+		}),
+		read_clock_result,
 	)
+}
+
+read_clock_result : Upstream.Result -> Try(I64, [Refused, Unavailable])
+read_clock_result = |raw| match EngineHost.service_outcome(raw) {
+	Ok(outcome) => read_clock(outcome)
+	Err(_) => crash "contract: a platform request received an unrelated effect result"
 }
 
 read_clock : EngineHost.ServiceOutcome -> Try(I64, [Refused, Unavailable])

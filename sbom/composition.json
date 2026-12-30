@@ -32,12 +32,12 @@
     {
       "id": "roc-signals-engine",
       "name": "roc-signals engine package",
-      "version": "0.11.0",
+      "version": "0.12.0-rc1",
       "producer": "Person: Luke Boswell",
       "license": "UPL-1.0",
       "license_url": "",
-      "identity": "https://github.com/lukewilliamboswell/roc-signals/releases/tag/0.11.0",
-      "download": "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.11.0/engine-8VU7TTHm1Q4G4MsnVS2ZKHidEghvXSqzPVj4VHMB8gCC.tar.zst",
+      "identity": "https://github.com/lukewilliamboswell/roc-signals/releases/tag/0.12.0-rc1",
+      "download": "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.12.0-rc1/engine-owLCHocYdfCxmR9gPQ1CovP1yASHdcndf9YXpCXxHzC.tar.zst",
       "sha256": "",
       "modified": "",
       "target": "",
@@ -176,7 +176,7 @@
       "to": "roc-signals-engine",
       "relation": "dependsOn",
       "scope": "",
-      "basis": "platform/main.roc's packages section names this content-addressed bundle; the compiler fetches it when an app builds, and platform/{Engine,Layout}.roc re-expose its engine and layout APIs"
+      "basis": "platform/main.roc's packages section names this content-addressed bundle; the compiler fetches it when an app builds, and platform/{Signals,Layout}.roc re-expose its engine and layout APIs"
     },
     {
       "from": "Subject",

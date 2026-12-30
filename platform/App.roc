@@ -7,7 +7,6 @@ import GivenInternal
 import Program as HostProgram
 import ProgramCore
 import ServiceWire
-import SignalsEffects
 
 ## What macOS asks of the running app, and commands that end it.
 App := [].{
@@ -87,23 +86,15 @@ App := [].{
 	## same is true after `Refused`: this subscription was not made, and no request
 	## is lost.
 	events : () -> Effect.Ask(Event, [Refused])
-	events = || Effect.ask(
-		{
+	events = || EngineHost.make_ask(
+		EngineHost.service_request({
 			kind: events_kind,
 			payload: [],
 			handles: [],
 			policy: { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: Subscription, exclusive: 0 },
 			local_refusal: None,
-		},
-		|outcome| match outcome {
-			Answered({ tag, payload, handles }) if tag == events_answer =>
-				match read_event(payload, handles) {
-					Ok(event) => Ok(event)
-					Err(_) => crash "contract: App.events received a malformed request"
-				}
-			Refused => Err(Refused)
-			_ => crash "contract: App.events received another service's answer"
-		},
+		}),
+		read_events_result,
 	)
 
 	## Request termination as Command-Q does. An edited window with a close handler
@@ -127,6 +118,18 @@ events_kind = 224
 
 events_answer : U16
 events_answer = 256
+
+read_events_result : Upstream.Result -> Try(App.Event, [Refused])
+read_events_result = |raw| match EngineHost.service_outcome(raw) {
+	Ok(Answered({ tag, payload, handles })) if tag == events_answer =>
+		match read_event(payload, handles) {
+			Ok(event) => Ok(event)
+			Err(_) => crash "contract: App.events received a malformed request"
+		}
+	Ok(Refused) => Err(Refused)
+	Ok(_) => crash "contract: App.events received another service's answer"
+	Err(_) => crash "contract: a platform request received an unrelated effect result"
+}
 
 ## A byte for what was asked, then a link's text, the records of the files, or a tag
 ## with 0 for a click on the notification itself, or 1 and the button.
@@ -193,7 +196,7 @@ expect {
 	[(App.cancel_quit(), 231.U8), (App.quit(), 232), (App.continue_quit(), 233)]
 		.all(
 			|(command, kind)| {
-				view = || SignalsEffects.watch(Upstream.const({}), |_| [Effect.command(command)], Upstream.ignore({}))
+				view = || Upstream.watch(Upstream.const({}), |_| [Effect.command(command)], Upstream.ignore({}))
 				(_, batch, _) = (HostProgram.driver(ProgramCore.program(view)).init)([])
 				frame = [33, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 				var $at = 0

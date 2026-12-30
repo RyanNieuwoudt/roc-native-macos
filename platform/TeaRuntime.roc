@@ -4,6 +4,8 @@ import Boot
 import Effect
 import Environment
 import FileInternal
+import FileWire
+import Format
 import GivenInternal
 import Layout
 import ListWords
@@ -11,6 +13,7 @@ import Look
 import Program
 import ServiceWire
 import StreamRemap
+import Wire
 import WorkerRuntime
 
 ## Pure-Roc Elm-Architecture (TEA) runtime and Protocol 28 VDOM differ.
@@ -77,6 +80,10 @@ TeaRuntime := [].{
 	## Mount function for an embedded Signals-inside-TEA island.
 	IslandMount : StreamRemap.Offsets, List(U8) -> IslandStep
 
+	## Phantom-typed handle to a Signals-inside-TEA island whose props and emitted
+	## messages are encoded automatically via `Wire.Sendable` (`encoder_for` / `parser_for`).
+	Island(props, emit) :: IslandMount
+
 	## Element properties passed to [elem].
 	ElemProps(msg) : {
 		tag : Str,
@@ -116,8 +123,10 @@ TeaRuntime := [].{
 	]
 
 	## Opaque-friendly runtime state owned by the host between turns.
+	## `model` sits behind `Box` so Roc 0.1.0 `--specialize=no` does not copy
+	## lists/dicts/tables inside `model` during `update` (`UPSTREAM_COMPILER_BUGS.md`).
 	State(model, msg) : {
-		model : model,
+		model : Box(model),
 		mounted : Mounted,
 		next_node_id : U32,
 		next_handler_id : U32,
@@ -173,22 +182,52 @@ TeaRuntime := [].{
 	lazy : Str, (() -> VNode(msg)) -> VNode(msg)
 	lazy = |key, thunk| VNode.Lazy(key, thunk)
 
-	## Embed a live Signals-inside-TEA island mounted inside a container node.
-	island : { key : Str, props : List(U8), mount : IslandMount, on_emit : List(U8) -> msg } -> VNode(msg)
-	island = |cfg| VNode.Island(cfg)
+	## Embed a live Signals-inside-TEA island with typed `Wire.Sendable` props and emitted messages.
+	island : { key : Str, props : props, mount : Island(props, emit), on_emit : emit -> msg } -> VNode(msg)
+		where [props.Wire.Sendable, emit.Wire.Sendable]
+	island = |{ key, props, mount: Island.(raw_mount), on_emit }| {
+		encoded = encode_island_value("Tea.island", props, AsGiven)
+		VNode.Island({
+			key,
+			props: encoded,
+			mount: raw_mount,
+			on_emit: |bytes| on_emit(decode_island_emit(bytes)),
+		})
+	}
 
-	## Build an ingress-enabled [IslandMount] from a Signals `Store`, `Elem` view,
-	## and props ingress decoder/handler without exposing `engine.EngineHost` to apps.
+	## Low-level raw-byte island embedder (prefer typed [island] with [island_store]).
+	island_raw : { key : Str, props : List(U8), mount : IslandMount, on_emit : List(U8) -> msg } -> VNode(msg)
+	island_raw = |cfg| VNode.Island(cfg)
+
+	## Emit a typed `Wire.Sendable` message from inside a Signals island back to its parent TEA program.
+	emit_to_tea : emit -> Effect.Command
+		where [emit.Wire.Sendable]
+	emit_to_tea = |value| {
+		payload = encode_island_value("Tea.emit_to_tea", value, AsGiven)
+		Effect.service_command({ kind: TeaRuntime.island_emit_kind, payload, handles: [] })
+	}
+
+	## Build an ingress-enabled typed [Island] from a Signals `Store`, `Elem` view,
+	## and props handler. Props and emitted messages use `Wire.Sendable` (`encoder_for` / `parser_for`).
 	island_store : {
 		start : () -> Engine.Store(Engine.Stored(tag, st), h),
 		view : () -> Engine.Elem(Engine.StoreRoot(Engine.Stored(tag, st))),
-		decode_props : List(U8), List(EngineHost.HostHandle) -> Try(p, Str),
-		on_props : Engine.HandlerOf(Engine.StoreRoot(Engine.Stored(tag, st)), p),
-	} -> IslandMount
-	island_store = |{ start, view, decode_props, on_props }| {
+		on_props : Engine.HandlerOf(Engine.StoreRoot(Engine.Stored(tag, st)), props),
+	} -> Island(props, emit)
+		where [props.Wire.Sendable, emit.Wire.Sendable]
+	island_store = |{ start, view, on_props }| {
 		raw = EngineHost.program_raw_store({}, |_| { start: start(), view: view() })
-		prog = EngineHost.with_root_ingress(raw, { expect_initial: Bool.False, decode: |_, bytes, handles| decode_props(bytes, handles), handler: on_props })
-		TeaRuntime.island_from_engine(prog)
+		prog = EngineHost.with_root_ingress(
+			raw,
+			{
+				expect_initial: Bool.False,
+				decode: |_, bytes, _handles|
+					FileWire.decode_with_held(bytes, [])
+						.map_err(|err| "Tea.island_store: failed to decode props: ${Str.inspect(err)}"),
+				handler: on_props,
+			},
+		)
+		Island.(TeaRuntime.island_from_engine(prog))
 	}
 
 	## Wrap an `Engine.Program` (with or without `EngineHost.with_root_ingress`) as an [IslandMount].
@@ -216,20 +255,22 @@ TeaRuntime := [].{
 		}
 	}
 
-	## Wrap a standard `Program.Program` (such as `Signals.program_store`) as an [IslandMount].
+	## Wrap a standard `Program.Program` (such as `Signals.program_store`) as a zero-prop [Island].
 	## Standard `Program.Driver` values do not carry an ingress entry point, so prop pushes are no-ops.
-	island_from_program : Program.Program(st) -> IslandMount
+	island_from_program : Program.Program(st) -> Island({}, {})
 	island_from_program = |prog| {
 		driver = Program.driver(prog)
-		|offsets, _initial_props| {
-			(s0, raw0, _) = (driver.init)([])
-			r0 = unwrap_remap(StreamRemap.remap(StreamRemap.init(), offsets, raw0))
-			{
-				next: wrap_host_island(driver, s0, offsets, r0.state),
-				bytes: r0.bytes,
-				emitted: r0.emitted,
-			}
-		}
+		Island.(
+			|offsets, _initial_props| {
+				(s0, raw0, _) = (driver.init)([])
+				r0 = unwrap_remap(StreamRemap.remap(StreamRemap.init(), offsets, raw0))
+				{
+					next: wrap_host_island(driver, s0, offsets, r0.state),
+					bytes: r0.bytes,
+					emitted: r0.emitted,
+				}
+			},
+		)
 	}
 
 	## Transform the message type carried by a virtual node tree.
@@ -326,28 +367,31 @@ TeaRuntime := [].{
 
 	## Subscribe to a keyed platform request stream (`Clock.interval`, `App.events`, `App.media_changes`, etc.).
 	listen : Str, Effect.Ask(a, e), (Try(a, e) -> msg) -> Sub(msg)
-	listen = |key, ask, to_msg| match Effect.unwrap_ask(ask) {
-		Request({ data, read }) =>
-			Sub.Listen({
-				key,
-				data,
-				on_result: |outcome| Ok(to_msg(read(outcome))),
-				local_again: NoAgain,
-			})
-		Command(_) => crash "contract: Tea subscription requires a request Ask, not a Command"
-		Again(run) =>
-			Sub.Listen({
-				key,
-				data: {
-					kind: 0,
-					payload: [],
-					handles: [],
-					policy: { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: Subscription, exclusive: 0 },
-					local_refusal: None,
-				},
-				on_result: |_| Err(Ignore),
-				local_again: RunAgain(|| Ok(to_msg(run({})))),
-			})
+	listen = |key, ask, to_msg| {
+		{ request, read } = EngineHost.unwrap_ask(ask)
+		match request {
+			ServiceRequest(req) =>
+				Sub.Listen({
+					key,
+					data: EngineHost.service_request_data(req),
+					on_result: |outcome| Ok(to_msg(read(EngineHost.service_result(outcome)))),
+					local_again: NoAgain,
+				})
+			Self =>
+				Sub.Listen({
+					key,
+					data: {
+						kind: 0,
+						payload: [],
+						handles: [],
+						policy: { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: Subscription, exclusive: 0 },
+						local_refusal: None,
+					},
+					on_result: |_| Err(Ignore),
+					local_again: RunAgain(|| Ok(to_msg(read(Now)))),
+				})
+			_ => crash "contract: Tea subscription requires a request Ask, not a Command"
+		}
 	}
 
 	## Guard against leaving the app/window while `True`.
@@ -376,8 +420,8 @@ TeaRuntime := [].{
 	program = |spec| {
 		checked = validate_props(spec.props)
 		Program.with_driver_builder(
-			build_driver(spec, checked, []),
-			|worker_names| build_driver(spec, checked, worker_names),
+			build_drivers(spec, checked, []),
+			|worker_names| build_drivers(spec, checked, worker_names),
 		)
 	}
 
@@ -488,19 +532,33 @@ Encoder : {
 	counters : Counters,
 }
 
-DiffCtx(msg) : {
-	enc : Encoder,
+## Monomorphic diff/mount metadata kept separate from both `msg`-typed state and
+## the growing command `List(U8)`. Passing the command `List(U8)` directly as its
+## own argument/return keeps Roc 0.1.0's borrow inference from borrowing the record
+## and copying the command buffer at every mounted node.
+DiffTx : {
+	counters : Counters,
 	next_node_id : U32,
 	next_handler_id : U32,
 	next_island_slot : U32,
-	handlers : Dict(U64, TeaRuntime.Handler(msg)),
 	focus_map : Dict(Str, U32),
-	islands : Dict(U32, LiveIsland(msg)),
-	emitted_msgs : List(msg),
 	island_bytes : List(U8),
+	has_emitted : Bool,
 	media : List(Str),
 	worker_names : List(Str),
 }
+
+MsgCtx(msg) : {
+	handlers : Dict(U64, TeaRuntime.Handler(msg)),
+	islands : Dict(U32, LiveIsland(msg)),
+	emitted_msgs : List(msg),
+}
+
+# TODO(generic-record-write)
+spare_box : Box(U8)
+spare_box = Box.box(0)
+
+TurnMsgs(msg) : [One(msg), Many(List(msg))]
 
 # --- Namespace constants for embedded islands ---
 # TEA owns node IDs [1, island_node_stride) and req IDs [1, island_req_stride).
@@ -543,15 +601,39 @@ validate_props = |props| {
 	}
 }
 
-build_driver : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str) -> Program.Driver(TeaRuntime.State(model, msg))
-build_driver = |spec, checked, worker_names| {
-	version: TeaRuntime.protocol_version,
-	keys: || checked.decl_bytes,
-	init: |boot_bytes| run_init(spec, checked, worker_names, boot_bytes),
-	event: |state, _buf, wbuf, node_id, handler_id, payload| run_event(spec, checked, worker_names, state, wbuf, node_id, handler_id, payload),
-	handles: |state, _buf, wbuf, node_id, handler_id, record, blobs| run_handles(spec, checked, worker_names, state, wbuf, node_id, handler_id, record, blobs),
-	collect: |state, req_id, record, handles| run_collect(spec, checked, state, req_id, record, handles),
-	settle: |state, _buf, wbuf| run_settle(spec, checked, worker_names, state, wbuf),
+build_drivers : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str) -> (Program.Driver(TeaRuntime.State(model, msg)), Program.HostDriver(TeaRuntime.State(model, msg)))
+build_drivers = |spec, checked, worker_names| {
+	driver : Program.Driver(TeaRuntime.State(model, msg))
+	driver = {
+		version: TeaRuntime.protocol_version,
+		keys: || checked.decl_bytes,
+		init: |boot_bytes| run_init(spec, checked, worker_names, boot_bytes),
+		event: |state, buf, wbuf, node_id, handler_id, payload| run_event(spec, checked, worker_names, state, buf, wbuf, node_id, handler_id, payload),
+		handles: |state, buf, wbuf, node_id, handler_id, record, blobs| run_handles(spec, checked, worker_names, state, buf, wbuf, node_id, handler_id, record, blobs),
+		collect: |state, req_id, record, handles| run_collect(spec, checked, state, req_id, record, handles),
+		settle: |state, buf, wbuf| run_settle(spec, checked, worker_names, state, buf, wbuf),
+	}
+	host : Program.HostDriver(TeaRuntime.State(model, msg))
+	host = {
+		init: |boot_bytes| {
+			(state, cmds, work) = run_init(spec, checked, worker_names, boot_bytes)
+			{ cmds, state: Box.box(state), work }
+		},
+		event: |boxed, buf, wbuf, node_id, handler_id, payload| {
+			(next, cmds, work) = run_event(spec, checked, worker_names, Box.unbox(boxed), buf, wbuf, node_id, handler_id, payload)
+			{ cmds, state: Box.box(next), work }
+		},
+		handles: |boxed, buf, wbuf, node_id, handler_id, record, blobs| {
+			(next, cmds, work) = run_handles(spec, checked, worker_names, Box.unbox(boxed), buf, wbuf, node_id, handler_id, record, blobs)
+			{ cmds, state: Box.box(next), work }
+		},
+		collect: |boxed, req_id, record, handles| Box.box(run_collect(spec, checked, Box.unbox(boxed), req_id, record, handles)),
+		settle: |boxed, buf, wbuf| {
+			(next, cmds, work) = run_settle(spec, checked, worker_names, Box.unbox(boxed), buf, wbuf)
+			{ cmds, state: Box.box(next), work }
+		},
+	}
+	(driver, host)
 }
 
 check_service : List(Str), List(Str), U16, List(U8) -> {}
@@ -624,6 +706,26 @@ unwrap_remap : Try(StreamRemap.RemapResult, StreamRemap.RemapError) -> StreamRem
 unwrap_remap = |res| match res {
 	Ok(r) => r
 	Err(err) => crash "contract: island stream remap failed: ${Str.inspect(err)}"
+}
+
+encode_island_value : Str, a, [AsGiven, ForLookup] -> List(U8)
+	where [a.Wire.Sendable]
+encode_island_value = |who, value, order| match FileWire.encode_with_handles(who, value, order) {
+	Ok({ bytes, handles }) =>
+		if handles.is_empty() {
+			bytes
+		} else {
+			crash "${who}: island props and emitted values cannot carry resource handles (Files.File, Sqlite.Db, Folder)"
+		}
+	Err(TooDeep) => crash "${who}: value is nested past the wire depth bound"
+	Err(NanKeys) => crash "${who}: value holds two NaN keys in one dictionary"
+}
+
+decode_island_emit : List(U8) -> emit
+	where [emit.Wire.Sendable]
+decode_island_emit = |bytes| match FileWire.decode_with_held(bytes, []) {
+	Ok(value) => value
+	Err(err) => crash "contract: Tea.island failed to decode emitted message: ${Str.inspect(err)}"
 }
 
 wrap_engine_island : EngineHost.Driver(st), EngineHost.App(st), StreamRemap.Offsets, StreamRemap.State -> TeaRuntime.IslandRunner
@@ -700,34 +802,45 @@ clamp_progress_ms : U32 -> U32
 clamp_progress_ms = |ms| if (ms < 16) 16 else ms
 
 make_send_cmd : [NoKey, Key(Str)], Effect.Ask(a, e), U32, [NoProgress, OnProgress(TeaRuntime.ProgressInfo -> msg)], (Try(a, e) -> msg) -> TeaRuntime.Cmd(msg)
-make_send_cmd = |key, ask, progress_ms, on_progress, to_msg| match Effect.unwrap_ask(ask) {
-	Request({ data, read }) =>
-		TeaRuntime.Cmd.Send({
-			key,
-			kind: ReqKind,
-			data,
-			progress_ms,
-			on_progress,
-			on_result: |outcome| Ok(to_msg(read(outcome))),
-			local_again: NoAgain,
-		})
-	Command(cmd) => TeaRuntime.Cmd.Exec(cmd)
-	Again(run) =>
-		TeaRuntime.Cmd.Send({
-			key,
-			kind: AgainKind,
-			data: {
-				kind: 0,
-				payload: [],
-				handles: [],
-				policy: { dispose: Keep, supersede: Cancel, keep_current: Allow, delivery: OneShot, exclusive: 0 },
-				local_refusal: None,
-			},
-			progress_ms: 0,
-			on_progress: NoProgress,
-			on_result: |_| Err(Ignore),
-			local_again: RunAgain(|| Ok(to_msg(run({})))),
-		})
+make_send_cmd = |key, ask, progress_ms, on_progress, to_msg| {
+	{ request, read } = EngineHost.unwrap_ask(ask)
+	match request {
+		ServiceRequest(req) =>
+			TeaRuntime.Cmd.Send({
+				key,
+				kind: ReqKind,
+				data: EngineHost.service_request_data(req),
+				progress_ms,
+				on_progress,
+				on_result: |outcome| Ok(to_msg(read(EngineHost.service_result(outcome)))),
+				local_again: NoAgain,
+			})
+		ServiceCommand(cmd) => TeaRuntime.Cmd.Exec(ServiceCommand(cmd))
+		Self =>
+			TeaRuntime.Cmd.Send({
+				key,
+				kind: AgainKind,
+				data: {
+					kind: 0,
+					payload: [],
+					handles: [],
+					policy: { dispose: Keep, supersede: Cancel, keep_current: Allow, delivery: OneShot, exclusive: 0 },
+					local_refusal: None,
+				},
+				progress_ms: 0,
+				on_progress: NoProgress,
+				on_result: |_| Err(Ignore),
+				local_again: RunAgain(|| Ok(to_msg(read(Now)))),
+			})
+		ViewTransition(names) => TeaRuntime.Cmd.Exec(ViewTransition(names))
+		Focus(name) => TeaRuntime.Cmd.Exec(Focus(name))
+		Blur(name) => TeaRuntime.Cmd.Exec(Blur(name))
+		SelectText(name) => TeaRuntime.Cmd.Exec(SelectText(name))
+		ApplyValue(name) => TeaRuntime.Cmd.Exec(ApplyValue(name))
+		FocusInPlace(name) => TeaRuntime.Cmd.Exec(FocusInPlace(name))
+		ScrollIntoView(name, props) => TeaRuntime.Cmd.Exec(ScrollIntoView(name, props))
+		ScrollTo(name, props) => TeaRuntime.Cmd.Exec(ScrollTo(name, props))
+	}
 }
 
 map_handler : TeaRuntime.Handler(a), (a -> b) -> TeaRuntime.Handler(b)
@@ -750,128 +863,147 @@ run_init = |spec, checked, worker_names, boot_bytes| {
 	facts = read_boot_facts(spec.props, boot_bytes)
 	(model0, init_cmd) = (spec.init)(facts)
 	vnode0 = (spec.view)(model0)
-	start_ctx : DiffCtx(msg)
-	start_ctx = {
-		enc: { bytes: List.with_capacity(2048), counters: zero_counters },
+	start_bytes = List.with_capacity(2048).append(0)
+	start_tx : DiffTx
+	start_tx = {
+		counters: zero_counters,
 		next_node_id: 1,
 		next_handler_id: 1,
 		next_island_slot: 1,
-		handlers: Dict.empty(),
 		focus_map: Dict.empty(),
-		islands: Dict.empty(),
-		emitted_msgs: [],
 		island_bytes: [],
+		has_emitted: Bool.False,
 		media: checked.media,
 		worker_names,
 	}
-	(mounted0, ctx1) = mount_node(start_ctx, 0, 0, vnode0)
-	# Drain any messages emitted synchronously by islands during mount.
-	(model1, extra_cmds) = apply_msgs(spec, model0, ctx1.emitted_msgs)
-	(mounted1, ctx2) = if ctx1.emitted_msgs.is_empty() {
-		(mounted0, ctx1)
-	} else {
-		diff_node({ ..ctx1, emitted_msgs: [] }, 0, 0, mounted0, (spec.view)(model1))
+	start_mctx : MsgCtx(msg)
+	start_mctx = {
+		handlers: Dict.empty(),
+		islands: Dict.empty(),
+		emitted_msgs: [],
 	}
+	(mounted0, bytes1, tx1, mctx1) = mount_node(start_bytes, start_tx, start_mctx, 0, 0, vnode0)
+	# Drain any messages emitted synchronously by islands during mount.
+	(model1, mounted1, bytes2, tx2, mctx2, extra_cmds) =
+		if !tx1.has_emitted {
+			(model0, mounted0, bytes1, tx1, mctx1, [])
+		} else {
+			{ handlers: hs0, islands: is0, emitted_msgs: em0 } = mctx1
+			(m1, more) = apply_msgs(spec, model0, em0)
+			(mn1, b2, t2, mc2) = diff_node(bytes1, { ..tx1, has_emitted: Bool.False }, { handlers: hs0, islands: is0, emitted_msgs: [] }, 0, 0, mounted0, (spec.view)(m1))
+			(m1, mn1, b2, t2, mc2, more)
+		}
 	all_cmds = if extra_cmds.is_empty() {
 		[init_cmd]
 	} else {
 		[init_cmd].concat(extra_cmds)
 	}
-	(model2, enc1, next_req1, pending1, init_changed) = run_cmds(spec, checked, worker_names, model1, ctx2.enc, ctx2.focus_map, 1, [], all_cmds)
-	(mounted_after_cmds, ctx_after_cmds) =
+	{ counters: c2_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, media: c2_md, worker_names: c2_wn, .. } = tx2
+	(model2, enc1, next_req1, pending1, init_changed) = run_cmds(spec, checked, worker_names, model1, { bytes: bytes2, counters: c2_ctrs }, c2_fm, 1, [], all_cmds)
+	{ bytes: b2_after, counters: c2_after_ctrs } = enc1
+	tx2_after : DiffTx
+	tx2_after = { counters: c2_after_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, has_emitted: Bool.False, media: c2_md, worker_names: c2_wn }
+	(mounted_after_cmds, bytes_after_cmds, tx_after_cmds, mctx_after_cmds) =
 		if init_changed {
-			diff_node({ ..ctx2, enc: enc1, emitted_msgs: [] }, 0, 0, mounted1, (spec.view)(model2))
+			diff_node(b2_after, tx2_after, mctx2, 0, 0, mounted1, (spec.view)(model2))
 		} else {
-			(mounted1, { ..ctx2, enc: enc1 })
+			(mounted1, b2_after, tx2_after, mctx2)
 		}
-	(enc2, next_req2, subs, guard_on, sub_msgs) = reconcile_subs(checked, worker_names, ctx_after_cmds.enc, next_req1, [], Bool.False, (spec.subscriptions)(model2))
+	{ counters: ca_ctrs, next_node_id: ca_nid, next_handler_id: ca_hid, next_island_slot: ca_slot, focus_map: ca_fm, island_bytes: ca_ib, media: ca_md, worker_names: ca_wn, .. } = tx_after_cmds
+	(enc2, next_req2, subs, guard_on, sub_msgs) = reconcile_subs(checked, worker_names, { bytes: bytes_after_cmds, counters: ca_ctrs }, next_req1, [], Bool.False, (spec.subscriptions)(model2))
+	{ bytes: b_with_subs, counters: c_with_subs } = enc2
+	tx_with_subs : DiffTx
+	tx_with_subs = { counters: c_with_subs, next_node_id: ca_nid, next_handler_id: ca_hid, next_island_slot: ca_slot, focus_map: ca_fm, island_bytes: ca_ib, has_emitted: Bool.False, media: ca_md, worker_names: ca_wn }
 	# If local refusals/agains occurred during init, apply them and re-diff once.
-	(final_model, final_mounted, final_ctx, final_req, final_pending, final_subs, final_guard) =
+	(final_model, final_mounted, final_bytes, final_tx, final_mctx, final_req, final_pending, final_subs, final_guard) =
 		if sub_msgs.is_empty() {
-			(model2, mounted_after_cmds, { ..ctx_after_cmds, enc: enc2 }, next_req2, pending1, subs, guard_on)
+			(model2, mounted_after_cmds, b_with_subs, tx_with_subs, mctx_after_cmds, next_req2, pending1, subs, guard_on)
 		} else {
 			(m_after, more_cmds) = apply_msgs(spec, model2, sub_msgs)
-			(m_node, c_after) = diff_node({ ..ctx_after_cmds, enc: enc2, emitted_msgs: [] }, 0, 0, mounted_after_cmds, (spec.view)(m_after))
-			(m_done, e_done, r_done, p_done, _) = run_cmds(spec, checked, worker_names, m_after, c_after.enc, c_after.focus_map, next_req2, pending1, more_cmds)
+			(m_node, b_after, t_after, mc_after) = diff_node(b_with_subs, tx_with_subs, mctx_after_cmds, 0, 0, mounted_after_cmds, (spec.view)(m_after))
+			{ counters: cs_ctrs, next_node_id: cs_nid, next_handler_id: cs_hid, next_island_slot: cs_slot, focus_map: cs_fm, island_bytes: cs_ib, media: cs_md, worker_names: cs_wn, .. } = t_after
+			(m_done, e_done, r_done, p_done, _) = run_cmds(spec, checked, worker_names, m_after, { bytes: b_after, counters: cs_ctrs }, cs_fm, next_req2, pending1, more_cmds)
 			(e_sub, r_sub, s_sub, g_sub, _) = reconcile_subs(checked, worker_names, e_done, r_done, subs, guard_on, (spec.subscriptions)(m_done))
-			(m_done, m_node, { ..c_after, enc: e_sub }, r_sub, p_done, s_sub, g_sub)
+			{ bytes: b_sub, counters: c_sub } = e_sub
+			(m_done, m_node, b_sub, { counters: c_sub, next_node_id: cs_nid, next_handler_id: cs_hid, next_island_slot: cs_slot, focus_map: cs_fm, island_bytes: cs_ib, has_emitted: Bool.False, media: cs_md, worker_names: cs_wn }, mc_after, r_sub, p_done, s_sub, g_sub)
 		}
-	out_bytes = merge_batches(final_ctx.enc.bytes, final_ctx.island_bytes)
+	{ handlers: final_handlers, islands: final_islands, .. } = final_mctx
+	out_bytes = merge_batches(finish_batch(final_bytes), final_tx.island_bytes)
 	state : TeaRuntime.State(model, msg)
 	state = {
-		model: final_model,
+		model: Box.box(final_model),
 		mounted: final_mounted,
-		next_node_id: final_ctx.next_node_id,
-		next_handler_id: final_ctx.next_handler_id,
+		next_node_id: final_tx.next_node_id,
+		next_handler_id: final_tx.next_handler_id,
 		next_req_id: final_req,
-		next_island_slot: final_ctx.next_island_slot,
-		handlers: final_ctx.handlers,
-		focus_map: final_ctx.focus_map,
-		islands: final_ctx.islands,
+		next_island_slot: final_tx.next_island_slot,
+		handlers: final_handlers,
+		focus_map: final_tx.focus_map,
+		islands: final_islands,
 		pending_island_bytes: [],
 		active_subs: final_subs,
 		pending_fx: final_pending,
 		queued_cmds: [],
 		guard_on: final_guard,
 		dirty: Bool.False,
-		counters: final_ctx.enc.counters,
+		counters: final_tx.counters,
 	}
-	(state, out_bytes, write_work_record(init_work_buf(), final_ctx.enc.counters))
+	(state, out_bytes, write_work_record(init_work_buf(), final_tx.counters))
 }
 
-run_event : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), U32, U32, List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
-run_event = |spec, checked, worker_names, state, wbuf, node_id, handler_id, payload| {
+run_event : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), List(U8), U32, U32, List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
+run_event = |spec, checked, worker_names, state, buf, wbuf, node_id, handler_id, payload| {
 	counters_with_turn = { ..state.counters, turns: state.counters.turns + 1 }
 	if node_id >= island_node_stride {
-		return route_island_event(spec, checked, worker_names, { ..state, counters: counters_with_turn }, wbuf, node_id, handler_id, payload)
+		return route_island_event(spec, checked, worker_names, { ..state, counters: counters_with_turn }, buf, wbuf, node_id, handler_id, payload)
 	}
 	key = pack_handler_key(node_id, handler_id)
 	match state.handlers.get(key) {
 		Err(KeyNotFound) => {
 			next_state = { ..state, counters: counters_with_turn }
-			(next_state, [], write_work_record(wbuf, counters_with_turn))
+			(next_state, buf.take_first(0), write_work_record(wbuf, counters_with_turn))
 		}
 		Ok(handler) => match decode_event_payload(handler, payload) {
 			Err(Ignore) => {
 				next_state = { ..state, counters: counters_with_turn }
-				(next_state, [], write_work_record(wbuf, counters_with_turn))
+				(next_state, buf.take_first(0), write_work_record(wbuf, counters_with_turn))
 			}
-			Ok(msg) => apply_turn(spec, checked, worker_names, { ..state, counters: counters_with_turn }, wbuf, [msg], [])
+			Ok(msg) => apply_turn(spec, checked, worker_names, state, counters_with_turn, buf, wbuf, One(msg), [])
 		}
 	}
 }
 
-run_handles : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), U32, U32, List(U8), List(Box(U64)) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
-run_handles = |spec, checked, worker_names, state, wbuf, node_id, handler_id, record, blobs| {
+run_handles : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), List(U8), U32, U32, List(U8), List(Box(U64)) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
+run_handles = |spec, checked, worker_names, state, buf, wbuf, node_id, handler_id, record, blobs| {
 	counters_with_turn = { ..state.counters, turns: state.counters.turns + 1 }
 	if node_id >= island_node_stride {
-		return route_island_handles(spec, checked, worker_names, { ..state, counters: counters_with_turn }, wbuf, node_id, handler_id, record, blobs)
+		return route_island_handles(spec, checked, worker_names, { ..state, counters: counters_with_turn }, buf, wbuf, node_id, handler_id, record, blobs)
 	}
 	key = pack_handler_key(node_id, handler_id)
 	match state.handlers.get(key) {
 		Err(KeyNotFound) => {
 			next_state = { ..state, counters: counters_with_turn }
-			(next_state, [], write_work_record(wbuf, counters_with_turn))
+			(next_state, buf.take_first(0), write_work_record(wbuf, counters_with_turn))
 		}
 		Ok(handler) => match decode_handles_payload(handler, record, blobs) {
 			Err(Ignore) => {
 				next_state = { ..state, counters: counters_with_turn }
-				(next_state, [], write_work_record(wbuf, counters_with_turn))
+				(next_state, buf.take_first(0), write_work_record(wbuf, counters_with_turn))
 			}
-			Ok(msg) => apply_turn(spec, checked, worker_names, { ..state, counters: counters_with_turn }, wbuf, [msg], [])
+			Ok(msg) => apply_turn(spec, checked, worker_names, state, counters_with_turn, buf, wbuf, One(msg), [])
 		}
 	}
 }
 
-route_island_event : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), U32, U32, List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
-route_island_event = |spec, checked, worker_names, state, wbuf, host_node, handler_id, payload| {
+route_island_event : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), List(U8), U32, U32, List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
+route_island_event = |spec, checked, worker_names, state, buf, wbuf, host_node, handler_id, payload| {
 	slot = host_node // island_node_stride
 	match state.islands.get(slot) {
-		Err(KeyNotFound) => (state, [], write_work_record(wbuf, state.counters))
+		Err(KeyNotFound) => (state, buf.take_first(0), write_work_record(wbuf, state.counters))
 		Ok(isl) => {
 			child_node = match StreamRemap.route_event_node(isl.offsets, host_node) {
 				Ok(n) => n
-				Err(OutsideIsland) => return (state, [], write_work_record(wbuf, state.counters))
+				Err(OutsideIsland) => return (state, buf.take_first(0), write_work_record(wbuf, state.counters))
 			}
 			step = (isl.runner.event)(child_node, handler_id, payload)
 			next_islands = state.islands.insert(slot, { ..isl, runner: step.next })
@@ -879,21 +1011,21 @@ route_island_event = |spec, checked, worker_names, state, wbuf, host_node, handl
 			if emitted.is_empty() {
 				({ ..state, islands: next_islands }, step.bytes, write_work_record(wbuf, state.counters))
 			} else {
-				apply_turn(spec, checked, worker_names, { ..state, islands: next_islands }, wbuf, emitted, step.bytes)
+				apply_turn(spec, checked, worker_names, { ..state, islands: next_islands }, state.counters, buf, wbuf, Many(emitted), step.bytes)
 			}
 		}
 	}
 }
 
-route_island_handles : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), U32, U32, List(U8), List(Box(U64)) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
-route_island_handles = |spec, checked, worker_names, state, wbuf, host_node, handler_id, record, blobs| {
+route_island_handles : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), List(U8), U32, U32, List(U8), List(Box(U64)) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
+route_island_handles = |spec, checked, worker_names, state, buf, wbuf, host_node, handler_id, record, blobs| {
 	slot = host_node // island_node_stride
 	match state.islands.get(slot) {
-		Err(KeyNotFound) => (state, [], write_work_record(wbuf, state.counters))
+		Err(KeyNotFound) => (state, buf.take_first(0), write_work_record(wbuf, state.counters))
 		Ok(isl) => {
 			child_node = match StreamRemap.route_event_node(isl.offsets, host_node) {
 				Ok(n) => n
-				Err(OutsideIsland) => return (state, [], write_work_record(wbuf, state.counters))
+				Err(OutsideIsland) => return (state, buf.take_first(0), write_work_record(wbuf, state.counters))
 			}
 			step = (isl.runner.handles)(child_node, handler_id, record, blobs)
 			next_islands = state.islands.insert(slot, { ..isl, runner: step.next })
@@ -901,65 +1033,86 @@ route_island_handles = |spec, checked, worker_names, state, wbuf, host_node, han
 			if emitted.is_empty() {
 				({ ..state, islands: next_islands }, step.bytes, write_work_record(wbuf, state.counters))
 			} else {
-				apply_turn(spec, checked, worker_names, { ..state, islands: next_islands }, wbuf, emitted, step.bytes)
+				apply_turn(spec, checked, worker_names, { ..state, islands: next_islands }, state.counters, buf, wbuf, Many(emitted), step.bytes)
 			}
 		}
 	}
 }
 
-apply_turn : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), List(msg), List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
-apply_turn = |spec, checked, worker_names, state, wbuf, initial_msgs, prefix_bytes| {
-	(model1, cmds1) = apply_msgs(spec, state.model, initial_msgs)
+apply_turn : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), Counters, List(U8), List(U8), TurnMsgs(msg), List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
+apply_turn = |spec, checked, worker_names, state, st_counters, buf, wbuf, initial_msgs, prefix_bytes| {
+	{ model: st_model, mounted: st_mounted, next_node_id: st_nid, next_handler_id: st_hid, next_req_id: st_req_id, next_island_slot: st_slot, handlers: st_handlers, focus_map: st_focus_map, islands: st_islands, pending_island_bytes: st_pending_ib, active_subs: st_active_subs, pending_fx: st_pending_fx, queued_cmds: st_queued_cmds, guard_on: st_guard_on, .. } = state
+	(model1, cmds1) = match (st_model, spare_box) {
+		(first, _) => match initial_msgs {
+			One(msg) => match (spec.update)(Box.unbox(first), msg) {
+				(m1, TeaRuntime.Cmd.None) => (m1, [])
+				(m1, c1) => (m1, [c1])
+			}
+			Many(msgs) => apply_msgs(spec, Box.unbox(first), msgs)
+		}
+	}
 	vnode = (spec.view)(model1)
-	pre_island_bytes = merge_batches(state.pending_island_bytes, prefix_bytes)
-	diff_ctx : DiffCtx(msg)
-	diff_ctx = {
-		enc: { bytes: [], counters: state.counters },
-		next_node_id: state.next_node_id,
-		next_handler_id: state.next_handler_id,
-		next_island_slot: state.next_island_slot,
-		handlers: state.handlers,
-		focus_map: state.focus_map,
-		islands: state.islands,
-		emitted_msgs: [],
+	pre_island_bytes = merge_batches(st_pending_ib, prefix_bytes)
+	diff_bytes = buf.take_first(0).append(0)
+	diff_tx : DiffTx
+	diff_tx = {
+		counters: st_counters,
+		next_node_id: st_nid,
+		next_handler_id: st_hid,
+		next_island_slot: st_slot,
+		focus_map: st_focus_map,
 		island_bytes: [],
+		has_emitted: Bool.False,
 		media: checked.media,
 		worker_names,
 	}
-	(mounted1, ctx1) = diff_node(diff_ctx, 0, 0, state.mounted, vnode)
+	diff_mctx : MsgCtx(msg)
+	diff_mctx = {
+		handlers: st_handlers,
+		islands: st_islands,
+		emitted_msgs: [],
+	}
+	(mounted1, bytes1, tx1, mctx1) = diff_node(diff_bytes, diff_tx, diff_mctx, 0, 0, st_mounted, vnode)
 	# If diffing/updating an island emitted messages, apply them and diff once more.
-	(model2, mounted2, ctx2, cmds2) =
-		if ctx1.emitted_msgs.is_empty() {
-			(model1, mounted1, ctx1, cmds1)
+	(model2, mounted2, bytes2, tx2, mctx2, cmds2) =
+		if !tx1.has_emitted {
+			(model1, mounted1, bytes1, tx1, mctx1, cmds1)
 		} else {
-			(m2, more) = apply_msgs(spec, model1, ctx1.emitted_msgs)
-			(mn2, c2) = diff_node({ ..ctx1, emitted_msgs: [] }, 0, 0, mounted1, (spec.view)(m2))
-			(m2, mn2, c2, cmds1.concat(more))
+			{ handlers: hs1, islands: is1, emitted_msgs: em1 } = mctx1
+			(m2, more) = apply_msgs(spec, model1, em1)
+			(mn2, b2, t2, mc2) = diff_node(bytes1, { ..tx1, has_emitted: Bool.False }, { handlers: hs1, islands: is1, emitted_msgs: [] }, 0, 0, mounted1, (spec.view)(m2))
+			(m2, mn2, b2, t2, mc2, cmds1.concat(more))
 		}
 	# Commands (including REF focus/scroll) run AFTER tree diffing so focus_map is fresh!
-	(model3, enc1, next_req1, pending1, cmd_changed) = run_cmds(spec, checked, worker_names, model2, ctx2.enc, ctx2.focus_map, state.next_req_id, state.pending_fx, cmds2)
-	(mounted3, ctx3) =
+	{ counters: c2_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, media: c2_md, worker_names: c2_wn, .. } = tx2
+	(model3, enc1, next_req1, pending1, cmd_changed) = run_cmds(spec, checked, worker_names, model2, { bytes: bytes2, counters: c2_ctrs }, c2_fm, st_req_id, st_pending_fx, cmds2)
+	{ bytes: b2_after, counters: c2_after_ctrs } = enc1
+	tx2_after : DiffTx
+	tx2_after = { counters: c2_after_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, has_emitted: Bool.False, media: c2_md, worker_names: c2_wn }
+	(mounted3, bytes3, tx3, mctx3) =
 		if cmd_changed {
-			diff_node({ ..ctx2, enc: enc1, emitted_msgs: [] }, 0, 0, mounted2, (spec.view)(model3))
+			diff_node(b2_after, tx2_after, mctx2, 0, 0, mounted2, (spec.view)(model3))
 		} else {
-			(mounted2, { ..ctx2, enc: enc1 })
+			(mounted2, b2_after, tx2_after, mctx2)
 		}
-	(enc2, next_req2, next_subs, next_guard, _sub_msgs) = reconcile_subs(checked, worker_names, ctx3.enc, next_req1, state.active_subs, state.guard_on, (spec.subscriptions)(model3))
-	out_bytes = merge_batches(merge_batches(pre_island_bytes, enc2.bytes), ctx3.island_bytes)
+	{ counters: c3_ctrs, next_node_id: c3_nid, next_handler_id: c3_hid, next_island_slot: c3_slot, focus_map: c3_fm, island_bytes: c3_ib, .. } = tx3
+	(enc2, next_req2, next_subs, next_guard, _sub_msgs) = reconcile_subs(checked, worker_names, { bytes: bytes3, counters: c3_ctrs }, next_req1, st_active_subs, st_guard_on, (spec.subscriptions)(model3))
+	{ handlers: c3_hs, islands: c3_is, .. } = mctx3
+	out_bytes = merge_batches(merge_batches(pre_island_bytes, finish_batch(enc2.bytes)), c3_ib)
 	next_state = {
-		model: model3,
+		model: Box.box(model3),
 		mounted: mounted3,
-		next_node_id: ctx3.next_node_id,
-		next_handler_id: ctx3.next_handler_id,
+		next_node_id: c3_nid,
+		next_handler_id: c3_hid,
 		next_req_id: next_req2,
-		next_island_slot: ctx3.next_island_slot,
-		handlers: ctx3.handlers,
-		focus_map: ctx3.focus_map,
-		islands: ctx3.islands,
+		next_island_slot: c3_slot,
+		handlers: c3_hs,
+		focus_map: c3_fm,
+		islands: c3_is,
 		pending_island_bytes: [],
 		active_subs: next_subs,
 		pending_fx: pending1,
-		queued_cmds: state.queued_cmds,
+		queued_cmds: st_queued_cmds,
 		guard_on: next_guard,
 		dirty: Bool.False,
 		counters: enc2.counters,
@@ -981,22 +1134,34 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 					Err(OutsideIsland) => return state
 				}
 				step = (isl.runner.answer)(child_req, raw_record, boxes)
-				next_islands = state.islands.insert(slot, { ..isl, runner: step.next })
+				{ model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx, queued_cmds, guard_on, dirty, counters } = state
+				next_islands = islands.insert(slot, { ..isl, runner: step.next })
 				emitted = step.emitted.map(isl.on_emit)
-				(next_model, new_cmds) = apply_msgs(spec, state.model, emitted)
+				(next_model, new_cmds) = match (st_model, spare_box) {
+					(first, _) => apply_msgs(spec, Box.unbox(first), emitted)
+				}
 				queued = if new_cmds.is_empty() {
-					state.queued_cmds
+					queued_cmds
 				} else {
-					state.queued_cmds.concat(new_cmds)
+					queued_cmds.concat(new_cmds)
 				}
 				return {
-					..state,
-					model: next_model,
+					model: Box.box(next_model),
+					mounted,
+					next_node_id,
+					next_handler_id,
+					next_req_id,
+					next_island_slot,
+					handlers,
+					focus_map,
 					islands: next_islands,
-					pending_island_bytes: merge_batches(state.pending_island_bytes, step.bytes),
+					pending_island_bytes: merge_batches(pending_island_bytes, step.bytes),
+					active_subs,
+					pending_fx,
 					queued_cmds: queued,
-					dirty: state.dirty or !emitted.is_empty(),
-					counters: { ..state.counters, fx_delivered: state.counters.fx_delivered + 1 },
+					guard_on,
+					dirty: dirty or !emitted.is_empty(),
+					counters: { ..counters, fx_delivered: counters.fx_delivered + 1 },
 				}
 			}
 		}
@@ -1006,7 +1171,8 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 		Ok(parsed) => parsed
 		Err(MalformedAnswer) => return state
 	}
-	match take_pending_fx(state.pending_fx, req_id, ended) {
+	{ model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx, queued_cmds, guard_on, dirty, counters } = state
+	match take_pending_fx(pending_fx, req_id, ended) {
 		Found(entry, remaining_fx) => {
 			(is_progress, res_msg) = match (ended, entry.delivery, entry.on_progress) {
 				(Bool.False, OneShot, OnProgress(on_p)) | (Bool.False, OneShotWithProgress, OnProgress(on_p)) =>
@@ -1020,101 +1186,124 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 			}
 			counters1 =
 				if is_progress {
-					{ ..state.counters, fx_progress: state.counters.fx_progress + 1 }
+					{ ..counters, fx_progress: counters.fx_progress + 1 }
 				} else {
-					{ ..state.counters, fx_delivered: state.counters.fx_delivered + 1 }
+					{ ..counters, fx_delivered: counters.fx_delivered + 1 }
 				}
 			match res_msg {
 				Ok(msg) => {
-					(next_model, cmd) = (spec.update)(state.model, msg)
-					next_cmds = match cmd {
-						TeaRuntime.Cmd.None => state.queued_cmds
-						_ => state.queued_cmds.append(cmd)
+					(next_model, cmd) = match (st_model, spare_box) {
+						(first, _) => (spec.update)(Box.unbox(first), msg)
 					}
-					{ ..state, model: next_model, pending_fx: remaining_fx, queued_cmds: next_cmds, dirty: Bool.True, counters: counters1 }
+					next_cmds = match cmd {
+						TeaRuntime.Cmd.None => queued_cmds
+						_ => queued_cmds.append(cmd)
+					}
+					{ model: Box.box(next_model), mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx: remaining_fx, queued_cmds: next_cmds, guard_on, dirty: Bool.True, counters: counters1 }
 				}
-				Err(Ignore) => { ..state, pending_fx: remaining_fx, counters: counters1 }
+				Err(Ignore) => { model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx: remaining_fx, queued_cmds, guard_on, dirty, counters: counters1 }
 			}
 		}
 		Missing => {
-			counters1 = { ..state.counters, fx_delivered: state.counters.fx_delivered + 1 }
-			match take_active_sub(state.active_subs, req_id, ended) {
+			counters1 = { ..counters, fx_delivered: counters.fx_delivered + 1 }
+			match take_active_sub(active_subs, req_id, ended) {
 				Found(entry, remaining_subs) =>
 					match (entry.on_result)(Answered(frame)) {
 						Ok(msg) => {
-							(next_model, cmd) = (spec.update)(state.model, msg)
-							next_cmds = match cmd {
-								TeaRuntime.Cmd.None => state.queued_cmds
-								_ => state.queued_cmds.append(cmd)
+							(next_model, cmd) = match (st_model, spare_box) {
+								(first, _) => (spec.update)(Box.unbox(first), msg)
 							}
-							{ ..state, model: next_model, active_subs: remaining_subs, queued_cmds: next_cmds, dirty: Bool.True, counters: counters1 }
+							next_cmds = match cmd {
+								TeaRuntime.Cmd.None => queued_cmds
+								_ => queued_cmds.append(cmd)
+							}
+							{ model: Box.box(next_model), mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs: remaining_subs, pending_fx, queued_cmds: next_cmds, guard_on, dirty: Bool.True, counters: counters1 }
 						}
-						Err(Ignore) => { ..state, active_subs: remaining_subs, counters: counters1 }
+						Err(Ignore) => { model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs: remaining_subs, pending_fx, queued_cmds, guard_on, dirty, counters: counters1 }
 					}
-				Missing => { ..state, counters: counters1 }
+				Missing => { model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx, queued_cmds, guard_on, dirty, counters: counters1 }
 			}
 		}
 	}
 }
 
-run_settle : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
-run_settle = |spec, checked, worker_names, state, wbuf| {
+run_settle : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
+run_settle = |spec, checked, worker_names, state, buf, wbuf| {
 	counters_with_turn = { ..state.counters, turns: state.counters.turns + 1 }
 	if !state.dirty {
-		(model1, enc1, next_req1, pending1, _) = run_cmds(spec, checked, worker_names, state.model, { bytes: [], counters: counters_with_turn }, state.focus_map, state.next_req_id, state.pending_fx, state.queued_cmds)
-		flushed_bytes = merge_batches(enc1.bytes, state.pending_island_bytes)
-		next_state = { ..state, model: model1, pending_island_bytes: [], next_req_id: next_req1, pending_fx: pending1, queued_cmds: [], counters: enc1.counters }
+		{ model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx, queued_cmds, guard_on, dirty, .. } = state
+		(model1, enc1, next_req1, pending1, _) = match (st_model, spare_box) {
+			(first, _) => run_cmds(spec, checked, worker_names, Box.unbox(first), { bytes: buf.take_first(0).append(0), counters: counters_with_turn }, focus_map, next_req_id, pending_fx, queued_cmds)
+		}
+		flushed_bytes = merge_batches(finish_batch(enc1.bytes), pending_island_bytes)
+		next_state = { model: Box.box(model1), mounted, next_node_id, next_handler_id, next_req_id: next_req1, next_island_slot, handlers, focus_map, islands, pending_island_bytes: [], active_subs, pending_fx: pending1, queued_cmds: [], guard_on, dirty, counters: enc1.counters }
 		return (next_state, flushed_bytes, write_work_record(wbuf, enc1.counters))
 	}
-	vnode = (spec.view)(state.model)
-	diff_ctx : DiffCtx(msg)
-	diff_ctx = {
-		enc: { bytes: [], counters: counters_with_turn },
-		next_node_id: state.next_node_id,
-		next_handler_id: state.next_handler_id,
-		next_island_slot: state.next_island_slot,
-		handlers: state.handlers,
-		focus_map: state.focus_map,
-		islands: state.islands,
-		emitted_msgs: [],
+	{ model: st_model_box, mounted: st_mounted, next_node_id: st_nid, next_handler_id: st_hid, next_req_id: st_req_id, next_island_slot: st_slot, handlers: st_handlers, focus_map: st_focus_map, islands: st_islands, pending_island_bytes: st_pending_ib, active_subs: st_active_subs, pending_fx: st_pending_fx, queued_cmds: st_queued_cmds, guard_on: st_guard_on, .. } = state
+	st_model = match (st_model_box, spare_box) {
+		(first, _) => Box.unbox(first)
+	}
+	vnode = (spec.view)(st_model)
+	diff_bytes = buf.take_first(0).append(0)
+	diff_tx : DiffTx
+	diff_tx = {
+		counters: counters_with_turn,
+		next_node_id: st_nid,
+		next_handler_id: st_hid,
+		next_island_slot: st_slot,
+		focus_map: st_focus_map,
 		island_bytes: [],
+		has_emitted: Bool.False,
 		media: checked.media,
 		worker_names,
 	}
-	(mounted1, ctx1) = diff_node(diff_ctx, 0, 0, state.mounted, vnode)
-	(model1, mounted2, ctx2, extra_cmds) =
-		if ctx1.emitted_msgs.is_empty() {
-			(state.model, mounted1, ctx1, [])
+	diff_mctx : MsgCtx(msg)
+	diff_mctx = {
+		handlers: st_handlers,
+		islands: st_islands,
+		emitted_msgs: [],
+	}
+	(mounted1, bytes1, tx1, mctx1) = diff_node(diff_bytes, diff_tx, diff_mctx, 0, 0, st_mounted, vnode)
+	(model1, mounted2, bytes2, tx2, mctx2, extra_cmds) =
+		if !tx1.has_emitted {
+			(st_model, mounted1, bytes1, tx1, mctx1, [])
 		} else {
-			(m1, more) = apply_msgs(spec, state.model, ctx1.emitted_msgs)
-			(mn1, c1) = diff_node({ ..ctx1, emitted_msgs: [] }, 0, 0, mounted1, (spec.view)(m1))
-			(m1, mn1, c1, more)
+			{ handlers: hs1, islands: is1, emitted_msgs: em1 } = mctx1
+			(m1, more) = apply_msgs(spec, st_model, em1)
+			(mn1, b1, t1, mc1) = diff_node(bytes1, { ..tx1, has_emitted: Bool.False }, { handlers: hs1, islands: is1, emitted_msgs: [] }, 0, 0, mounted1, (spec.view)(m1))
+			(m1, mn1, b1, t1, mc1, more)
 		}
 	all_cmds = if extra_cmds.is_empty() {
-		state.queued_cmds
+		st_queued_cmds
 	} else {
-		state.queued_cmds.concat(extra_cmds)
+		st_queued_cmds.concat(extra_cmds)
 	}
 	# Execute accumulated commands AFTER view diff so REF focus commands see the new focus_map!
-	(model2, enc1, next_req1, pending1, cmd_changed) = run_cmds(spec, checked, worker_names, model1, ctx2.enc, ctx2.focus_map, state.next_req_id, state.pending_fx, all_cmds)
-	(mounted3, ctx3) =
+	{ counters: c2_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, media: c2_md, worker_names: c2_wn, .. } = tx2
+	(model2, enc1, next_req1, pending1, cmd_changed) = run_cmds(spec, checked, worker_names, model1, { bytes: bytes2, counters: c2_ctrs }, c2_fm, st_req_id, st_pending_fx, all_cmds)
+	{ bytes: b2_after, counters: c2_after_ctrs } = enc1
+	tx2_after : DiffTx
+	tx2_after = { counters: c2_after_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, has_emitted: Bool.False, media: c2_md, worker_names: c2_wn }
+	(mounted3, bytes3, tx3, mctx3) =
 		if cmd_changed {
-			diff_node({ ..ctx2, enc: enc1, emitted_msgs: [] }, 0, 0, mounted2, (spec.view)(model2))
+			diff_node(b2_after, tx2_after, mctx2, 0, 0, mounted2, (spec.view)(model2))
 		} else {
-			(mounted2, { ..ctx2, enc: enc1 })
+			(mounted2, b2_after, tx2_after, mctx2)
 		}
-	(enc2, next_req2, next_subs, next_guard, _) = reconcile_subs(checked, worker_names, ctx3.enc, next_req1, state.active_subs, state.guard_on, (spec.subscriptions)(model2))
-	out_bytes = merge_batches(merge_batches(state.pending_island_bytes, enc2.bytes), ctx3.island_bytes)
+	{ counters: c3_ctrs, next_node_id: c3_nid, next_handler_id: c3_hid, next_island_slot: c3_slot, focus_map: c3_fm, island_bytes: c3_ib, .. } = tx3
+	(enc2, next_req2, next_subs, next_guard, _) = reconcile_subs(checked, worker_names, { bytes: bytes3, counters: c3_ctrs }, next_req1, st_active_subs, st_guard_on, (spec.subscriptions)(model2))
+	{ handlers: c3_hs, islands: c3_is, .. } = mctx3
+	out_bytes = merge_batches(merge_batches(st_pending_ib, finish_batch(enc2.bytes)), c3_ib)
 	next_state = {
-		model: model2,
+		model: Box.box(model2),
 		mounted: mounted3,
-		next_node_id: ctx3.next_node_id,
-		next_handler_id: ctx3.next_handler_id,
+		next_node_id: c3_nid,
+		next_handler_id: c3_hid,
 		next_req_id: next_req2,
-		next_island_slot: ctx3.next_island_slot,
-		handlers: ctx3.handlers,
-		focus_map: ctx3.focus_map,
-		islands: ctx3.islands,
+		next_island_slot: c3_slot,
+		handlers: c3_hs,
+		focus_map: c3_fm,
+		islands: c3_is,
 		pending_island_bytes: [],
 		active_subs: next_subs,
 		pending_fx: pending1,
@@ -1210,95 +1399,311 @@ same_node_kind = |m, v| match (m, v) {
 	_ => Bool.False
 }
 
-mount_node : DiffCtx(msg), U32, U32, TeaRuntime.VNode(msg) -> (Mounted, DiffCtx(msg))
-mount_node = |ctx, parent_id, before_id, vnode| match vnode {
+mount_elem_wire : List(U8), Counters, U32, U32, U32, Str, List(TeaRuntime.Attr), List(TeaRuntime.Prop) -> (List(U8), Counters)
+mount_elem_wire = |bytes, counters, id, parent_id, before_id, tag, attrs, props| {
+	var $bytes = emit_elem_bytes(bytes, id, parent_id, before_id, tag)
+	var $ai = 0.U64
+	while $ai < attrs.len() {
+		attr = attrs.get($ai) ?? crash "internal: mount_elem_wire attr"
+		$bytes = emit_attr_set_bytes($bytes, id, attr.name, attr.value)
+		$ai = $ai + 1
+	}
+	var $pi = 0.U64
+	while $pi < props.len() {
+		prop = props.get($pi) ?? crash "internal: mount_elem_wire prop"
+		$bytes = emit_prop_bytes($bytes, id, prop.id, prop.value)
+		$pi = $pi + 1
+	}
+	(
+		$bytes,
+		{
+			..counters,
+			elems: counters.elems + 1,
+			attrs: counters.attrs + attrs.len(),
+			props: counters.props + props.len(),
+		},
+	)
+}
+
+mount_listeners_wire : List(U8), Counters, U32, U32, List(ListenerShape) -> (List(U8), Counters, U32, List(MountedListener))
+mount_listeners_wire = |bytes, counters, id, next_hid, shapes| {
+	var $bytes = bytes
+	var $hid = next_hid
+	var $mounted = List.with_capacity(shapes.len())
+	var $si = 0.U64
+	while $si < shapes.len() {
+		s = shapes.get($si) ?? crash "internal: mount_listeners_wire shape"
+		hid = $hid
+		$hid = hid + 1
+		$bytes = emit_listen_bytes($bytes, id, hid, s.event, s.kind, s.policies)
+		$mounted = $mounted.append({ event: s.event, kind: s.kind, policies: s.policies, handler_id: hid })
+		$si = $si + 1
+	}
+	($bytes, { ..counters, listens: counters.listens + shapes.len() }, $hid, $mounted)
+}
+
+ListenerShape : {
+	event : Str,
+	kind : U8,
+	policies : U32,
+}
+
+listener_shapes : List(TeaRuntime.Listener(msg)) -> List(ListenerShape)
+listener_shapes = |listeners| listeners.map(|l| { event: l.event, kind: l.kind, policies: l.policies })
+
+insert_mounted_handlers : MsgCtx(msg), U32, List(MountedListener), List(TeaRuntime.Listener(msg)) -> MsgCtx(msg)
+insert_mounted_handlers = |mctx, id, mounted_listeners, listeners| {
+	{ handlers, islands, emitted_msgs } = mctx
+	var $h = handlers
+	var $i = 0.U64
+	while $i < mounted_listeners.len() {
+		ml = mounted_listeners.get($i) ?? crash "internal: insert_mounted_handlers ml"
+		l = listeners.get($i) ?? crash "internal: insert_mounted_handlers l"
+		$h = $h.insert(pack_handler_key(id, ml.handler_id), l.handler)
+		$i = $i + 1
+	}
+	{ handlers: $h, islands, emitted_msgs }
+}
+
+# TODO(dict-remove-retains-values)
+drop_handler_key : Dict(U64, TeaRuntime.Handler(msg)), U64 -> Dict(U64, TeaRuntime.Handler(msg))
+drop_handler_key = |handlers, key| handlers.update(key, |_| Err(Missing))
+
+drop_island_slot : Dict(U32, LiveIsland(msg)), U32 -> Dict(U32, LiveIsland(msg))
+drop_island_slot = |islands, slot| islands.update(slot, |_| Err(Missing))
+
+drop_focus_key : Dict(Str, U32), Str -> Dict(Str, U32)
+drop_focus_key = |focus_map, name| focus_map.update(name, |_| Err(Missing))
+
+remove_mounted_handlers : MsgCtx(msg), U32, List(MountedListener) -> MsgCtx(msg)
+remove_mounted_handlers = |mctx, id, listeners| {
+	{ handlers, islands, emitted_msgs } = mctx
+	var $h = handlers
+	var $i = 0.U64
+	while $i < listeners.len() {
+		l = listeners.get($i) ?? crash "internal: remove_mounted_handlers l"
+		$h = drop_handler_key($h, pack_handler_key(id, l.handler_id))
+		$i = $i + 1
+	}
+	{ handlers: $h, islands, emitted_msgs }
+}
+
+replace_mounted_handlers : MsgCtx(msg), U32, List(MountedListener), List(MountedListener), List(TeaRuntime.Listener(msg)) -> MsgCtx(msg)
+replace_mounted_handlers = |mctx, id, old_listeners, new_mounted, new_listeners| {
+	{ handlers, islands, emitted_msgs } = mctx
+	var $h = handlers
+	var $oi = 0.U64
+	while $oi < old_listeners.len() {
+		old_l = old_listeners.get($oi) ?? crash "internal: replace_mounted_handlers old"
+		$h = if (!has_listener_exact(new_listeners, old_l.event, old_l.kind, old_l.policies)) drop_handler_key($h, pack_handler_key(id, old_l.handler_id)) else $h
+		$oi = $oi + 1
+	}
+	var $i = 0.U64
+	while $i < new_mounted.len() {
+		ml = new_mounted.get($i) ?? crash "internal: replace_mounted_handlers ml"
+		nl = new_listeners.get($i) ?? crash "internal: replace_mounted_handlers nl"
+		$h = $h.insert(pack_handler_key(id, ml.handler_id), nl.handler)
+		$i = $i + 1
+	}
+	{ handlers: $h, islands, emitted_msgs }
+}
+
+## Monomorphic `DiffTx` operations (zero open type parameters) with direct
+## `List(U8)` threading so Roc keeps the command buffer uniquely owned in both
+## specialized LLVM builds and unspecialized/dev builds.
+
+tx_mount_text : List(U8), DiffTx, U32, U32, Str -> (Mounted, List(U8), DiffTx)
+tx_mount_text = |bytes, { counters, next_node_id: id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, parent_id, before_id, content| {
+	b1 = emit_textnode_bytes(bytes, id, parent_id, before_id, content)
+	(MText({ id, text: content }), b1, { counters: { ..counters, textnodes: counters.textnodes + 1 }, next_node_id: id + 1, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names })
+}
+
+tx_mount_empty : List(U8), DiffTx, U32, U32 -> (Mounted, List(U8), DiffTx)
+tx_mount_empty = |bytes, { counters, next_node_id: id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, parent_id, before_id| {
+	b1 = emit_comment_bytes(bytes, id, parent_id, before_id)
+	(MEmpty({ id: id }), b1, { counters: { ..counters, comments: counters.comments + 1 }, next_node_id: id + 1, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names })
+}
+
+tx_mount_elem_head : List(U8), DiffTx, U32, U32, Str, List(TeaRuntime.Attr), List(TeaRuntime.Prop), List(ListenerShape), TeaRuntime.FocusName -> (U32, List(MountedListener), List(U8), DiffTx)
+tx_mount_elem_head = |bytes, { counters, next_node_id: id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, parent_id, before_id, tag, attrs, props, shapes, focus_name| {
+	(b0, c0) = mount_elem_wire(bytes, counters, id, parent_id, before_id, tag, attrs, props)
+	(b1, c1, next_hid, mounted_listeners) =
+		if shapes.is_empty() {
+			(b0, c0, next_handler_id, [])
+		} else {
+			mount_listeners_wire(b0, c0, id, next_handler_id, shapes)
+		}
+	focus_map1 = set_focus_name(focus_map, id, Unnamed, focus_name)
+	(
+		id,
+		mounted_listeners,
+		b1,
+		{
+			counters: c1,
+			next_node_id: id + 1,
+			next_handler_id: next_hid,
+			next_island_slot,
+			focus_map: focus_map1,
+			island_bytes,
+			has_emitted,
+			media,
+			worker_names,
+		},
+	)
+}
+
+tx_mount_island_head : List(U8), DiffTx, U32, U32 -> (U32, U32, List(U8), DiffTx)
+tx_mount_island_head = |bytes, { counters, next_node_id: id, next_handler_id, next_island_slot: slot, focus_map, island_bytes, has_emitted, media, worker_names }, parent_id, before_id| {
+	b1 = emit_elem_bytes(bytes, id, parent_id, before_id, "ui-vstack")
+		|> emit_attr_set_bytes(id, "align", "fill")
+		|> emit_attr_set_bytes(id, "width", "fill")
+		|> emit_attr_set_bytes(id, "height", "fill")
+	(id, slot, b1, { counters: { ..counters, elems: counters.elems + 1, attrs: counters.attrs + 3 }, next_node_id: id + 1, next_handler_id, next_island_slot: slot + 1, focus_map, island_bytes, has_emitted, media, worker_names })
+}
+
+tx_merge_island_bytes : DiffTx, List(U8), Bool -> DiffTx
+tx_merge_island_bytes = |{ counters, next_node_id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, step_bytes, emitted_any| {
+	counters,
+	next_node_id,
+	next_handler_id,
+	next_island_slot,
+	focus_map,
+	island_bytes: merge_batches(island_bytes, step_bytes),
+	has_emitted: has_emitted or emitted_any,
+	media,
+	worker_names,
+}
+
+tx_emit_remove : List(U8), DiffTx, U32 -> (List(U8), DiffTx)
+tx_emit_remove = |bytes, { counters, next_node_id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, node_id| (
+	emit_remove_bytes(bytes, node_id),
+	{
+		counters: { ..counters, removes: counters.removes + 1 },
+		next_node_id,
+		next_handler_id,
+		next_island_slot,
+		focus_map,
+		island_bytes,
+		has_emitted,
+		media,
+		worker_names,
+	},
+)
+
+tx_emit_move : List(U8), DiffTx, U32, U32 -> (List(U8), DiffTx)
+tx_emit_move = |bytes, { counters, next_node_id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, node_id, anchor| (
+	emit_move_bytes(bytes, node_id, anchor),
+	{
+		counters: { ..counters, moves: counters.moves + 1 },
+		next_node_id,
+		next_handler_id,
+		next_island_slot,
+		focus_map,
+		island_bytes,
+		has_emitted,
+		media,
+		worker_names,
+	},
+)
+
+tx_emit_settext : List(U8), DiffTx, U32, Str -> (List(U8), DiffTx)
+tx_emit_settext = |bytes, { counters, next_node_id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, node_id, new_text| (
+	emit_settext_bytes(bytes, node_id, new_text),
+	{
+		counters: { ..counters, settexts: counters.settexts + 1 },
+		next_node_id,
+		next_handler_id,
+		next_island_slot,
+		focus_map,
+		island_bytes,
+		has_emitted,
+		media,
+		worker_names,
+	},
+)
+
+tx_drop_focus : DiffTx, U32, TeaRuntime.FocusName -> DiffTx
+tx_drop_focus = |{ counters, next_node_id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, node_id, focus_name| {
+	counters,
+	next_node_id,
+	next_handler_id,
+	next_island_slot,
+	focus_map: set_focus_name(focus_map, node_id, focus_name, Unnamed),
+	island_bytes,
+	has_emitted,
+	media,
+	worker_names,
+}
+
+tx_diff_elem_head : List(U8), DiffTx, U32, List(TeaRuntime.Attr), List(TeaRuntime.Attr), List(TeaRuntime.Prop), List(TeaRuntime.Prop), TeaRuntime.FocusName, TeaRuntime.FocusName, List(MountedListener), [SameShape, Changed(List(ListenerShape))] -> (List(MountedListener), List(U8), DiffTx)
+tx_diff_elem_head = |bytes, { counters, next_node_id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, id, old_attrs, new_attrs, old_props, new_props, old_focus, new_focus, old_listeners, listener_diff| {
+	(b1, c1) = diff_attrs(bytes, counters, id, old_attrs, new_attrs)
+	(b2, c2) = diff_props(b1, c1, id, old_props, new_props)
+	(b3, c3, next_hid, mounted_listeners) = match listener_diff {
+		SameShape => (b2, c2, next_handler_id, old_listeners)
+		Changed(shapes) => diff_listeners_wire(b2, c2, id, next_handler_id, old_listeners, shapes)
+	}
+	focus_map1 = set_focus_name(focus_map, id, old_focus, new_focus)
+	(
+		mounted_listeners,
+		b3,
+		{
+			counters: c3,
+			next_node_id,
+			next_handler_id: next_hid,
+			next_island_slot,
+			focus_map: focus_map1,
+			island_bytes,
+			has_emitted,
+			media,
+			worker_names,
+		},
+	)
+}
+
+## Direct `List(U8)` threading with `Elem` inlined avoids both specialized
+## borrow-induced command-buffer copies and unspecialized helper-call copies.
+mount_node : List(U8), DiffTx, MsgCtx(msg), U32, U32, TeaRuntime.VNode(msg) -> (Mounted, List(U8), DiffTx, MsgCtx(msg))
+mount_node = |bytes, tx, mctx, parent_id, before_id, vnode| match vnode {
 	TeaRuntime.VNode.Text(content) => {
-		id = ctx.next_node_id
-		enc1 = emit_textnode(ctx.enc, id, parent_id, before_id, content)
-		(MText({ id, text: content }), { ..ctx, enc: enc1, next_node_id: id + 1 })
+		(node, b1, tx1) = tx_mount_text(bytes, tx, parent_id, before_id, content)
+		(node, b1, tx1, mctx)
 	}
 	TeaRuntime.VNode.Empty => {
-		id = ctx.next_node_id
-		enc1 = emit_comment(ctx.enc, id, parent_id, before_id)
-		(MEmpty({ id: id }), { ..ctx, enc: enc1, next_node_id: id + 1 })
+		(node, b1, tx1) = tx_mount_empty(bytes, tx, parent_id, before_id)
+		(node, b1, tx1, mctx)
 	}
 	TeaRuntime.VNode.Fragment(items) => match flatten_children(items) {
-		[] => mount_node(ctx, parent_id, before_id, TeaRuntime.VNode.Empty)
-		[single] => mount_node(ctx, parent_id, before_id, single)
-		many => mount_node(ctx, parent_id, before_id, TeaRuntime.elem({ tag: "ui-vstack", key: NoKey, attrs: [], props: [], listeners: [], focus_name: Unnamed, children: many }))
+		[] => {
+			(node, b1, tx1) = tx_mount_empty(bytes, tx, parent_id, before_id)
+			(node, b1, tx1, mctx)
+		}
+		[single] => mount_node(bytes, tx, mctx, parent_id, before_id, single)
+		many => mount_node(bytes, tx, mctx, parent_id, before_id, TeaRuntime.VNode.Elem({ tag: "ui-vstack", key: NoKey, attrs: [], props: [], listeners: [], focus_name: Unnamed, children: many }))
 	}
 	TeaRuntime.VNode.Lazy(key, thunk) => {
-		(inner, ctx1) = mount_node(ctx, parent_id, before_id, thunk())
-		(MLazy({ key, inner }), ctx1)
+		(inner, b1, tx1, mctx1) = mount_node(bytes, tx, mctx, parent_id, before_id, thunk())
+		(MLazy({ key, inner }), b1, tx1, mctx1)
 	}
-	TeaRuntime.VNode.Island({ key, props, mount, on_emit }) => {
-		id = ctx.next_node_id
-		slot = ctx.next_island_slot
-		enc0 = emit_elem(ctx.enc, id, parent_id, before_id, "ui-vstack")
-		enc1 = enc0
-			|> emit_attr_set(id, "align", "fill")
-			|> emit_attr_set(id, "width", "fill")
-			|> emit_attr_set(id, "height", "fill")
-		offsets : StreamRemap.Offsets
-		offsets = {
-			parent_node_id: id,
-			node_offset: slot * island_node_stride,
-			template_offset: slot * island_tpl_stride,
-			ref_offset: slot * island_ref_stride,
-			req_offset: slot.to_u64() * island_req_stride,
-			emit_cmd_kind: Intercept(TeaRuntime.island_emit_kind),
-		}
-		step = mount(offsets, props)
-		live : LiveIsland(msg)
-		live = { slot, offsets, runner: step.next, on_emit }
-		new_msgs = step.emitted.map(on_emit)
-		(
-			MIsland({ id, slot, key, props }),
-			{
-				..ctx,
-				enc: enc1,
-				next_node_id: id + 1,
-				next_island_slot: slot + 1,
-				islands: ctx.islands.insert(slot, live),
-				emitted_msgs: if (new_msgs.is_empty()) ctx.emitted_msgs else ctx.emitted_msgs.concat(new_msgs),
-				island_bytes: merge_batches(ctx.island_bytes, step.bytes),
-			},
-		)
-	}
+	TeaRuntime.VNode.Island(cfg) => mount_island(bytes, tx, mctx, parent_id, before_id, cfg)
 	TeaRuntime.VNode.Elem({ tag, key, attrs, props, listeners, focus_name, children }) => {
-		id = ctx.next_node_id
-		var $enc = emit_elem(ctx.enc, id, parent_id, before_id, tag)
-		for attr in attrs {
-			$enc = emit_attr_set($enc, id, attr.name, attr.value)
-		}
-		for prop in props {
-			$enc = emit_prop($enc, id, prop.id, prop.value)
-		}
-		var $next_hid = ctx.next_handler_id
-		var $handlers = ctx.handlers
-		var $mounted_listeners = List.with_capacity(listeners.len())
-		for listener in listeners {
-			hid = $next_hid
-			$next_hid = hid + 1
-			$enc = emit_listen($enc, id, hid, listener.event, listener.kind, listener.policies)
-			$mounted_listeners = $mounted_listeners.append({ event: listener.event, kind: listener.kind, policies: listener.policies, handler_id: hid })
-			$handlers = $handlers.insert(pack_handler_key(id, hid), listener.handler)
-		}
-		focus_map1 = set_focus_name(ctx.focus_map, id, Unnamed, focus_name)
-		var $cur = {
-			..ctx,
-			enc: $enc,
-			next_node_id: id + 1,
-			next_handler_id: $next_hid,
-			handlers: $handlers,
-			focus_map: focus_map1,
-		}
+		shapes = if (listeners.is_empty()) [] else listener_shapes(listeners)
+		(id, mounted_listeners, b1, tx1) = tx_mount_elem_head(bytes, tx, parent_id, before_id, tag, attrs, props, shapes, focus_name)
+		mctx1 = if (listeners.is_empty()) mctx else insert_mounted_handlers(mctx, id, mounted_listeners, listeners)
+		var $cur_bytes = b1
+		var $cur_tx = tx1
+		var $cur_mctx = mctx1
 		flat_children = flatten_children(children)
 		var $mounted_children = List.with_capacity(flat_children.len())
-		for child in flat_children {
-			(mchild, next_cur) = mount_node($cur, id, 0, child)
+		var $ci = 0.U64
+		while $ci < flat_children.len() {
+			child = flat_children.get($ci) ?? crash "internal: mount_node child"
+			(mchild, next_b, next_tx, next_mc) = mount_node($cur_bytes, $cur_tx, $cur_mctx, id, 0, child)
 			$mounted_children = $mounted_children.append(mchild)
-			$cur = next_cur
+			$cur_bytes = next_b
+			$cur_tx = next_tx
+			$cur_mctx = next_mc
+			$ci = $ci + 1
 		}
 		(
 			MElem({
@@ -1307,37 +1712,75 @@ mount_node = |ctx, parent_id, before_id, vnode| match vnode {
 				key,
 				attrs,
 				props,
-				listeners: $mounted_listeners,
+				listeners: mounted_listeners,
 				focus_name,
 				children: $mounted_children,
 			}),
-			$cur,
+			$cur_bytes,
+			$cur_tx,
+			$cur_mctx,
 		)
 	}
 }
 
-remove_mounted : DiffCtx(msg), Mounted -> DiffCtx(msg)
-remove_mounted = |ctx, node| {
-	ctx_clean = drop_mounted_state(ctx, node)
-	{ ..ctx_clean, enc: emit_remove(ctx_clean.enc, mounted_id(node)) }
+mount_island : List(U8), DiffTx, MsgCtx(msg), U32, U32, { key : Str, props : List(U8), mount : TeaRuntime.IslandMount, on_emit : List(U8) -> msg } -> (Mounted, List(U8), DiffTx, MsgCtx(msg))
+mount_island = |bytes, tx, mctx, parent_id, before_id, { key, props, mount, on_emit }| {
+	(id, slot, b1, tx1) = tx_mount_island_head(bytes, tx, parent_id, before_id)
+	offsets : StreamRemap.Offsets
+	offsets = {
+		parent_node_id: id,
+		node_offset: slot * island_node_stride,
+		template_offset: slot * island_tpl_stride,
+		ref_offset: slot * island_ref_stride,
+		req_offset: slot.to_u64() * island_req_stride,
+		emit_cmd_kind: Intercept(TeaRuntime.island_emit_kind),
+	}
+	step = mount(offsets, props)
+	live : LiveIsland(msg)
+	live = { slot, offsets, runner: step.next, on_emit }
+	new_msgs = step.emitted.map(on_emit)
+	{ handlers, islands, emitted_msgs } = mctx
+	next_mctx = {
+		handlers,
+		islands: islands.insert(slot, live),
+		emitted_msgs: if (new_msgs.is_empty()) emitted_msgs else emitted_msgs.concat(new_msgs),
+	}
+	(
+		MIsland({ id, slot, key, props }),
+		b1,
+		tx_merge_island_bytes(tx1, step.bytes, !new_msgs.is_empty()),
+		next_mctx,
+	)
 }
 
-drop_mounted_state : DiffCtx(msg), Mounted -> DiffCtx(msg)
-drop_mounted_state = |ctx, node| match node {
-	MText(_) | MEmpty(_) => ctx
-	MLazy({ inner, .. }) => drop_mounted_state(ctx, inner)
-	MIsland({ slot, .. }) => { ..ctx, islands: ctx.islands.remove(slot) }
+remove_mounted : List(U8), DiffTx, MsgCtx(msg), Mounted -> (List(U8), DiffTx, MsgCtx(msg))
+remove_mounted = |bytes, tx, mctx, node| {
+	(tx1, mctx1) = drop_mounted_state(tx, mctx, node)
+	(b1, tx2) = tx_emit_remove(bytes, tx1, mounted_id(node))
+	(b1, tx2, mctx1)
+}
+
+drop_mounted_state : DiffTx, MsgCtx(msg), Mounted -> (DiffTx, MsgCtx(msg))
+drop_mounted_state = |tx, mctx, node| match node {
+	MText(_) | MEmpty(_) => (tx, mctx)
+	MLazy({ inner, .. }) => drop_mounted_state(tx, mctx, inner)
+	MIsland({ slot, .. }) => {
+		{ handlers, islands, emitted_msgs } = mctx
+		(tx, { handlers, islands: drop_island_slot(islands, slot), emitted_msgs })
+	}
 	MElem({ id, listeners, focus_name, children, .. }) => {
-		var $handlers = ctx.handlers
-		for l in listeners {
-			$handlers = $handlers.remove(pack_handler_key(id, l.handler_id))
+		mctx1 = if (listeners.is_empty()) mctx else remove_mounted_handlers(mctx, id, listeners)
+		var $cur_tx = tx_drop_focus(tx, id, focus_name)
+		var $cur_mctx = mctx1
+		var $ci = 0.U64
+		while $ci < children.len() {
+			child = children.get($ci) ?? crash "internal: drop_mounted_state child"
+			(ntx, nmc) = drop_mounted_state($cur_tx, $cur_mctx, child)
+			$cur_tx = ntx
+			$cur_mctx = nmc
+			$ci = $ci + 1
 		}
-		focus_map1 = set_focus_name(ctx.focus_map, id, focus_name, Unnamed)
-		var $cur = { ..ctx, handlers: $handlers, focus_map: focus_map1 }
-		for child in children {
-			$cur = drop_mounted_state($cur, child)
-		}
-		$cur
+		($cur_tx, $cur_mctx)
 	}
 }
 
@@ -1350,7 +1793,7 @@ set_focus_name = |focus_map, node_id, old_name, new_name| {
 		Unnamed => focus_map
 		Named(name) =>
 			if focus_map.get(name) == Ok(node_id) {
-				focus_map.remove(name)
+				drop_focus_key(focus_map, name)
 			} else {
 				focus_map
 			}
@@ -1361,42 +1804,45 @@ set_focus_name = |focus_map, node_id, old_name, new_name| {
 	}
 }
 
-diff_node : DiffCtx(msg), U32, U32, Mounted, TeaRuntime.VNode(msg) -> (Mounted, DiffCtx(msg))
-diff_node = |ctx, parent_id, next_sibling_id, old_node, new_node| match (old_node, new_node) {
+diff_node : List(U8), DiffTx, MsgCtx(msg), U32, U32, Mounted, TeaRuntime.VNode(msg) -> (Mounted, List(U8), DiffTx, MsgCtx(msg))
+diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| match (old_node, new_node) {
 	(MText({ id, text: old_text }), TeaRuntime.VNode.Text(new_text)) =>
 		if old_text == new_text {
-			(old_node, ctx)
+			(old_node, bytes, tx, mctx)
 		} else {
-			(MText({ id, text: new_text }), { ..ctx, enc: emit_settext(ctx.enc, id, new_text) })
+			(b1, tx1) = tx_emit_settext(bytes, tx, id, new_text)
+			(MText({ id, text: new_text }), b1, tx1, mctx)
 		}
-	(MEmpty(_), TeaRuntime.VNode.Empty) => (old_node, ctx)
+	(MEmpty(_), TeaRuntime.VNode.Empty) => (old_node, bytes, tx, mctx)
 	(MLazy({ key: old_key, inner: old_inner }), TeaRuntime.VNode.Lazy(new_key, new_thunk)) =>
 		if old_key == new_key {
 			# O(1) memoized skip: thunk is NOT called and 0 bytes are emitted.
-			(old_node, ctx)
+			(old_node, bytes, tx, mctx)
 		} else {
-			(next_inner, ctx1) = diff_node(ctx, parent_id, next_sibling_id, old_inner, new_thunk())
-			(MLazy({ key: new_key, inner: next_inner }), ctx1)
+			(next_inner, b1, tx1, mctx1) = diff_node(bytes, tx, mctx, parent_id, next_sibling_id, old_inner, new_thunk())
+			(MLazy({ key: new_key, inner: next_inner }), b1, tx1, mctx1)
 		}
 	(MIsland(old), TeaRuntime.VNode.Island(new)) if old.key == new.key => {
-		match ctx.islands.get(old.slot) {
+		{ handlers, islands, emitted_msgs } = mctx
+		match islands.get(old.slot) {
 			Err(KeyNotFound) => {
-				ctx1 = remove_mounted(ctx, old_node)
-				mount_node(ctx1, parent_id, next_sibling_id, new_node)
+				(b1, tx1, mctx1) = remove_mounted(bytes, tx, { handlers, islands, emitted_msgs }, old_node)
+				mount_node(b1, tx1, mctx1, parent_id, next_sibling_id, new_node)
 			}
 			Ok(isl) => {
 				if old.props == new.props {
-					(old_node, { ..ctx, islands: ctx.islands.insert(old.slot, { ..isl, on_emit: new.on_emit }) })
+					(old_node, bytes, tx, { handlers, islands: islands.insert(old.slot, { ..isl, on_emit: new.on_emit }), emitted_msgs })
 				} else {
 					step = (isl.runner.push_props)(new.props)
 					new_msgs = step.emitted.map(new.on_emit)
 					(
 						MIsland({ ..old, props: new.props }),
+						bytes,
+						tx_merge_island_bytes(tx, step.bytes, !new_msgs.is_empty()),
 						{
-							..ctx,
-							islands: ctx.islands.insert(old.slot, { ..isl, runner: step.next, on_emit: new.on_emit }),
-							emitted_msgs: if (new_msgs.is_empty()) ctx.emitted_msgs else ctx.emitted_msgs.concat(new_msgs),
-							island_bytes: merge_batches(ctx.island_bytes, step.bytes),
+							handlers,
+							islands: islands.insert(old.slot, { ..isl, runner: step.next, on_emit: new.on_emit }),
+							emitted_msgs: if (new_msgs.is_empty()) emitted_msgs else emitted_msgs.concat(new_msgs),
 						},
 					)
 				}
@@ -1405,12 +1851,18 @@ diff_node = |ctx, parent_id, next_sibling_id, old_node, new_node| match (old_nod
 	}
 	(MElem(old), TeaRuntime.VNode.Elem(new)) if old.tag == new.tag => {
 		id = old.id
-		enc1 = diff_attrs(ctx.enc, id, old.attrs, new.attrs)
-		enc2 = diff_props(enc1, id, old.props, new.props)
-		(enc3, next_hid, mounted_listeners, handlers1) = diff_listeners(enc2, id, ctx.next_handler_id, ctx.handlers, old.listeners, new.listeners)
-		focus_map1 = set_focus_name(ctx.focus_map, id, old.focus_name, new.focus_name)
-		ctx1 = { ..ctx, enc: enc3, next_handler_id: next_hid, handlers: handlers1, focus_map: focus_map1 }
-		(mounted_children, ctx2) = diff_children(ctx1, id, old.children, flatten_children(new.children))
+		(mounted_listeners, b1, tx1, mctx1) =
+			if old.listeners.is_empty() and new.listeners.is_empty() {
+				(ml, b0, t1) = tx_diff_elem_head(bytes, tx, id, old.attrs, new.attrs, old.props, new.props, old.focus_name, new.focus_name, old.listeners, SameShape)
+				(ml, b0, t1, mctx)
+			} else if listeners_same_shape(old.listeners, new.listeners) {
+				(ml, b0, t1) = tx_diff_elem_head(bytes, tx, id, old.attrs, new.attrs, old.props, new.props, old.focus_name, new.focus_name, old.listeners, SameShape)
+				(ml, b0, t1, insert_mounted_handlers(mctx, id, old.listeners, new.listeners))
+			} else {
+				(ml, b0, t1) = tx_diff_elem_head(bytes, tx, id, old.attrs, new.attrs, old.props, new.props, old.focus_name, new.focus_name, old.listeners, Changed(listener_shapes(new.listeners)))
+				(ml, b0, t1, replace_mounted_handlers(mctx, id, old.listeners, ml, new.listeners))
+			}
+		(mounted_children, b2, tx2, mctx2) = diff_children(b1, tx1, mctx1, id, old.children, flatten_children(new.children))
 		(
 			MElem({
 				id,
@@ -1422,37 +1874,48 @@ diff_node = |ctx, parent_id, next_sibling_id, old_node, new_node| match (old_nod
 				focus_name: new.focus_name,
 				children: mounted_children,
 			}),
-			ctx2,
+			b2,
+			tx2,
+			mctx2,
 		)
 	}
 	_ => {
 		# Emit REMOVE before mounting the replacement at `next_sibling_id` so the host's
 		# `FocusSuccession` sees `leavesPlace` before `takesPlace` and preserves focus & IME edits.
-		ctx1 = remove_mounted(ctx, old_node)
-		mount_node(ctx1, parent_id, next_sibling_id, new_node)
+		(b1, tx1, mctx1) = remove_mounted(bytes, tx, mctx, old_node)
+		mount_node(b1, tx1, mctx1, parent_id, next_sibling_id, new_node)
 	}
 }
 
-diff_attrs : Encoder, U32, List(TeaRuntime.Attr), List(TeaRuntime.Attr) -> Encoder
-diff_attrs = |enc, node_id, old_attrs, new_attrs| {
+diff_attrs : List(U8), Counters, U32, List(TeaRuntime.Attr), List(TeaRuntime.Attr) -> (List(U8), Counters)
+diff_attrs = |bytes, counters, node_id, old_attrs, new_attrs| {
 	if attrs_identical(old_attrs, new_attrs) {
-		return enc
+		return (bytes, counters)
 	}
-	var $enc = enc
-	for attr in new_attrs {
+	var $bytes = bytes
+	var $wrote = 0.U64
+	var $ni = 0.U64
+	while $ni < new_attrs.len() {
+		attr = new_attrs.get($ni) ?? crash "internal: diff_attrs new"
 		match find_attr(old_attrs, attr.name) {
 			Ok(old_val) if old_val == attr.value => {}
 			_ => {
-				$enc = emit_attr_set($enc, node_id, attr.name, attr.value)
+				$bytes = emit_attr_set_bytes($bytes, node_id, attr.name, attr.value)
+				$wrote = $wrote + 1
 			}
 		}
+		$ni = $ni + 1
 	}
-	for old_attr in old_attrs {
+	var $oi = 0.U64
+	while $oi < old_attrs.len() {
+		old_attr = old_attrs.get($oi) ?? crash "internal: diff_attrs old"
 		if !has_attr(new_attrs, old_attr.name) {
-			$enc = emit_attr_remove($enc, node_id, old_attr.name)
+			$bytes = emit_attr_remove_bytes($bytes, node_id, old_attr.name)
+			$wrote = $wrote + 1
 		}
+		$oi = $oi + 1
 	}
-	$enc
+	($bytes, if ($wrote == 0) counters else { ..counters, attrs: counters.attrs + $wrote })
 }
 
 attrs_identical : List(TeaRuntime.Attr), List(TeaRuntime.Attr) -> Bool
@@ -1490,26 +1953,42 @@ has_attr = |attrs, name| match find_attr(attrs, name) {
 	Err(_) => Bool.False
 }
 
-diff_props : Encoder, U32, List(TeaRuntime.Prop), List(TeaRuntime.Prop) -> Encoder
-diff_props = |enc, node_id, old_props, new_props| {
+diff_props : List(U8), Counters, U32, List(TeaRuntime.Prop), List(TeaRuntime.Prop) -> (List(U8), Counters)
+diff_props = |bytes, counters, node_id, old_props, new_props| {
 	if props_identical(old_props, new_props) {
-		return enc
+		return (bytes, counters)
 	}
-	var $enc = enc
-	for prop in new_props {
+	var $bytes = bytes
+	var $wrote_props = 0.U64
+	var $removed_attrs = 0.U64
+	var $ni = 0.U64
+	while $ni < new_props.len() {
+		prop = new_props.get($ni) ?? crash "internal: diff_props new"
 		match find_prop(old_props, prop.id) {
 			Ok(old_val) if old_val == prop.value => {}
 			_ => {
-				$enc = emit_prop($enc, node_id, prop.id, prop.value)
+				$bytes = emit_prop_bytes($bytes, node_id, prop.id, prop.value)
+				$wrote_props = $wrote_props + 1
 			}
 		}
+		$ni = $ni + 1
 	}
-	for old_prop in old_props {
+	var $oi = 0.U64
+	while $oi < old_props.len() {
+		old_prop = old_props.get($oi) ?? crash "internal: diff_props old"
 		if !has_prop(new_props, old_prop.id) {
-			$enc = emit_attr_remove($enc, node_id, prop_attr_name(old_prop.id))
+			$bytes = emit_attr_remove_bytes($bytes, node_id, prop_attr_name(old_prop.id))
+			$removed_attrs = $removed_attrs + 1
 		}
+		$oi = $oi + 1
 	}
-	$enc
+	(
+		$bytes,
+		if ($wrote_props == 0 and $removed_attrs == 0)
+			counters
+		else
+			{ ..counters, props: counters.props + $wrote_props, attrs: counters.attrs + $removed_attrs },
+	)
 }
 
 props_identical : List(TeaRuntime.Prop), List(TeaRuntime.Prop) -> Bool
@@ -1555,59 +2034,68 @@ prop_attr_name = |prop_id| match prop_id {
 	_ => "value"
 }
 
-## Reconcile listeners on an existing element:
-## - Same `(event, kind, policies)` -> keep host `handler_id` (0 bytes emitted!), swap handler in Dict.
-## - Removed `(event)` -> delete from Dict AND emit `UNLISTEN` (opcode 38).
+## Reconcile listener wire registrations on an existing element (monomorphic, no `msg` type):
+## - Same `(event, kind, policies)` -> keep host `handler_id` (0 bytes emitted).
+## - Removed `(event)` -> emit `UNLISTEN` (opcode 38).
 ## - New or changed `(kind, policies)` -> allocate `handler_id` and emit `LISTEN` (opcode 11).
-diff_listeners : Encoder, U32, U32, Dict(U64, TeaRuntime.Handler(msg)), List(MountedListener), List(TeaRuntime.Listener(msg)) -> (Encoder, U32, List(MountedListener), Dict(U64, TeaRuntime.Handler(msg)))
-diff_listeners = |enc, node_id, next_hid, handlers, old_listeners, new_listeners| {
-	if old_listeners.is_empty() and new_listeners.is_empty() {
-		return (enc, next_hid, old_listeners, handlers)
-	}
-	if listeners_same_shape(old_listeners, new_listeners) {
-		var $h = handlers
-		var $i = 0.U64
-		while $i < new_listeners.len() {
-			match (old_listeners.get($i), new_listeners.get($i)) {
-				(Ok(old_l), Ok(new_l)) => {
-					$h = $h.insert(pack_handler_key(node_id, old_l.handler_id), new_l.handler)
-				}
-				_ => {}
-			}
-			$i = $i + 1
-		}
-		return (enc, next_hid, old_listeners, $h)
-	}
-	var $enc = enc
+diff_listeners_wire : List(U8), Counters, U32, U32, List(MountedListener), List(ListenerShape) -> (List(U8), Counters, U32, List(MountedListener))
+diff_listeners_wire = |bytes, counters, node_id, next_hid, old_listeners, new_shapes| {
+	var $bytes = bytes
 	var $hid = next_hid
-	var $h = handlers
-	# Remove old listeners whose exact (event, kind, policies) disappeared.
-	for old_l in old_listeners {
-		still_kept = has_listener_exact(new_listeners, old_l.event, old_l.kind, old_l.policies)
-		if !still_kept {
-			$h = $h.remove(pack_handler_key(node_id, old_l.handler_id))
-			if !has_listener_event(new_listeners, old_l.event) {
-				$enc = emit_unlisten($enc, node_id, old_l.event)
-			}
+	var $added = 0.U64
+	var $oi = 0.U64
+	while $oi < old_listeners.len() {
+		old_l = old_listeners.get($oi) ?? crash "internal: diff_listeners_wire old"
+		if !has_shape_exact(new_shapes, old_l.event, old_l.kind, old_l.policies) and !has_shape_event(new_shapes, old_l.event) {
+			$bytes = emit_unlisten_bytes($bytes, node_id, old_l.event)
 		}
+		$oi = $oi + 1
 	}
-	var $mounted = List.with_capacity(new_listeners.len())
-	for new_l in new_listeners {
-		match find_mounted_listener(old_listeners, new_l.event, new_l.kind, new_l.policies) {
+	var $mounted = List.with_capacity(new_shapes.len())
+	var $ni = 0.U64
+	while $ni < new_shapes.len() {
+		new_s = new_shapes.get($ni) ?? crash "internal: diff_listeners_wire new"
+		match find_mounted_listener(old_listeners, new_s.event, new_s.kind, new_s.policies) {
 			Ok(existing_hid) => {
-				$mounted = $mounted.append({ event: new_l.event, kind: new_l.kind, policies: new_l.policies, handler_id: existing_hid })
-				$h = $h.insert(pack_handler_key(node_id, existing_hid), new_l.handler)
+				$mounted = $mounted.append({ event: new_s.event, kind: new_s.kind, policies: new_s.policies, handler_id: existing_hid })
 			}
 			Err(NotFound) => {
 				id = $hid
 				$hid = id + 1
-				$enc = emit_listen($enc, node_id, id, new_l.event, new_l.kind, new_l.policies)
-				$mounted = $mounted.append({ event: new_l.event, kind: new_l.kind, policies: new_l.policies, handler_id: id })
-				$h = $h.insert(pack_handler_key(node_id, id), new_l.handler)
+				$bytes = emit_listen_bytes($bytes, node_id, id, new_s.event, new_s.kind, new_s.policies)
+				$added = $added + 1
+				$mounted = $mounted.append({ event: new_s.event, kind: new_s.kind, policies: new_s.policies, handler_id: id })
 			}
 		}
+		$ni = $ni + 1
 	}
-	($enc, $hid, $mounted, $h)
+	($bytes, if ($added == 0) counters else { ..counters, listens: counters.listens + $added }, $hid, $mounted)
+}
+
+has_shape_exact : List(ListenerShape), Str, U8, U32 -> Bool
+has_shape_exact = |shapes, event, kind, policies| {
+	var $i = 0.U64
+	while $i < shapes.len() {
+		match shapes.get($i) {
+			Ok(s) if s.event == event and s.kind == kind and s.policies == policies => return Bool.True
+			_ => {}
+		}
+		$i = $i + 1
+	}
+	Bool.False
+}
+
+has_shape_event : List(ListenerShape), Str -> Bool
+has_shape_event = |shapes, event| {
+	var $i = 0.U64
+	while $i < shapes.len() {
+		match shapes.get($i) {
+			Ok(s) if s.event == event => return Bool.True
+			_ => {}
+		}
+		$i = $i + 1
+	}
+	Bool.False
 }
 
 listeners_same_shape : List(MountedListener), List(TeaRuntime.Listener(msg)) -> Bool
@@ -1667,66 +2155,66 @@ find_mounted_listener = |listeners, event, kind, policies| {
 
 # --- Sibling diffing (unkeyed fast path + keyed two-ended LIS algorithm) ---
 
-diff_children : DiffCtx(msg), U32, List(Mounted), List(TeaRuntime.VNode(msg)) -> (List(Mounted), DiffCtx(msg))
-diff_children = |ctx, parent_id, old_children, new_children| {
+diff_children : List(U8), DiffTx, MsgCtx(msg), U32, List(Mounted), List(TeaRuntime.VNode(msg)) -> (List(Mounted), List(U8), DiffTx, MsgCtx(msg))
+diff_children = |bytes, tx, mctx, parent_id, old_children, new_children| {
 	if old_children.is_empty() and new_children.is_empty() {
-		return ([], ctx)
+		return ([], bytes, tx, mctx)
 	}
 	if has_any_key_mounted(old_children) or has_any_key_vnode(new_children) {
-		return diff_children_keyed(ctx, parent_id, old_children, new_children)
+		return diff_children_keyed(bytes, tx, mctx, parent_id, old_children, new_children)
 	}
 	old_len = old_children.len()
 	new_len = new_children.len()
 	common = if (old_len < new_len) old_len else new_len
-	var $cur = ctx
+	var $cur_bytes = bytes
+	var $cur_tx = tx
+	var $cur_mctx = mctx
 	var $out = List.with_capacity(new_len)
 	var $i = 0.U64
 	while $i < common {
-		match (old_children.get($i), new_children.get($i)) {
-			(Ok(old_c), Ok(new_c)) => {
-				next_sib = match old_children.get($i + 1) {
-					Ok(next_c) => mounted_id(next_c)
-					Err(_) => 0
-				}
-				(mchild, next_cur) = diff_node($cur, parent_id, next_sib, old_c, new_c)
-				$out = $out.append(mchild)
-				$cur = next_cur
-			}
-			_ => {}
+		old_c = old_children.get($i) ?? crash "internal: diff_children old"
+		new_c = new_children.get($i) ?? crash "internal: diff_children new"
+		next_sib = match old_children.get($i + 1) {
+			Ok(next_c) => mounted_id(next_c)
+			Err(_) => 0
 		}
+		(mchild, next_b, next_tx, next_mc) = diff_node($cur_bytes, $cur_tx, $cur_mctx, parent_id, next_sib, old_c, new_c)
+		$out = $out.append(mchild)
+		$cur_bytes = next_b
+		$cur_tx = next_tx
+		$cur_mctx = next_mc
 		$i = $i + 1
 	}
 	while $i < new_len {
-		match new_children.get($i) {
-			Ok(new_c) => {
-				(mchild, next_cur) = mount_node($cur, parent_id, 0, new_c)
-				$out = $out.append(mchild)
-				$cur = next_cur
-			}
-			_ => {}
-		}
+		new_c = new_children.get($i) ?? crash "internal: diff_children mount"
+		(mchild, next_b, next_tx, next_mc) = mount_node($cur_bytes, $cur_tx, $cur_mctx, parent_id, 0, new_c)
+		$out = $out.append(mchild)
+		$cur_bytes = next_b
+		$cur_tx = next_tx
+		$cur_mctx = next_mc
 		$i = $i + 1
 	}
 	var $r = common
 	while $r < old_len {
-		match old_children.get($r) {
-			Ok(old_c) => {
-				$cur = remove_mounted($cur, old_c)
-			}
-			_ => {}
-		}
+		old_c = old_children.get($r) ?? crash "internal: diff_children remove"
+		(next_b, next_tx, next_mc) = remove_mounted($cur_bytes, $cur_tx, $cur_mctx, old_c)
+		$cur_bytes = next_b
+		$cur_tx = next_tx
+		$cur_mctx = next_mc
 		$r = $r + 1
 	}
-	($out, $cur)
+	($out, $cur_bytes, $cur_tx, $cur_mctx)
 }
 
 ## Two-ended prefix/suffix scan + Longest Increasing Subsequence (LIS) minimal MOVE algorithm
 ## (same approach popularized by Inferno and Joy).
-diff_children_keyed : DiffCtx(msg), U32, List(Mounted), List(TeaRuntime.VNode(msg)) -> (List(Mounted), DiffCtx(msg))
-diff_children_keyed = |ctx, parent_id, old_children, new_children| {
+diff_children_keyed : List(U8), DiffTx, MsgCtx(msg), U32, List(Mounted), List(TeaRuntime.VNode(msg)) -> (List(Mounted), List(U8), DiffTx, MsgCtx(msg))
+diff_children_keyed = |bytes, tx, mctx, parent_id, old_children, new_children| {
 	old_len = old_children.len()
 	new_len = new_children.len()
-	var $cur = ctx
+	var $cur_bytes = bytes
+	var $cur_tx = tx
+	var $cur_mctx = mctx
 	var $prefix = List.with_capacity(new_len)
 	var $rev_suffix = []
 
@@ -1736,37 +2224,41 @@ diff_children_keyed = |ctx, parent_id, old_children, new_children| {
 
 	# 1. Scan matching prefix.
 	while $start.to_i64_wrap() <= $old_end and $start.to_i64_wrap() <= $new_end {
-		match (old_children.get($start), new_children.get($start)) {
-			(Ok(old_c), Ok(new_c)) if can_match_keyed(old_c, new_c) => {
-				next_sib = match old_children.get($start + 1) {
-					Ok(next_c) => mounted_id(next_c)
-					Err(_) => 0
-				}
-				(mchild, next_cur) = diff_node($cur, parent_id, next_sib, old_c, new_c)
-				$prefix = $prefix.append(mchild)
-				$cur = next_cur
-				$start = $start + 1
-			}
-			_ => break
+		old_c = old_children.get($start) ?? crash "internal: diff_children_keyed prefix old"
+		new_c = new_children.get($start) ?? crash "internal: diff_children_keyed prefix new"
+		if !can_match_keyed(old_c, new_c) {
+			break
 		}
+		next_sib = match old_children.get($start + 1) {
+			Ok(next_c) => mounted_id(next_c)
+			Err(_) => 0
+		}
+		(mchild, next_b, next_tx, next_mc) = diff_node($cur_bytes, $cur_tx, $cur_mctx, parent_id, next_sib, old_c, new_c)
+		$prefix = $prefix.append(mchild)
+		$cur_bytes = next_b
+		$cur_tx = next_tx
+		$cur_mctx = next_mc
+		$start = $start + 1
 	}
 
 	# 2. Scan matching suffix.
 	while $old_end >= $start.to_i64_wrap() and $new_end >= $start.to_i64_wrap() {
-		match (old_children.get($old_end.to_u64_wrap()), new_children.get($new_end.to_u64_wrap())) {
-			(Ok(old_c), Ok(new_c)) if can_match_keyed(old_c, new_c) => {
-				next_sib = match $rev_suffix.last() {
-					Ok(next_c) => mounted_id(next_c)
-					Err(_) => 0
-				}
-				(mchild, next_cur) = diff_node($cur, parent_id, next_sib, old_c, new_c)
-				$rev_suffix = $rev_suffix.append(mchild)
-				$cur = next_cur
-				$old_end = $old_end - 1
-				$new_end = $new_end - 1
-			}
-			_ => break
+		old_c = old_children.get($old_end.to_u64_wrap()) ?? crash "internal: diff_children_keyed suffix old"
+		new_c = new_children.get($new_end.to_u64_wrap()) ?? crash "internal: diff_children_keyed suffix new"
+		if !can_match_keyed(old_c, new_c) {
+			break
 		}
+		next_sib = match $rev_suffix.last() {
+			Ok(next_c) => mounted_id(next_c)
+			Err(_) => 0
+		}
+		(mchild, next_b, next_tx, next_mc) = diff_node($cur_bytes, $cur_tx, $cur_mctx, parent_id, next_sib, old_c, new_c)
+		$rev_suffix = $rev_suffix.append(mchild)
+		$cur_bytes = next_b
+		$cur_tx = next_tx
+		$cur_mctx = next_mc
+		$old_end = $old_end - 1
+		$new_end = $new_end - 1
 	}
 
 	suffix = reverse_mounted($rev_suffix)
@@ -1780,32 +2272,29 @@ diff_children_keyed = |ctx, parent_id, old_children, new_children| {
 		var $mid = []
 		var $ni = $start
 		while $ni.to_i64_wrap() <= $new_end {
-			match new_children.get($ni) {
-				Ok(new_c) => {
-					(mchild, next_cur) = mount_node($cur, parent_id, suffix_anchor, new_c)
-					$mid = $mid.append(mchild)
-					$cur = next_cur
-				}
-				_ => {}
-			}
+			new_c = new_children.get($ni) ?? crash "internal: diff_children_keyed insert"
+			(mchild, next_b, next_tx, next_mc) = mount_node($cur_bytes, $cur_tx, $cur_mctx, parent_id, suffix_anchor, new_c)
+			$mid = $mid.append(mchild)
+			$cur_bytes = next_b
+			$cur_tx = next_tx
+			$cur_mctx = next_mc
 			$ni = $ni + 1
 		}
-		return ($prefix.concat($mid).concat(suffix), $cur)
+		return ($prefix.concat($mid).concat(suffix), $cur_bytes, $cur_tx, $cur_mctx)
 	}
 
 	# 4. Fast path: all new matched -> remove remaining old middle nodes.
 	if $start.to_i64_wrap() > $new_end {
 		var $oi = $start
 		while $oi.to_i64_wrap() <= $old_end {
-			match old_children.get($oi) {
-				Ok(old_c) => {
-					$cur = remove_mounted($cur, old_c)
-				}
-				_ => {}
-			}
+			old_c = old_children.get($oi) ?? crash "internal: diff_children_keyed remove"
+			(next_b, next_tx, next_mc) = remove_mounted($cur_bytes, $cur_tx, $cur_mctx, old_c)
+			$cur_bytes = next_b
+			$cur_tx = next_tx
+			$cur_mctx = next_mc
 			$oi = $oi + 1
 		}
-		return ($prefix.concat(suffix), $cur)
+		return ($prefix.concat(suffix), $cur_bytes, $cur_tx, $cur_mctx)
 	}
 
 	# 5. General middle slice with LIS minimal MOVEs.
@@ -1818,15 +2307,13 @@ diff_children_keyed = |ctx, parent_id, old_children, new_children| {
 	var $key_to_positions = empty_keys
 	var $j = 0.U64
 	while $j < new_mid_len {
-		match new_children.get($start + $j) {
-			Ok(new_c) => match vnode_key(new_c) {
-				Key(k) => {
-					prev = $key_to_positions.get(k) ?? []
-					$key_to_positions = $key_to_positions.insert(k, prev.append($j))
-				}
-				NoKey => {}
+		new_c = new_children.get($start + $j) ?? crash "internal: diff_children_keyed index"
+		match vnode_key(new_c) {
+			Key(k) => {
+				prev = $key_to_positions.get(k) ?? []
+				$key_to_positions = $key_to_positions.insert(k, prev.append($j))
 			}
-			_ => {}
+			NoKey => {}
 		}
 		$j = $j + 1
 	}
@@ -1842,40 +2329,37 @@ diff_children_keyed = |ctx, parent_id, old_children, new_children| {
 
 	var $oi = 0.U64
 	while $oi < old_mid_len {
-		match old_children.get($start + $oi) {
-			Ok(old_c) => {
-				found_pos = match mounted_key(old_c) {
-					Key(k) => find_unclaimed_by_key($key_to_positions, $new_claimed, new_children, $start, old_c, k)
-					NoKey => find_unclaimed_unkeyed($new_claimed, new_children, $start, new_mid_len, old_c)
+		old_c = old_children.get($start + $oi) ?? crash "internal: diff_children_keyed mid old"
+		found_pos = match mounted_key(old_c) {
+			Key(k) => find_unclaimed_by_key($key_to_positions, $new_claimed, new_children, $start, old_c, k)
+			NoKey => find_unclaimed_unkeyed($new_claimed, new_children, $start, new_mid_len, old_c)
+		}
+		match found_pos {
+			Ok(nj) => {
+				$new_claimed = set_bool($new_claimed, nj, Bool.True)
+				$source = set_u64($source, nj, $oi + 1)
+				if nj >= $max_new_pos {
+					$max_new_pos = nj
+				} else {
+					$moved = Bool.True
 				}
-				match found_pos {
-					Ok(nj) => {
-						$new_claimed = set_bool($new_claimed, nj, Bool.True)
-						$source = set_u64($source, nj, $oi + 1)
-						if nj >= $max_new_pos {
-							$max_new_pos = nj
-						} else {
-							$moved = Bool.True
-						}
-						match new_children.get($start + nj) {
-							Ok(new_c) => {
-								next_sib = match old_children.get($start + $oi + 1) {
-									Ok(next_c) => mounted_id(next_c)
-									Err(_) => 0
-								}
-								(mchild, next_cur) = diff_node($cur, parent_id, next_sib, old_c, new_c)
-								$patched = $patched.insert(nj, mchild)
-								$cur = next_cur
-							}
-							_ => {}
-						}
-					}
-					Err(NotFound) => {
-						$cur = remove_mounted($cur, old_c)
-					}
+				new_c = new_children.get($start + nj) ?? crash "internal: diff_children_keyed mid new"
+				next_sib = match old_children.get($start + $oi + 1) {
+					Ok(next_c) => mounted_id(next_c)
+					Err(_) => 0
 				}
+				(mchild, next_b, next_tx, next_mc) = diff_node($cur_bytes, $cur_tx, $cur_mctx, parent_id, next_sib, old_c, new_c)
+				$patched = $patched.insert(nj, mchild)
+				$cur_bytes = next_b
+				$cur_tx = next_tx
+				$cur_mctx = next_mc
 			}
-			_ => {}
+			Err(NotFound) => {
+				(next_b, next_tx, next_mc) = remove_mounted($cur_bytes, $cur_tx, $cur_mctx, old_c)
+				$cur_bytes = next_b
+				$cur_tx = next_tx
+				$cur_mctx = next_mc
+			}
 		}
 		$oi = $oi + 1
 	}
@@ -1891,32 +2375,28 @@ diff_children_keyed = |ctx, parent_id, old_children, new_children| {
 		nj = $idx_i.to_u64_wrap()
 		src = $source.get(nj) ?? 0
 		if src == 0 {
-			match new_children.get($start + nj) {
-				Ok(new_c) => {
-					(mchild, next_cur) = mount_node($cur, parent_id, $anchor, new_c)
-					$cur = next_cur
-					$anchor = mounted_id(mchild)
-					$rev_mid = $rev_mid.append(mchild)
-				}
-				_ => {}
-			}
+			new_c = new_children.get($start + nj) ?? crash "internal: diff_children_keyed mount mid"
+			(mchild, next_b, next_tx, next_mc) = mount_node($cur_bytes, $cur_tx, $cur_mctx, parent_id, $anchor, new_c)
+			$cur_bytes = next_b
+			$cur_tx = next_tx
+			$cur_mctx = next_mc
+			$anchor = mounted_id(mchild)
+			$rev_mid = $rev_mid.append(mchild)
 		} else {
-			match $patched.get(nj) {
-				Ok(mchild) => {
-					id = mounted_id(mchild)
-					if $moved and !(keep_in_place.get(nj) ?? Bool.False) {
-						$cur = { ..$cur, enc: emit_move($cur.enc, id, $anchor) }
-					}
-					$anchor = id
-					$rev_mid = $rev_mid.append(mchild)
-				}
-				_ => {}
+			mchild = $patched.get(nj) ?? crash "internal: diff_children_keyed patched mid"
+			id = mounted_id(mchild)
+			if $moved and !(keep_in_place.get(nj) ?? Bool.False) {
+				(next_b, next_tx) = tx_emit_move($cur_bytes, $cur_tx, id, $anchor)
+				$cur_bytes = next_b
+				$cur_tx = next_tx
 			}
+			$anchor = id
+			$rev_mid = $rev_mid.append(mchild)
 		}
 		$idx_i = $idx_i - 1
 	}
 
-	($prefix.concat(reverse_mounted($rev_mid)).concat(suffix), $cur)
+	($prefix.concat(reverse_mounted($rev_mid)).concat(suffix), $cur_bytes, $cur_tx, $cur_mctx)
 }
 
 ## O(n log n) patience-sorting LIS mask: returns a Bool per slot indicating whether
@@ -2178,7 +2658,7 @@ cancel_by_key = |enc, pending, target_key| {
 emit_effect_command : Encoder, List(Str), List(Str), Dict(Str, U32), Effect.Command -> Encoder
 emit_effect_command = |enc, media, worker_names, focus_map, cmd| match cmd {
 	ServiceCommand(sc) => {
-		data = sc.data()
+		data = Effect.service_command_data(sc)
 		check_service(media, worker_names, data.kind, data.payload)
 		emit_service_cmd(enc, data.kind, data.handles.map(|h| h.token()), data.payload)
 	}
@@ -2577,8 +3057,8 @@ read_pointer = |bytes| match bytes {
 
 # --- Protocol 28 binary wire encoding ---
 
-ensure_started : List(U8) -> List(U8)
-ensure_started = |bytes| if (bytes.is_empty()) List.with_capacity(128).append(0) else bytes
+finish_batch : List(U8) -> List(U8)
+finish_batch = |bytes| if (bytes.len() <= 1) bytes.take_first(0) else bytes
 
 merge_batches : List(U8), List(U8) -> List(U8)
 merge_batches = |a, b| {
@@ -2615,128 +3095,104 @@ put_service_envelope = |bytes, handles, body| {
 	ServiceWire.put_u32(with_handles, body.len().to_u32_wrap()).concat(body)
 }
 
-emit_elem : Encoder, U32, U32, U32, Str -> Encoder
-emit_elem = |{ bytes, counters }, id, parent, before, tag| {
-	b = ensure_started(bytes)
+emit_elem_bytes : List(U8), U32, U32, U32, Str -> List(U8)
+emit_elem_bytes = |bytes, id, parent, before, tag|
+	bytes
 		.append(8)
 		|> ServiceWire.put_u32(id)
 		|> ServiceWire.put_u32(parent)
 		|> ServiceWire.put_u32(before)
 		|> put_expanded_name(tag)
 		.append(0)
-	{ bytes: b, counters: { ..counters, elems: counters.elems + 1 } }
-}
 
-emit_attr_set : Encoder, U32, Str, Str -> Encoder
-emit_attr_set = |{ bytes, counters }, id, name, value| {
-	b = ensure_started(bytes)
+emit_attr_set_bytes : List(U8), U32, Str, Str -> List(U8)
+emit_attr_set_bytes = |bytes, id, name, value|
+	bytes
 		.append(9)
 		|> ServiceWire.put_u32(id)
 		|> put_expanded_name(name)
 		.append(1)
 		|> ServiceWire.put_str(value)
-	{ bytes: b, counters: { ..counters, attrs: counters.attrs + 1 } }
-}
 
-emit_attr_remove : Encoder, U32, Str -> Encoder
-emit_attr_remove = |{ bytes, counters }, id, name| {
-	b = ensure_started(bytes)
+emit_attr_remove_bytes : List(U8), U32, Str -> List(U8)
+emit_attr_remove_bytes = |bytes, id, name|
+	bytes
 		.append(9)
 		|> ServiceWire.put_u32(id)
 		|> put_expanded_name(name)
 		.append(0)
-	{ bytes: b, counters: { ..counters, attrs: counters.attrs + 1 } }
-}
 
-emit_textnode : Encoder, U32, U32, U32, Str -> Encoder
-emit_textnode = |{ bytes, counters }, id, parent, before, text| {
-	b = ensure_started(bytes)
+emit_textnode_bytes : List(U8), U32, U32, U32, Str -> List(U8)
+emit_textnode_bytes = |bytes, id, parent, before, text|
+	bytes
 		.append(10)
 		|> ServiceWire.put_u32(id)
 		|> ServiceWire.put_u32(parent)
 		|> ServiceWire.put_u32(before)
 		|> ServiceWire.put_str(text)
-	{ bytes: b, counters: { ..counters, textnodes: counters.textnodes + 1 } }
-}
 
-emit_comment : Encoder, U32, U32, U32 -> Encoder
-emit_comment = |{ bytes, counters }, id, parent, before| {
-	b = ensure_started(bytes)
+emit_comment_bytes : List(U8), U32, U32, U32 -> List(U8)
+emit_comment_bytes = |bytes, id, parent, before|
+	bytes
 		.append(26)
 		|> ServiceWire.put_u32(id)
 		|> ServiceWire.put_u32(parent)
 		|> ServiceWire.put_u32(before)
 		|> ServiceWire.put_str("")
-	{ bytes: b, counters: { ..counters, comments: counters.comments + 1 } }
-}
 
-emit_listen : Encoder, U32, U32, Str, U8, U32 -> Encoder
-emit_listen = |{ bytes, counters }, id, handler_id, event_type, kind, policies| {
-	b = ensure_started(bytes)
+emit_listen_bytes : List(U8), U32, U32, Str, U8, U32 -> List(U8)
+emit_listen_bytes = |bytes, id, handler_id, event_type, kind, policies|
+	bytes
 		.append(11)
 		|> ServiceWire.put_u32(id)
 		|> ServiceWire.put_u32(handler_id)
 		|> ServiceWire.put_str(event_type)
 		.append(kind)
 		|> ServiceWire.put_u32(policies)
-	{ bytes: b, counters: { ..counters, listens: counters.listens + 1 } }
-}
 
-emit_unlisten : Encoder, U32, Str -> Encoder
-emit_unlisten = |{ bytes, counters }, id, event_type| {
-	b = ensure_started(bytes)
+emit_unlisten_bytes : List(U8), U32, Str -> List(U8)
+emit_unlisten_bytes = |bytes, id, event_type|
+	bytes
 		.append(38)
 		|> ServiceWire.put_u32(id)
 		|> ServiceWire.put_str(event_type)
-	{ bytes: b, counters }
-}
 
-emit_settext : Encoder, U32, Str -> Encoder
-emit_settext = |{ bytes, counters }, id, text| {
-	b = ensure_started(bytes)
+emit_settext_bytes : List(U8), U32, Str -> List(U8)
+emit_settext_bytes = |bytes, id, text|
+	bytes
 		.append(12)
 		|> ServiceWire.put_u32(id)
 		|> ServiceWire.put_str(text)
-	{ bytes: b, counters: { ..counters, settexts: counters.settexts + 1 } }
-}
 
-emit_remove : Encoder, U32 -> Encoder
-emit_remove = |{ bytes, counters }, id| {
-	b = ensure_started(bytes).append(5) |> ServiceWire.put_u32(id)
-	{ bytes: b, counters: { ..counters, removes: counters.removes + 1 } }
-}
+emit_remove_bytes : List(U8), U32 -> List(U8)
+emit_remove_bytes = |bytes, id| bytes.append(5) |> ServiceWire.put_u32(id)
 
-emit_move : Encoder, U32, U32 -> Encoder
-emit_move = |{ bytes, counters }, id, before| {
-	b = ensure_started(bytes).append(4) |> ServiceWire.put_u32(id) |> ServiceWire.put_u32(before)
-	{ bytes: b, counters: { ..counters, moves: counters.moves + 1 } }
-}
+emit_move_bytes : List(U8), U32, U32 -> List(U8)
+emit_move_bytes = |bytes, id, before| bytes.append(4) |> ServiceWire.put_u32(id) |> ServiceWire.put_u32(before)
 
-emit_prop : Encoder, U32, U8, Str -> Encoder
-emit_prop = |{ bytes, counters }, id, prop_id, value| {
-	b = ensure_started(bytes)
+emit_prop_bytes : List(U8), U32, U8, Str -> List(U8)
+emit_prop_bytes = |bytes, id, prop_id, value|
+	bytes
 		.append(21)
 		|> ServiceWire.put_u32(id)
 		.append(prop_id)
 		|> ServiceWire.put_str(value)
-	{ bytes: b, counters: { ..counters, props: counters.props + 1 } }
-}
 
 emit_cancel : Encoder, U64 -> Encoder
 emit_cancel = |{ bytes, counters }, req_id| {
-	b = ensure_started(bytes).append(14) |> ServiceWire.put_u64(req_id)
+	b = bytes.append(14) |> ServiceWire.put_u64(req_id)
 	{ bytes: b, counters: { ..counters, fx_cancelled: counters.fx_cancelled + 1 } }
 }
 
 emit_ref : Encoder, U8, U32 -> Encoder
 emit_ref = |{ bytes, counters }, op, node_id| {
-	b = ensure_started(bytes).append(18).append(op) |> ServiceWire.put_u32(node_id)
+	b = bytes.append(18).append(op) |> ServiceWire.put_u32(node_id)
 	{ bytes: b, counters }
 }
 
 emit_scroll_into_view : Encoder, U32, { block : Effect.Align, inline : Effect.Align, behavior : Effect.ScrollBehavior } -> Encoder
 emit_scroll_into_view = |{ bytes, counters }, node_id, props| {
-	b = ensure_started(bytes)
+	b = bytes
 		.append(18)
 		.append(6)
 		|> ServiceWire.put_u32(node_id)
@@ -2748,7 +3204,7 @@ emit_scroll_into_view = |{ bytes, counters }, node_id, props| {
 
 emit_scroll_to : Encoder, U32, { top : Effect.Edge, left : Effect.Edge, behavior : Effect.ScrollBehavior } -> Encoder
 emit_scroll_to = |{ bytes, counters }, node_id, props| {
-	head = ensure_started(bytes).append(18).append(7) |> ServiceWire.put_u32(node_id)
+	head = bytes.append(18).append(7) |> ServiceWire.put_u32(node_id)
 	b = put_edge(put_edge(head, props.top), props.left).append(behavior_byte(props.behavior))
 	{ bytes: b, counters }
 }
@@ -2778,19 +3234,19 @@ put_edge = |bytes, edge| match edge {
 
 emit_transition : Encoder, List(Str) -> Encoder
 emit_transition = |{ bytes, counters }, names| {
-	b = names.fold(ServiceWire.put_u32(ensure_started(bytes).append(24), names.len().to_u32_wrap()), ServiceWire.put_str)
+	b = names.fold(ServiceWire.put_u32(bytes.append(24), names.len().to_u32_wrap()), ServiceWire.put_str)
 	{ bytes: b, counters }
 }
 
 emit_guard : Encoder, Bool -> Encoder
 emit_guard = |{ bytes, counters }, on| {
-	b = ensure_started(bytes).append(25).append(if (on) 1 else 0)
+	b = bytes.append(25).append(if (on) 1 else 0)
 	{ bytes: b, counters: { ..counters, guards: counters.guards + 1 } }
 }
 
 emit_service_fx : Encoder, U64, U16, U32, List(U64), List(U8) -> Encoder
 emit_service_fx = |{ bytes, counters }, req_id, kind, progress_ms, handles, body| {
-	b = ensure_started(bytes)
+	b = bytes
 		.append(32)
 		|> ServiceWire.put_u64(req_id)
 		|> put_u16(kind)
@@ -2801,7 +3257,7 @@ emit_service_fx = |{ bytes, counters }, req_id, kind, progress_ms, handles, body
 
 emit_service_cmd : Encoder, U16, List(U64), List(U8) -> Encoder
 emit_service_cmd = |{ bytes, counters }, kind, handles, body| {
-	b = ensure_started(bytes)
+	b = bytes
 		.append(33)
 		|> put_u16(kind)
 		|> put_service_envelope(handles, body)
@@ -2950,7 +3406,7 @@ expect {
 		and has_opcode_bytes(b1, unlisten_hover)
 		and s1.counters.listens == 2
 		and s2.counters.listens == 2
-		and s2.model == 2
+		and Box.unbox(s2.model) == 2
 		and has_opcode_bytes(b2, ServiceWire.put_str([0, 0, 0, 0, 0], "value").append(0))
 		and b3.is_empty()
 		and s3.counters.turns == 3
@@ -3086,8 +3542,8 @@ expect {
 	(s2, b2, w2) = (d.event)(s1, b1, w1, 3, 2, [0, 0])
 	# Changing key to "v2" DOES run the thunk and updates the title attr!
 	(s3, b3, _w3) = (d.event)(s2, b2, w2, 1, 1, "v2".to_utf8())
-	s1.model.count == 1
-		and s2.model.count == 2
+	Box.unbox(s1.model).count == 1
+		and Box.unbox(s2.model).count == 2
 		and s1.counters.settexts == 1
 		and s1.counters.attrs == s0.counters.attrs
 		and s1.counters.listens == s0.counters.listens
@@ -3231,9 +3687,9 @@ expect {
 	final_record = ServiceWire.put_u32([32, 1, 9, 0, 0, 0, 0, 0], 2).concat("ok".to_utf8())
 	c2 = (d.collect)(s1, 1, final_record, [])
 	(s2, _b2, _w2) = (d.settle)(c2, b1, w1)
-	s1.model == "50/100"
+	Box.unbox(s1.model) == "50/100"
 		and s1.pending_fx.len() == 1
-		and s2.model == "done:ok"
+		and Box.unbox(s2.model) == "done:ok"
 		and s2.pending_fx.is_empty()
 }
 
@@ -3273,9 +3729,9 @@ expect {
 	(s1, b1, _w1) = (d.settle)(c2, b0, w0)
 	s0.guard_on
 		and s0.counters.guards == 1
-		and c1.model.ticks == 1
+		and Box.unbox(c1.model).ticks == 1
 		and c1.counters.settexts == 0
-		and c2.model.ticks == 2
+		and Box.unbox(c2.model).ticks == 2
 		and c2.counters.settexts == 0
 		and s1.counters.settexts == 1
 		and s1.counters.fx_cancelled == 1
@@ -3313,7 +3769,7 @@ expect {
 	(s0, b0, w0) = (d.init)([])
 	c1 = (d.collect)(s0, 1, answer, [])
 	(s1, _b1, _w1) = (d.settle)(c1, b0, w0)
-	s1.model == "theme=dark"
+	Box.unbox(s1.model) == "theme=dark"
 }
 
 ## Inbound payload decoders match roc-signals Core.roc wire formats (Click, Key, Bool, Size, Pointer, Gesture, PageGesture, Files, DragOut).
@@ -3431,7 +3887,7 @@ expect {
 				if m.show {
 					[
 						TeaRuntime.text(m.heard),
-						TeaRuntime.island({ key: "counter-island", props: m.prop.to_utf8(), mount: mount_fn, on_emit: |b| Heard(Str.from_utf8_lossy(b)) }),
+						TeaRuntime.island_raw({ key: "counter-island", props: m.prop.to_utf8(), mount: mount_fn, on_emit: |b| Heard(Str.from_utf8_lossy(b)) }),
 					]
 				} else {
 					[]
@@ -3452,7 +3908,7 @@ expect {
 	s0.islands.len() == 1
 		and Str.from_utf8_lossy(b0).contains("hello")
 		and Str.from_utf8_lossy(b1).contains("world")
-		and s2.model.heard == "from:world"
+		and Box.unbox(s2.model).heard == "from:world"
 		and Str.from_utf8_lossy(b2).contains("from:world")
 		and s3.islands.is_empty()
 }
@@ -3565,7 +4021,7 @@ expect {
 	})
 	d = Program.driver(prog)
 	(s0, _b0, _w0) = (d.init)([])
-	s0.model == ["a", "b", "c"]
+	Box.unbox(s0.model) == ["a", "b", "c"]
 }
 
 ## Non-final transfer progress increments work-record counter 47 (`effects_progress`).
@@ -3590,5 +4046,95 @@ expect {
 	s1 = (d.collect)(s0, 1, progress_rec, [])
 	(s2, _b2, w2) = (d.settle)(s1, b0, w0)
 	# Counter 47 sits at byte offset 4 + 8 * 47 = 380 in the work record.
-	s2.model == 42 and s2.counters.fx_progress == 1 and w2.get(4 + 8 * 47) == Ok(1)
+	Box.unbox(s2.model) == 42 and s2.counters.fx_progress == 1 and w2.get(4 + 8 * 47) == Ok(1)
+}
+
+## Typed Signals-inside-TEA island via `Wire.Sendable` (`encoder_for` / `parser_for`),
+## including `Format.Region` round-trip in props and typed `emit_to_tea` messages back to TEA.
+TypedIslandTag := [TypedTeaIsland]
+
+TypedIslandProps : { label : Str, count : U64, region : Format.Region }
+
+TypedIslandEvent : [Clicked({ label : Str, formatted : Str })]
+
+typed_island_store = Engine.store(
+	TypedIslandTag.TypedTeaIsland,
+	{
+		props: Engine.cell({ label: "", count: 0.U64, region: Format.en_us }),
+		emit: Engine.outbox_cell({}),
+	}.Engine.Cells,
+)
+
+typed_island_cells : {
+	props : Engine.Cell(_, TypedIslandProps),
+	emit : Engine.OutboxCell(_, TypedIslandEvent),
+}
+typed_island_cells = typed_island_store.cells()
+
+expect {
+	typed_mount : TeaRuntime.Island(TypedIslandProps, TypedIslandEvent)
+	typed_mount = TeaRuntime.island_store({
+		start: || typed_island_store.sending([
+			typed_island_cells.emit.sent_by(
+				Engine.on_post(
+					|ev| [Engine.command(TeaRuntime.emit_to_tea(ev))],
+					Engine.ignore({}),
+				),
+			),
+		]),
+		view: || Engine.element(
+			"ui-vstack",
+			[],
+			[
+				Engine.element(
+					"ui-button",
+					[
+						Engine.on_click(
+							Engine.handle_by(
+								typed_island_cells.props.signal(),
+								|p, _| [typed_island_cells.emit.post(Clicked({ label: p.label, formatted: Format.integer(p.count, p.region) }))],
+							),
+						),
+					],
+					[Engine.text_s(typed_island_cells.props.signal().map(|p| p.label))],
+				),
+			],
+		),
+		on_props: Engine.handle(|p| [typed_island_cells.props.set(p)]),
+	})
+
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| ({ count: 1234.U64, heard: "" }, TeaRuntime.none()),
+		update: |m, msg| match msg {
+			Bump => ({ ..m, count: 5678 }, TeaRuntime.none())
+			Heard(Clicked({ label, formatted })) => ({ ..m, heard: "${label}:${formatted}" }, TeaRuntime.none())
+		},
+		view: |m|
+			t_elem(
+				"ui-vstack",
+				NoKey,
+				[],
+				[],
+				[{ event: "bump", kind: 0, policies: 0, handler: Tap(Bump) }],
+				Unnamed,
+				[
+					TeaRuntime.island({
+						key: "typed",
+						props: { label: "items", count: m.count, region: Format.en_us },
+						mount: typed_mount,
+						on_emit: |ev| Heard(ev),
+					}),
+				],
+			),
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	# Push updated count (1234 -> 5678) into typed island.
+	(s1, b1, w1) = (d.event)(s0, b0, w0, 1, 1, [])
+	# Click the island's button (slot 1 -> node 1_048_576 + 2 = 1_048_578, handler 0).
+	(s2, _b2, _w2) = (d.event)(s1, b1, w1, island_node_stride + 2, 0, [0, 0])
+	Box.unbox(s2.model).heard == "items:5,678"
 }

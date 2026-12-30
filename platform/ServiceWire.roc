@@ -100,12 +100,11 @@ ServiceWire := [].{
 	## Prefix a UTF-8 string with its 32-bit byte length.
 	put_str : List(U8), Str -> List(U8)
 	put_str = |bytes, value| {
-		text = value.to_utf8()
-		if text.len() > 4294967295 {
+		len = value.count_utf8_bytes()
+		if len > 4294967295 {
 			crash "contract: service text exceeds wire width"
 		}
-		count = text.len().to_u32_wrap()
-		ServiceWire.put_u32(bytes, count).concat(text)
+		Json.append_json_string_bytes(ServiceWire.put_u32(bytes, len.to_u32_wrap()), value)
 	}
 
 	## Binary wire decoding error for service operands.

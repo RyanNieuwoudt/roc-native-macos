@@ -63,9 +63,13 @@ CalendarAnswer : [Wake, Sampled(CalendarClock)]
 
 ReminderAnswer : [Woke, Permitted(Reminders.Permission), Looked(Reminders.Held), Planned(Reminders.Plan), Told(List(Notifications.Missing)), Kept, Refused(Reminders.Permission), Stopped]
 
+TodosPatch : [Same, Reset, Apply({ base_rev : U64, changes : List(Todos.Change) })]
+
 Model : {
 	todos : OrderedTable(U64, Todos.Todo),
 	todos_rev : U64,
+	todos_patch : TodosPatch,
+	sync_seq : U64,
 	open : U64,
 	next_number : U64,
 	draft : Str,
@@ -112,7 +116,7 @@ Msg : [
 	CloseRequested,
 	CancelQuit,
 	ContinueQuit,
-	IslandEmitted(List(U8)),
+	IslandEvent(TaskListIsland.Event),
 	NoOp,
 ]
 
@@ -122,6 +126,8 @@ initial_model : App.Boot -> Model
 initial_model = |boot| {
 	todos: OrderedTable.empty({}),
 	todos_rev: 0,
+	todos_patch: Same,
+	sync_seq: 0,
 	open: 0,
 	next_number: 0,
 	draft: "",
@@ -162,50 +168,48 @@ subscriptions = |model| Tea.subs([
 
 update : Model, Msg -> (Model, Cmd(Msg))
 update = |before, msg| {
+	started = { ..before, todos_patch: Same }
 	(after, direct_cmd) = match msg {
-		Loaded(answer) => apply_loaded_cmd(before, answer)
-		Saved(answer) => (apply_saved(before, answer), Tea.none())
-		RetryLoad => ({ ..before, loading: Reading }, Tea.send(Shelf.load.ask({}), |answer| Loaded(answer)))
-		RetrySave => ({ ..before, unsaved: before.unsaved.next() }, Tea.none())
-		DraftChanged(typed) => ({ ..before, draft: typed }, Tea.none())
-		SubmitDraft => apply_added(before)
-		FilterChanged(key) => ({ ..before, filter: Todos.filter_from_name(key) ?? before.filter }, Tea.none())
-		MarkAll(done) => (apply_all_marked(before, done), Tea.none())
-		ClearCompleted => (apply_cleared(before), Tea.none())
-		MoveSelected(direction) => (apply_move_selected(before, direction), Tea.none())
-		CopySelected(way) => apply_copy_selected(before, way)
-		Copied(copy, answer) => (apply_copied(before, copy, answer), Tea.none())
-		Pasted(answer) => (apply_pasted(before, answer), Tea.none())
-		DeleteSelected => (apply_delete_selected(before), Tea.none())
-		HistoryStep(way) => (apply_gone_through(before, way), Tea.none())
-		AppEvent(asked) => apply_app_event(before, asked)
-		Postponed(id, answer) => (apply_postponed(before, id, answer), Tea.none())
-		ReminderStep(answer) => (apply_reminder_answer(before, answer), Tea.none())
+		Loaded(answer) => apply_loaded_cmd(started, answer)
+		Saved(answer) => (apply_saved(started, answer), Tea.none())
+		RetryLoad => ({ ..started, loading: Reading }, Tea.send(Shelf.load.ask({}), |answer| Loaded(answer)))
+		RetrySave => ({ ..started, unsaved: started.unsaved.next() }, Tea.none())
+		DraftChanged(typed) => ({ ..started, draft: typed }, Tea.none())
+		SubmitDraft => apply_added(started)
+		FilterChanged(key) => ({ ..started, filter: Todos.filter_from_name(key) ?? started.filter }, Tea.none())
+		MarkAll(done) => (apply_all_marked(started, done), Tea.none())
+		ClearCompleted => (apply_cleared(started), Tea.none())
+		MoveSelected(direction) => (apply_move_selected(started, direction), Tea.none())
+		CopySelected(way) => apply_copy_selected(started, way)
+		Copied(copy, answer) => (apply_copied(started, copy, answer), Tea.none())
+		Pasted(answer) => (apply_pasted(started, answer), Tea.none())
+		DeleteSelected => (apply_delete_selected(started), Tea.none())
+		HistoryStep(way) => (apply_gone_through(started, way), Tea.none())
+		AppEvent(asked) => apply_app_event(started, asked)
+		Postponed(id, answer) => (apply_postponed(started, id, answer), Tea.none())
+		ReminderStep(answer) => (apply_reminder_answer(started, answer), Tea.none())
 		# tag::ask-permission[]
-		PermissionAsked(_) => ({ ..before, reminders: before.reminders.start() }, Tea.none())
-		AllowNotifications => (before, Tea.send(Notifications.ask_permission(), |answer| PermissionAsked(answer)))
+		PermissionAsked(_) => ({ ..started, reminders: started.reminders.start() }, Tea.none())
+		AllowNotifications => (started, Tea.send(Notifications.ask_permission(), |answer| PermissionAsked(answer)))
 		# end::ask-permission[]
 		CalendarTick(answer) => {
-			next_model = apply_calendar_answer(before, answer)
+			next_model = apply_calendar_answer(started, answer)
 			(next_model, calendar_cmd(next_model.calendar_clock))
 		}
 		WindowActivated => {
-			next_model = { ..before, calendar_clock: { ..before.calendar_clock, next: Sample } }
+			next_model = { ..started, calendar_clock: { ..started.calendar_clock, next: Sample } }
 			(next_model, calendar_cmd(next_model.calendar_clock))
 		}
 		CloseRequested =>
-			if at_risk(before) == "" {
-				({ ..before, leaving: Dismissed }, Tea.exec(App.quit()))
+			if at_risk(started) == "" {
+				({ ..started, leaving: Dismissed }, Tea.exec(App.quit()))
 			} else {
-				({ ..before, leaving: Presented }, Tea.none())
+				({ ..started, leaving: Presented }, Tea.none())
 			}
-		CancelQuit => ({ ..before, leaving: Dismissed }, Tea.exec(App.cancel_quit()))
-		ContinueQuit => ({ ..before, leaving: Dismissed }, Tea.exec(App.continue_quit()))
-		IslandEmitted(bytes) => match TaskListIsland.decode_event(bytes) {
-			Ok(event) => apply_island_event(before, event)
-			Err(err) => crash err
-		}
-		NoOp => (before, Tea.none())
+		CancelQuit => ({ ..started, leaving: Dismissed }, Tea.exec(App.cancel_quit()))
+		ContinueQuit => ({ ..started, leaving: Dismissed }, Tea.exec(App.continue_quit()))
+		IslandEvent(event) => apply_island_event(started, event)
+		NoOp => (started, Tea.none())
 	}
 	settle_effects(before, after, direct_cmd)
 }
@@ -226,16 +230,24 @@ settle_effects = |before, after, direct_cmd| {
 		} else {
 			Tea.none()
 		}
-	news = unheard(after)
+	was_shown = Todos.has_any(before.filter, { open: before.open, total: before.todos.len() })
+	now_shown = Todos.has_any(after.filter, { open: after.open, total: after.todos.len() })
+	synced_after =
+		if !was_shown and now_shown {
+			{ ..after, todos_patch: Reset }
+		} else {
+			after
+		}
+	news = unheard(synced_after)
 	(final_model, news_cmd) =
-		if news == after.last_unheard {
-			(after, Tea.none())
+		if news == synced_after.last_unheard {
+			(synced_after, Tea.none())
 		} else {
 			cmd = match news {
 				NotSaved({ title, why, .. }) => Tea.send(Notifications.post({ tag: Reminders.unsaved_name, title, body: why }), |_| NoOp)
 				Saved => Tea.none()
 			}
-			({ ..after, last_unheard: news }, cmd)
+			({ ..synced_after, last_unheard: news }, cmd)
 		}
 	(final_model, Tea.batch([direct_cmd, save_cmd, reminder_cmd, news_cmd]))
 }
@@ -253,6 +265,7 @@ apply_loaded_cmd = |model, answer| match answer.map_ok(|found| Todos.all_from_ce
 			..model,
 			todos,
 			todos_rev: model.todos_rev + 1,
+			todos_patch: Reset,
 			open: todos.fold(0.U64, |count, _, task| count + Todos.open_count(task)),
 			next_number: first,
 			early: [],
@@ -261,7 +274,7 @@ apply_loaded_cmd = |model, answer| match answer.map_ok(|found| Todos.all_from_ce
 			reminders: model.reminders.start(),
 		}
 		with_early = model.early.fold(base, |cur, title| apply_inserted(cur, title))
-		var $cur = with_early
+		var $cur = { ..with_early, todos_patch: Reset }
 		var $cmds = []
 		for target in model.links {
 			(next, cmd) = apply_followed_cmd($cur, target)
@@ -428,6 +441,7 @@ apply_calendar_answer = |model, answer| {
 
 apply_island_event : Model, TaskListIsland.Event -> (Model, Cmd(Msg))
 apply_island_event = |model, event| match event {
+	NeedSync => ({ ..model, todos_patch: Reset, sync_seq: model.sync_seq + 1 }, Tea.none())
 	SelectionChanged(only) => ({ ..model, selected_only: only }, Tea.none())
 	Moved({ keys, place }) => (apply_did(model, "Move Task", keys.map(|key| Move(key, place))), Tea.none())
 	Toggle(id, checked) => (edit_by_id(model, id, |was| { ..was, state: if (checked) Done else Open }), Tea.none())
@@ -683,6 +697,7 @@ apply_made = |model, changes, saved| {
 		..model,
 		todos: next_todos,
 		todos_rev: model.todos_rev + 1,
+		todos_patch: Apply({ base_rev: model.todos_rev, changes }),
 		open: model.open + more - fewer,
 		unsaved: model.unsaved.add(saved),
 		selected_only: next_selected,
@@ -941,13 +956,17 @@ task_list = |model, counts| Ui.vstack(
 			),
 		),
 		if Todos.has_any(model.filter, counts) {
+			rnotes = reminder_notes_for(model)
 			# tag::todos-island[]
-			Tea.island({
-				key: "todos-list",
-				props: TaskListIsland.encode_props(island_props(model)),
-				mount: TaskListIsland.mount,
-				on_emit: |bytes| IslandEmitted(bytes),
-			})
+			Tea.lazy(
+				island_lazy_key(model, rnotes),
+				|| Tea.island({
+					key: "todos-list",
+					props: island_props(model, rnotes),
+					mount: TaskListIsland.mount,
+					on_emit: |event| IslandEvent(event),
+				}),
+			)
 			# end::todos-island[]
 		} else if model.loading == Here {
 			empty_view(model.filter)
@@ -957,18 +976,42 @@ task_list = |model, counts| Ui.vstack(
 	],
 )
 
-island_props : Model -> TaskListIsland.Props
-island_props = |model| {
-	rnotes = model.notes.to_list().fold(
-		Dict.empty(),
-		|acc, (id, _)| match model.todos.get(id) {
-			Ok(task) => acc.insert(id, Reminders.note(task, model.reminders))
-			Err(_) => acc
-		},
-	)
+reminder_notes_for : Model -> Dict(U64, Reminders.Note)
+reminder_notes_for = |model|
+	if model.notes.is_empty() {
+		Dict.empty()
+	} else {
+		model.notes.to_list().fold(
+			Dict.empty(),
+			|acc, (id, _)| match model.todos.get(id) {
+				Ok(task) => acc.insert(id, Reminders.note(task, model.reminders))
+				Err(_) => acc
+			},
+		)
+	}
+
+island_lazy_key : Model, Dict(U64, Reminders.Note) -> Str
+island_lazy_key = |model, rnotes| {
+	notes_key = if (model.notes.is_empty()) "" else Str.inspect((model.notes, rnotes))
+	"${model.todos_rev.to_str()}|${model.sync_seq.to_str()}|${Todos.filter_name(model.filter)}|${model.select_cmd.seq.to_str()}|${GregorianDate.to_text(model.calendar_clock.today)}|${GregorianDate.to_text(model.calendar_clock.next_morning)}|${Str.inspect(model.calendar_clock.region)}|${notes_key}"
+}
+
+island_props : Model, Dict(U64, Reminders.Note) -> TaskListIsland.Props
+island_props = |model, rnotes| {
+	todos_sync : TaskListIsland.TodosSync
+	todos_sync = match model.todos_patch {
+		Same => Same
+		Reset => Reset(TaskListIsland.pack_rows(model.todos.to_list()))
+		Apply(delta) =>
+			if delta.changes.len() > 32 {
+				Reset(TaskListIsland.pack_rows(model.todos.to_list()))
+			} else {
+				Apply(delta)
+			}
+	}
 	{
 		todos_rev: model.todos_rev,
-		todos: model.todos.to_list(),
+		todos_sync,
 		filter: model.filter,
 		notes: model.notes,
 		reminder_notes: rnotes,

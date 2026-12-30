@@ -15,25 +15,44 @@ Program := [].{
 		settle : state, List(U8), List(U8) -> (state, List(U8), List(U8)),
 	}
 
+	## One host call's result using an already-boxed state so polymorphic
+	## `platform/main.roc` entry points do not unbox and re-box `state` across
+	## the driver closure boundary.
+	HostStep(state) : { cmds : List(U8), state : Box(state), work : List(U8) }
+
+	## Boxed-state runtime operations invoked by `platform/main.roc`.
+	HostDriver(state) : {
+		init : List(U8) -> HostStep(state),
+		event : Box(state), List(U8), List(U8), U32, U32, List(U8) -> HostStep(state),
+		handles : Box(state), List(U8), List(U8), U32, U32, List(U8), List(Box(U64)) -> HostStep(state),
+		collect : Box(state), U64, List(U8), List(Box(U64)) -> Box(state),
+		settle : Box(state), List(U8), List(U8) -> HostStep(state),
+	}
+
 	## A macOS program bound to a runtime driver and its worker catalogue.
 	Program(state) : ProgramValue(state)
 
 	## Construct a program directly from a runtime driver.
 	from_driver : Driver(state) -> ProgramValue(state)
-	from_driver = |d| ProgramValue.(
-		{
-			driver: d,
-			with_worker_names: |_| d,
-			workers: [],
-		},
-	)
+	from_driver = |d| {
+		h = host_from_driver(d)
+		ProgramValue.(
+			{
+				driver: d,
+				host: h,
+				with_worker_names: |_| (d, h),
+				workers: [],
+			},
+		)
+	}
 
 	## Construct a program whose driver can rebind its worker-name check when
 	## `with_workers` adds registrations.
-	with_driver_builder : Driver(state), (List(Str) -> Driver(state)) -> ProgramValue(state)
-	with_driver_builder = |d, rebuild| ProgramValue.(
+	with_driver_builder : (Driver(state), HostDriver(state)), (List(Str) -> (Driver(state), HostDriver(state))) -> ProgramValue(state)
+	with_driver_builder = |(d, h), rebuild| ProgramValue.(
 		{
 			driver: d,
+			host: h,
 			with_worker_names: rebuild,
 			workers: [],
 		},
@@ -52,14 +71,40 @@ Program := [].{
 	driver : ProgramValue(state) -> Driver(state)
 	driver = |ProgramValue.({ driver: found, .. })| found
 
+	## The boxed-state host driver bound to this program.
+	host : ProgramValue(state) -> HostDriver(state)
+	host = |ProgramValue.({ host: found, .. })| found
+
 	## The worker catalogue a worker thread uses without mounting a window.
 	workers : ProgramValue(state) -> List(WorkerRuntime.Registration)
 	workers = |ProgramValue.({ workers: catalogue, .. })| catalogue
 }
 
+host_from_driver : Program.Driver(state) -> Program.HostDriver(state)
+host_from_driver = |d| {
+	init: |boot| {
+		(state, cmds, work) = (d.init)(boot)
+		{ cmds, state: Box.box(state), work }
+	},
+	event: |boxed, buf, wbuf, node, handler, payload| {
+		(next, cmds, work) = (d.event)(Box.unbox(boxed), buf, wbuf, node, handler, payload)
+		{ cmds, state: Box.box(next), work }
+	},
+	handles: |boxed, buf, wbuf, node, handler, record, blobs| {
+		(next, cmds, work) = (d.handles)(Box.unbox(boxed), buf, wbuf, node, handler, record, blobs)
+		{ cmds, state: Box.box(next), work }
+	},
+	collect: |boxed, id, record, handles| Box.box((d.collect)(Box.unbox(boxed), id, record, handles)),
+	settle: |boxed, buf, wbuf| {
+		(next, cmds, work) = (d.settle)(Box.unbox(boxed), buf, wbuf)
+		{ cmds, state: Box.box(next), work }
+	},
+}
+
 ProgramValue(state) :: {
 	driver : Program.Driver(state),
-	with_worker_names : List(Str) -> Program.Driver(state),
+	host : Program.HostDriver(state),
+	with_worker_names : List(Str) -> (Program.Driver(state), Program.HostDriver(state)),
 	workers : List(WorkerRuntime.Registration),
 }.{
 
@@ -71,6 +116,7 @@ ProgramValue(state) :: {
 			Ok(task_names) => task_names
 			Err(err) => crash WorkerRuntime.format_catalogue_error(err)
 		}
-		{ ..held, driver: (held.with_worker_names)(catalogue), workers: combined }
+		(next_driver, next_host) = (held.with_worker_names)(catalogue)
+		{ ..held, driver: next_driver, host: next_host, workers: combined }
 	}
 }

@@ -143,13 +143,7 @@ Worker := [].{
 
 		## Ask for a job and carry this task's output reader with its input.
 		ask : Task(input, output, error), input -> Effect.Ask(output, Error(error))
-		ask = |t, input| {
-			data = match (t.send)(input) {
-				Ok({ bytes, handles }) => WorkerRuntime.request_data({ task: t.name, input: bytes, handles, timeout_ms: t.timeout_ms, memory_mib: t.memory_mib, on_quit: t.on_quit, on_dispose: t.on_dispose, on_cancel: t.on_cancel, prepared: Unprepared, refusal: None })
-				Err(why) => WorkerRuntime.request_data({ task: t.name, input: [], handles: [], timeout_ms: t.timeout_ms, memory_mib: t.memory_mib, on_quit: t.on_quit, on_dispose: t.on_dispose, on_cancel: t.on_cancel, prepared: Unprepared, refusal: refusal_of(why) })
-			}
-			Effect.ask(data, |outcome| answer_from(WorkerRuntime.outcome_service(outcome), t.receive))
-		}
+		ask = |t, input| EngineHost.make_ask(t.request(input), |raw| t.result(raw))
 
 		## The task's name, as the props record gave it: what a request
 		## carries, what the monitor and a spec's `expect-pending-work` name
@@ -286,14 +280,7 @@ Worker := [].{
 		## order. The stream ends after `Ended` or an `Err`, and disposing the site
 		## stops its job, unless the task says `on_quit: Finish`.
 		ask : StreamTask(input, update, error), input -> Effect.Ask(Frame(update), StreamError(error))
-		ask = |t, input| {
-			props = |bytes, handles, refusal| { task: t.name, input: bytes, handles, timeout_ms: t.timeout_ms, memory_mib: t.memory_mib, on_quit: t.on_quit, on_dispose: Stop, on_cancel: Stop, prepared: Unprepared, refusal }
-			data = match (t.send)(input) {
-				Ok({ bytes, handles }) => WorkerRuntime.stream_request_data(props(bytes, handles, None))
-				Err(why) => WorkerRuntime.stream_request_data(props([], [], refusal_of(why)))
-			}
-			Effect.ask(data, |outcome| frame_of(WorkerRuntime.stream_outcome_service(outcome), t.receive_update, t.receive))
-		}
+		ask = |t, input| EngineHost.make_ask(t.request(input), |raw| t.result(raw))
 
 		## The raw request, as `Task.request`. It holds one place of the engine's
 		## in-flight bound until the stream ends.
@@ -531,23 +518,7 @@ Worker := [].{
 
 		## Ask over a preparation with this task's own result reader retained.
 		ask : PreparedTask(init, state, input, output, error), Question(init, input) -> Effect.Ask(output, Error(error))
-		ask = |t, { init, input }| {
-			framed = |bytes, handles, prepared, refusal| WorkerRuntime.request_data({ task: t.name, input: bytes, handles, timeout_ms: t.timeout_ms, memory_mib: t.memory_mib, on_quit: t.on_quit, on_dispose: t.on_dispose, on_cancel: t.on_cancel, prepared, refusal })
-			refused = |refusal| framed([], [], Unprepared, refusal)
-			data = match (t.send_input)(input) {
-				Err(why) => refused(refusal_of(why))
-				Ok(asked) =>
-					match init {
-						Kept({ handle }) => framed(asked.bytes, asked.handles, FromKept({ name: t.prep, kept: handle }), None)
-						Value(value) =>
-							match initial(t.send_init, value) {
-								Ok({ bytes, handles }) => framed(bytes.concat(asked.bytes), handles.concat(asked.handles), Prepared({ name: t.prep, input_len: bytes.len(), input_handles: handles.len() }), None)
-								Err(refusal) => refused(refusal)
-							}
-					}
-			}
-			Effect.ask(data, |outcome| answer_from(WorkerRuntime.outcome_service(outcome), t.receive))
-		}
+		ask = |t, input| EngineHost.make_ask(t.request(input), |raw| t.result(raw))
 
 		## The raw request to run the task on `input` over the preparation's
 		## `init`, for the asker protocol and pure tests. Both are snapshots,
@@ -611,13 +582,7 @@ WorkerPreparation(init, state, error) :: {
 	## The input encodes to at most 64 KiB beside its files, once. A worker
 	## prepares the state at the first question, and again if it has lost it.
 	keep : Worker.Preparation(init, state, error), init -> Effect.Ask(Worker.Kept(init), Worker.KeepError)
-	keep = |p, init| {
-		data = match initial(p.send, init) {
-			Ok({ bytes, handles }) => WorkerRuntime.keep_request_data({ input: bytes, handles, refusal: None })
-			Err(refusal) => WorkerRuntime.keep_request_data({ input: [], handles: [], refusal })
-		}
-		Effect.ask(data, |outcome| WorkerRuntime.keep_outcome_service(outcome).map_ok(|handle| { handle: handle }))
-	}
+	keep = |p, init| EngineHost.make_ask(p.keep_request(init), |raw| WorkerRuntime.keep_outcome(raw).map_ok(|handle| { handle: handle }))
 
 	## The raw request of `keep`, for pure tests.
 	keep_request : Worker.Preparation(init, state, error), init -> Engine.Request
