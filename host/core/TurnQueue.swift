@@ -454,6 +454,12 @@ package final class TurnQueue {
         return remove { $0.node == node }
     }
 
+    /// Take out queued events for one handler on a node that stopped listening for it.
+    package func forget(node: UInt32, handler: UInt32) -> [QueuedEvent] {
+        guard waitingEvents[node] != nil else { return [] }
+        return remove { $0.node == node && $0.handler == handler && !$0.isAnswer && $0.step == nil }
+    }
+
     /// Mount and handles-kind turns run directly. The caller retries a deferred
     /// files turn on the main queue, before minting any handles for it.
     package func sendDirect() -> Disposition {

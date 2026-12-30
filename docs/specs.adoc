@@ -546,7 +546,7 @@ Check the question with the alert locator and each answer by its title.
 | `(screenshot "name" :inactive)` | saves a picture of the window as it looks behind the window of another app
 | `(window)` | prints `window <number> id <id>` on standard error for each live document window. Use the native number with `screencapture -l<number>`. The host assigns each new window an increasing ID, including new windows created on reload.
 | `(set-media "QUERY" true)` | sets a declared match to `true` or `false` and delivers changes to live subscribers. Other queries and the drawn appearance stay as they were. `(prefers-reduced-motion: reduce)` needs no declaration, because `Ambient` surfaces follow it too
-| `(set-region "de-DE")` | changes the user's region, as a person does in System Settings. The pickers follow at once. The app reads it with its next `Engine.environment({})`
+| `(set-region "de-DE")` | changes the user's region, as a person does in System Settings. The pickers follow at once. The app reads it with its next `App.environment({})`
 | `(wait MS)` | lets `MS` milliseconds of real time pass, leaving the virtual clock unchanged
 | `(reload)` | reloads as Command-R does (xref:develop.adoc#hot-reloading[Hot reloading]). Later steps drive the fresh engine and view tree. While a print panel is open, the reload comes after the step that answers it. Apps using `Ui.windows` mount fresh windows.
 |===
@@ -714,8 +714,8 @@ in `examples/release-explorer/tests/specs/loaded.scm`. The raw request and
 cancellation fixtures live in `tests/apps/http`.
 The body of an answer is a file, which a worker job reads, so a step that waits for the job comes after `run-effect`.
 
-A spec holds HTTP requests, timers (`Engine.timer`) and intervals
-(`Engine.interval`) by default and numbers held effects in issue order
+A spec holds HTTP requests, timers (`Clock.timer`) and intervals
+(`Clock.interval`) by default and numbers held effects in issue order
 from 1. The virtual clock starts at `(initial-time MS)` (0 by default) and
 moves with `advance-time`. A reload restarts effect numbering and keeps
 the clock.
@@ -734,7 +734,7 @@ start. Held effects stay available for later steps. Use `(worker-pool 1)`
 to finish worker jobs in the order they started. To exercise cancellation
 or supersede a job before the app receives its answer, put
 `(hold-answers)` before starting the job. It also holds the digests that
-`Engine.sha256` asks for. An app that starts jobs
+`Files.sha256` asks for. An app that starts jobs
 when it mounts can have their answers before the first step, so hold those
 in xref:specs.adoc#setup[the setup]. A spec that counts cancelled jobs
 without a hold depends on the speed of the Mac, unless its jobs can't end by
@@ -765,7 +765,7 @@ answer automatically.
 | Step | Does
 
 | `(stub-http "label" :status 200 :body "…")` | stages the answer the next `run-effect` of an HTTP request gives: a status from 100 to 999 (200 by default), a body, or `:file "path"` for the bytes of a file, `:times N` over if you add it, `:headers (("name" "value") …)`, and with `:url "…"` the URL the request must have. One answer is staged at a time
-| `(fail-http "label" :kind unreachable)` | stages a failure instead. The kinds are `timeout`, `offline`, `name-not-found`, `unreachable`, `connection-lost`, `unknown-issuer`, `expired`, `handshake-failed`, `too-many-redirects`, `too-large`, `disk-full`, `too-many-handles` and `file-unreadable`, for the xref:services.adoc#http-requests[failures of `Engine.http`]. `NotGranted`, `InvalidUrl` and `RefusedHeader` need no step, because the host answers such a request itself. `Unavailable` can't be staged
+| `(fail-http "label" :kind unreachable)` | stages a failure instead. The kinds are `timeout`, `offline`, `name-not-found`, `unreachable`, `connection-lost`, `unknown-issuer`, `expired`, `handshake-failed`, `too-many-redirects`, `too-large`, `disk-full`, `too-many-handles` and `file-unreadable`, for the xref:services.adoc#http-requests[failures of `Http.http`]. `NotGranted`, `InvalidUrl` and `RefusedHeader` need no step, because the host answers such a request itself. `Unavailable` can't be staged
 | `(http-progress N download BYTES TOTAL)` | delivers a sample to pending HTTP request `N` with progress enabled. Use `upload` for an upload, or `unknown` when the total is unknown. The request stays pending and any staged answer stays available
 | `(run-effect N)` | answers effect `N`, which must be pending: an HTTP request with the staged answer, a timer by firing it at the clock's time
 | `(tick-interval MS)` | ticks every live interval of that period, at the clock's time and in one turn; fails when there is none
@@ -946,8 +946,8 @@ The metrics are roc-signals': `rows_created, branches_filled`,
 `opportunity_cancelled`, `opportunity_delivered` and `opportunity_stale`.
 `effects_issued` counts requests sent to services (`SERVICE_FX`).
 `service_commands` counts commands that need no answer (`SERVICE_CMD`).
-`branches_filled` counts the branches of rows, from `Engine.when` and
-`Engine.switch`, that were filled in from the template their list keeps.
+`branches_filled` counts the branches of rows, from `Signals.when` and
+`Signals.switch`, that were filled in from the template their list keeps.
 `derived_calls_into_roc` counts signal reads made to propagate changes.
 The roc-signals testing guide describes the other counters.
 

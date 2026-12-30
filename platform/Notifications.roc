@@ -1,5 +1,5 @@
 import engine.EngineHost
-import Engine
+import Effect
 import ServiceWire
 import time.ClockTime
 import time.GregorianDate
@@ -77,31 +77,31 @@ Notifications := [].{
 
 	## Read what the person decided, without a dialog. They can change it in System
 	## Settings at any time.
-	permission : () -> Engine.Ask(Permission, Error)
-	permission = || EngineHost.service_ask(request(permission_kind, [], Cancel), permission_outcome)
+	permission : () -> Effect.Ask(Permission, Error)
+	permission = || Effect.ask(request(permission_kind, [], Cancel), permission_outcome)
 
 	## Ask the person. macOS shows its dialog the first time only and remembers the
 	## answer. Ask when the person does something that needs it, such as setting the first
 	## reminder, and not when the app starts. The dialog can stay open for a long time, so
 	## wait for nothing else until the answer comes. It doesn't hold up Quit. Asking
 	## again meanwhile gets the same answer.
-	ask_permission : () -> Engine.Ask(Permission, Error)
-	ask_permission = || EngineHost.service_ask(request(ask_kind, [], Cancel), permission_outcome)
+	ask_permission : () -> Effect.Ask(Permission, Error)
+	ask_permission = || Effect.ask(request(ask_kind, [], Cancel), permission_outcome)
 
 	## What macOS holds for the app, and what the person's clock showed when it was read.
 	## So an app can tell which of its own times have passed. One that is due just then
 	## is `Shown`.
-	posted : () -> Engine.Ask({ now : Moment, notifications : List(Posted) }, Error)
-	posted = || EngineHost.service_ask(request(posted_kind, [], Cancel), posted_outcome)
+	posted : () -> Effect.Ask({ now : Moment, notifications : List(Posted) }, Error)
+	posted = || Effect.ask(request(posted_kind, [], Cancel), posted_outcome)
 
 	## Post one notification: `Notifications.post({ tag: "timer", title: "Time's up" })`.
 	## `Ok` means that macOS took it, and not that the person saw it.
-	post : Post -> Engine.Ask({}, PostError)
+	post : Post -> Effect.Ask({}, PostError)
 	post = |notification| Notifications.change([Put(notification)]).map(post_answer)
 
 	## Take a notification back, whether it waits or is shown. It is also `Ok` when
 	## there is none with this tag.
-	remove : Str -> Engine.Ask({}, RemoveError)
+	remove : Str -> Effect.Ask({}, RemoveError)
 	remove = |tag| Notifications.change([Remove(tag)]).map(remove_answer)
 
 	## Make several changes, in this order and after all changes that were asked for
@@ -109,8 +109,8 @@ Notifications := [].{
 	## lost their place. After `NotAsked` and `Denied` nothing was posted, and the
 	## removals were made as far as macOS did them. The changes go on when the view that asked is
 	## removed.
-	change : List(Change) -> Engine.Ask(List(Missing), ChangeError)
-	change = |changes| EngineHost.service_ask(request(change_kind, change_payload(changes), Keep), change_outcome)
+	change : List(Change) -> Effect.Ask(List(Missing), ChangeError)
+	change = |changes| Effect.ask(request(change_kind, change_payload(changes), Keep), change_outcome)
 }
 
 permission_kind : U16

@@ -221,7 +221,7 @@ headings with their rows in a windowed table.
 [#select-several-rows]
 === Select several rows
 
-Keep the rows in `Engine.selectable_table`, which also holds what is selected.
+Keep the rows in `Signals.selectable_table` (`Engine.selectable_table`), which also holds what is selected.
 Its `selectable` function says which rows the user can't select, such as
 headings. Then give the table to `Ui.table_list` as `SelectMany`. The engine
 applies each click and key press to the selection, for rows that have not loaded
@@ -455,10 +455,10 @@ window.
 include::../examples/todos/logic/Todos.roc[tag=todo-type]
 ----
 
-In `src/main.roc`, put the tasks in an ordered table of the store. Give each row a
+In `src/main.roc`, the TEA `Model` holds the tasks in an `OrderedTable`. Give each row a
 key of its own, so that two tasks can have the same title and checking one leaves
 the other alone. Here it is a number that is also saved. Keep the draft, the next unused
-number and how many tasks are open in separate cells.
+number and how many tasks are open in fields beside it.
 
 [source,roc]
 ----
@@ -468,11 +468,11 @@ include::../examples/todos/src/main.roc[tag=store-table]
 === Submit the draft
 
 Use `Ui.form` to make Return and the Add button submit the same draft.
-Command-N also calls `added`. A blank title leaves the draft alone.
+Command-N also sends `SubmitDraft`. A blank title leaves the draft alone.
 For a valid title, insert the row at the end, advance the number and clear the field in
-one turn. `selection.show` scrolls the list to the new task, and `save`
+one update. `select_cmd` asks the task list island to scroll to the new task, and `save`
 keeps it on disk (<<save-each-change>>). A task that is added before the saved ones have been
-read waits for them, and then gets its number. If they can't be read, the title stays in
+read waits in `early`, and then gets its number. If they can't be read, the title stays in
 the field.
 
 [source,roc]
@@ -485,15 +485,36 @@ include::../examples/todos/src/main.roc[tag=add-form]
 include::../examples/todos/src/main.roc[tag=add-task]
 ----
 
-=== Filter without losing rows
+=== Filter without losing rows (and embed a Signals island in TEA)
 
-Keep the xref:controls.adoc#offer-a-choice-and-store-its-key[chosen filter]
-in a cell. Give its signal to `Ui.ordered_list` as the query, and `keep` says which
-tasks that filter shows. Changing the filter leaves the stored rows alone.
+To-Do keeps the outer app (undo/redo, SQLite workers, notifications, clipboard,
+menus and unsaved popover notes) in TEA, and embeds `SignalsUi.ordered_list` as
+a Signals island so drag reordering and fine-grained row updates stay fast.
+
+In `src/main.roc`, `Tea.island` mounts the island, pushes encoded props whenever
+the model changes, and receives compact event bytes in `on_emit`:
 
 [source,roc]
 ----
-include::../examples/todos/src/main.roc[tag=ordered-list]
+include::../examples/todos/src/main.roc[tag=todos-island]
+----
+
+In `src/TaskListIsland.roc`, `Tea.island_store` wires the island's own
+`pf.Signals` store (`island_store`), decodes incoming props into its
+`OrderedTable`, and forwards emitted events back to TEA via `Tea.emit_to_tea`:
+
+[source,roc]
+----
+include::../examples/todos/src/TaskListIsland.roc[tag=todos-island]
+----
+
+Inside the island, keep the xref:controls.adoc#offer-a-choice-and-store-its-key[chosen filter]
+in a cell and give its signal to `Ui.ordered_list` as the query. `keep` says which
+tasks that filter shows; changing the filter leaves the stored rows alone.
+
+[source,roc]
+----
+include::../examples/todos/src/TaskListIsland.roc[tag=ordered-list]
 ----
 
 [specs="examples/todos/tests/specs/reorder.scm, examples/todos/tests/specs/drag.scm, tests/apps/builders/tests/specs/ordered-list.scm, tests/apps/builders/tests/specs/board.scm"]
@@ -560,13 +581,14 @@ Try a second edit and press Escape to keep the first title.
 
 [source,roc]
 ----
-include::../examples/todos/src/main.roc[tag=rename-task]
+include::../examples/todos/src/TaskListIsland.roc[tag=rename-task]
 ----
 
 The title signal supplies the label. The editor keeps the draft until
-the user finishes. `Todos.retitle` trims the proposed title and returns
-the original task if the result is blank. `edit` changes just that row. `did` corrects
-the number of open tasks, saves the task and keeps the way back for
+the user finishes, then emits `Retitle(id, typed)` to TEA. `Todos.retitle` trims
+the proposed title and returns the original task if the result is blank.
+`apply_edited` changes just that row through `apply_did`, which corrects the
+number of open tasks, queues the database save and records the step for
 xref:commands.adoc#answer-edit-commands[Undo]:
 
 [source,roc]
@@ -701,7 +723,7 @@ include::../examples/todos/src/main.roc[tag=save-todos]
 With `on_quit: Finish` a quit waits for the job, and for the changes that waited for it.
 If a save fails, the window says why and offers to try again. The changes stay in the
 cell, and the next save takes all of them. No job runs then, so nothing holds a quit.
-`Engine.guard_leave` and a close handler ask first:
+`Tea.guard_leave` and a close handler ask first:
 
 [source,roc]
 ----

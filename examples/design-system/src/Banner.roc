@@ -1,19 +1,18 @@
-import pf.Engine exposing [Elem]
-import pf.Ui
+import pf.TeaUi as Ui
 
 ## The colours behind the title of a page, which flow round each other like folds of silk.
 Banner := [].{
 
 	## `still` is what stands there without a GPU. The surface over it has the same corners.
-	view : { colors : List((Str, Ui.Color)), still : Ui.BoxProps } -> Elem(ctx)
+	view : { colors : List((Str, Ui.Color)), still : Ui.BoxProps } -> Ui.View(msg)
 	view = |{ colors, still }| Ui.box(
 		{ ..still, padding: Zero, width: Fill, height: Fill },
 		Ui.surface(
-			Engine.const([]),
+			[],
 			{
 				description: Decorative,
-				pacing: Engine.const(Ambient),
-				shader: Engine.const(Shaders({ composite: Stage(silk), colors })),
+				pacing: Ambient,
+				shader: Shaders({ composite: Stage(silk), colors }),
 				width: Fill,
 				height: Fill,
 			},

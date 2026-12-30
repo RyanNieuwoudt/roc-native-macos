@@ -100,13 +100,13 @@ and native wrappers.
 | `ui-link` | `LinkButton` gives the borderless button a link accessibility role
 | `ui-disclosure` | A disclosure `NSButton` takes its accessibility name from `label`. Its stack holds title text and a conditional body
 | `ui-radio-group` | One view with native radio buttons and the radio group accessibility role. `direction` takes `vertical` or `horizontal`
-| `ui-segmented` | Shared by `segmented, tabs`. The tab builder adds an `Engine.switch` of pages
+| `ui-segmented` | Shared by `segmented, tabs`. In `SignalsUi`, the tab builder adds a `Signals.switch` of pages
 | `ui-asset-image` | The `Picture` subclass of `NSView` in `host/elements/Assets.swift` draws an `NSImage` read from app assets
 | `ui-file-image` | The same view draws the picture in a file. `file` has the token, the start and the length, or nothing. `picture-failed` carries `not-a-picture`, `too-large` or `unreadable`
 | `ui-date-picker, ui-time-picker` | `NSDatePicker` edits a date or a time of day
 | `ui-progress`, `ui-spinner` | `NSProgressIndicator` with the bar or spinning style
 | `ui-list-question` | Viewless first child of a `paged_list`, replaced when its page answers another question or has another version. The host then drops its Shift-click anchor and any waiting click, because positions mean other rows
-| `ui-shortcut` | A hidden `Engine.on_key` handler that the host hears for the whole window, by the name of the element. The engine's own `on_document_key` can't be in a row, and a window can be made from one
+| `ui-shortcut` | A hidden `Signals.on_key` handler (or `keydown` listener in `TeaUi`) that the host hears for the whole window, by the name of the element. The engine's own `on_document_key` can't be in a row, and a window can be made from one
 | `ui-edit-command` | A hidden element that answers an Edit command, with `command`, `enabled` and `title`
 | `ui-paste-files` | A hidden element that takes the files of a paste, and with `pictures` its pictures
 | `ui-paste-text` | A hidden element that takes the text of a paste. `paste` carries the text and `paste-failed` why there is none
@@ -359,14 +359,14 @@ this, because it reads its whole text when the edit ends.
 Each batch marks the fields whose value or selection changed. A turn
 started by a field also marks it.
 
-`Ui` pairs the text of every field with its edits through
-`Engine.attr_edited`, so the engine doesn't send text back to a field that
+`SignalsUi` pairs the text of every field with its edits through
+`Signals.attr_edited`, so the engine doesn't send text back to a field that
 already shows it. When an edit's turn runs, the engine takes the edited text
 as the value it last sent, and the host records the same text in the node.
 A reply without a value then accepts the edit and leaves Undo intact. If the
 app changes or refuses the edit, the reply holds the text that the app has.
 The listener's `edited` policy (64) tells the host that this is so. A listener
-without it comes from `Engine.attr_s` and `Engine.on` used apart. Its engine
+without it comes from `Signals.attr_s` and `Signals.on` used apart. Its engine
 repeats accepted text, so there an empty reply refuses the edit.
 
 A user can type again in a text field before an edit's turn has run. Each edit waits in
@@ -545,7 +545,7 @@ stateDiagram-v2
 == Looks
 
 A builder leaves out an attribute whose word is the usual one, and the host then
-takes that word itself. The record `usual` in `Ui.roc` holds these words, which
+takes that word itself. The record `usual` in `Look.roc` holds these words, which
 are the defaults of xref:ui.adoc#props[the props]. An attribute that follows a
 signal is always sent, because it can become the usual word again; a constant
 counts as a fixed value. An `_s` builder works its props out once a write and sends
@@ -558,7 +558,7 @@ alone, and fails too if another word for the attribute makes no difference. The
 spec `usual-props` of `tests/apps/builders` compares what AppKit tells about a
 page of views in the same way.
 The words come from one pure
-function per type in `Ui.roc`, each with `expect`s. The host parses each
+function per type in `Look.roc`, each with `expect`s. The host parses each
 value into its AppKit setting; a word outside the grammar is a fatal error.
 
 The appearance signal on `ui-window` writes three attributes.
@@ -1761,7 +1761,7 @@ the end of the responder chain, after the shortcuts of the window.
 A tracking menu runs a nested event loop. Effect answers can still
 remove or disable an item in that loop. The shared target checks that
 the app item remains mounted, enabled, and unblocked by a sheet or alert
-on validation and again on selection. An `Engine.each` item's event uses
+on validation and again on selection. A `Signals.each` item's event uses
 the nearest instantiated node's engine id.
 
 [mermaid]

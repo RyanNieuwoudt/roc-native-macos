@@ -5,10 +5,10 @@
 ## events back to Roc. The platform supplies the services and native UI.
 platform ""
 	requires {
-		[Store : st] for grants : Grants.Config,
-		main : Engine.Program(Store)
+		[State : st] for grants : Grants.Config,
+		main : Program.Program(State)
 	}
-	exposes [App, Audio, Charts, Clipboard, Cmd, Engine, Files, Format, Grants, Layout, Notifications, Print, RowSet, Sqlite, System, SystemFacts, Tcp, Ui, Wire, Worker, Workspace]
+	exposes [App, Audio, Charts, Clipboard, Clock, Cmd, Effect, Files, Format, Grants, Http, Layout, Look, Notifications, Print, RowSet, Signals, SignalsUi, Sqlite, Storage, System, SystemFacts, Tcp, Tea, TeaUi, Wire, Worker, Workspace]
 	packages { engine: "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.11.0/engine-8VU7TTHm1Q4G4MsnVS2ZKHidEghvXSqzPVj4VHMB8gCC.tar.zst", time: "https://github.com/lukewilliamboswell/roc-time/releases/download/0.6.1/roc-time-BXJSgpnY5WHHL3ww6LnqE4M8K3uYU8p9G5bvvn2pdQAb.tar.zst" }
 	provides {
 		"roc_engine_ask": ask_for_host!,
@@ -88,36 +88,42 @@ platform ""
 		x64v1mac: { inputs: ["libhost.a", app] },
 	}
 
-import engine.EngineHost
 import App
 import Audio
 import Charts
 import Clipboard
+import Clock
+import Cmd
+import CmdHost
+import Effect
 import Effects
-import Engine
 import Files
 import Format
 import FolderHost
 import GrantHost
 import Grants
 import Hosted
+import Http
 import JobInputHost
 import Layout
+import Look
 import Notifications
 import Print
-import ProgramCore
+import Program
 import ProgressHost
 import RowSet
+import Signals
+import SignalsUi
 import Sqlite
 import SqliteHost
+import Storage
 import StreamHost
 import System
 import SystemFacts
-import Cmd
-import CmdHost
 import Tcp
 import TcpHost
-import Ui
+import Tea
+import TeaUi
 import WaitHost
 import Wire
 import Worker
@@ -129,22 +135,22 @@ import WorkerRuntime
 ## by the host and passed back into the next call for reuse).
 Step : { cmds : List(U8), state : Handle, work : List(U8) }
 
-## The opaque engine state the host passes back to Roc without reading it.
-Handle : Box(EngineHost.App(Store))
+## The opaque runtime state the host passes back to Roc without reading it.
+Handle : Box(State)
 
 ## The wire protocol version the engine speaks (Appendix B of
 ## https://github.com/lukewilliamboswell/roc-signals/blob/0.11.0/design.md).
 version_for_host : () -> U32
-version_for_host = || ProgramCore.driver(main).version
+version_for_host = || Program.driver(main).version
 
 ## Declarations the host reads before mount: local and session storage keys,
 ## media queries, time-zone span, environment variable names and the startup profile.
 keys_for_host : () -> List(U8)
 keys_for_host = || {
-	declarations = (ProgramCore.driver(main).keys)()
+	declarations = (Program.driver(main).keys)()
 	# A worker catalogue is a property of the program. Its empty marker
 	# makes a missing grant observable before the first job is requested.
-	if (ProgramCore.workers(main).is_empty()) declarations else declarations.concat([15, 0, 0, 0, 0])
+	if (Program.workers(main).is_empty()) declarations else declarations.concat([15, 0, 0, 0, 0])
 }
 
 ## Parse the authority before evaluating the program or registering services.
@@ -161,7 +167,7 @@ register_grants_for_host! = || GrantHost.register!(grants)
 ## Mount with the boot bytes the host read for those declarations.
 init_for_host : List(U8) -> Step
 init_for_host = |boot| {
-	(state, cmds, work) = (ProgramCore.driver(main).init)(boot)
+	(state, cmds, work) = (Program.driver(main).init)(boot)
 	{ cmds, state: Box.box(state), work }
 }
 
@@ -169,29 +175,29 @@ init_for_host = |boot| {
 ## turn, reusing the previous call's command and work buffers.
 event_for_host : Handle, List(U8), List(U8), U32, U32, List(U8) -> Step
 event_for_host = |boxed, buf, wbuf, node, handler, payload| {
-	(next, cmds, work) = EngineHost.deliver_event(Box.unbox(boxed), buf, wbuf, node, handler, payload)
+	(next, cmds, work) = (Program.driver(main).event)(Box.unbox(boxed), buf, wbuf, node, handler, payload)
 	{ cmds, state: Box.box(next), work }
 }
 
 ## Route an event that brings handles through one turn. The staged handles
-## move into the engine with the call.
+## move into the runtime with the call.
 handles_for_host : Handle, List(U8), List(U8), U32, U32, List(U8), List(Box(U64)) -> Step
 handles_for_host = |boxed, buf, wbuf, node, handler, record, blobs| {
-	(next, cmds, work) = EngineHost.deliver_handles(Box.unbox(boxed), buf, wbuf, node, handler, record, blobs)
+	(next, cmds, work) = (Program.driver(main).handles)(Box.unbox(boxed), buf, wbuf, node, handler, record, blobs)
 	{ cmds, state: Box.box(next), work }
 }
 
 ## Run the handler of the answer to request `id` in a turn that it shares with the
-## answers before it and after it. The staged handles move into the engine with
+## answers before it and after it. The staged handles move into the runtime with
 ## the call. The host calls `settle_for_host` before any other entry.
 collect_for_host : Handle, U64, List(U8), List(Box(U64)) -> Handle
-collect_for_host = |boxed, id, record, handles| Box.box(ProgramCore.collect_answer(main, Box.unbox(boxed), { id, record, handles }))
+collect_for_host = |boxed, id, record, handles| Box.box((Program.driver(main).collect)(Box.unbox(boxed), id, record, handles))
 
 ## End the shared turn: refresh what its answers wrote, once, and hand over
 ## their commands as one batch.
 settle_for_host : Handle, List(U8), List(U8) -> Step
 settle_for_host = |boxed, buf, wbuf| {
-	(next, cmds, work) = EngineHost.settle_answers(Box.unbox(boxed), buf, wbuf)
+	(next, cmds, work) = (Program.driver(main).settle)(Box.unbox(boxed), buf, wbuf)
 	{ cmds, state: Box.box(next), work }
 }
 
@@ -203,7 +209,7 @@ settle_for_host = |boxed, buf, wbuf| {
 ## effects with the call (`Effects.job`), and the job's files and builders
 ## carry them. A worker instance never mounts.
 work_for_host! : List(U8), List(Box(U64)) => List(U8)
-work_for_host! = |payload, handles| WorkerRuntime.work!(ProgramCore.workers(main), Effects.job, payload, handles)
+work_for_host! = |payload, handles| WorkerRuntime.work!(Program.workers(main), Effects.job, payload, handles)
 
 ## A worker instance's preparation (see `docs/architecture-services.adoc#workers`): run the preparation named in
 ## `prep:str init:rest` with the handles of its files and return the state
@@ -211,7 +217,7 @@ work_for_host! = |payload, handles| WorkerRuntime.work!(ProgramCore.workers(main
 ## the instance forgets it, and whether it is only the preparation's error.
 prepare_for_host! : List(U8), List(Box(U64)) => { failed : Bool, held : Box(WorkerRuntime.Kept) }
 prepare_for_host! = |payload, handles| {
-	kept = WorkerRuntime.work_prepare!(ProgramCore.workers(main), Effects.job, payload, handles)
+	kept = WorkerRuntime.work_prepare!(Program.workers(main), Effects.job, payload, handles)
 	{ failed: kept.failed(), held: Box.box(kept) }
 }
 

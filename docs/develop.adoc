@@ -62,7 +62,7 @@ Limits:: Roc doesn't load a change to the type of a store's cell into the runnin
 app. It prints `hot reload changed the platform host interface` and keeps the old
 code, and Command-R starts that old code again. Quit the app and run
 `roc run macos dev` again. A change to the platform's interface needs the same. The
-type of an `Engine.state` can change while the app runs.
+type of a `Signals.state` (`Engine.state`) can change while the app runs.
 Compiler:: Use Roc 0.1.0. `roc --opt=interpreter
 src/main.roc` runs the app too, but only the default development backend hot
 reloads.
@@ -130,7 +130,7 @@ exact spelling and case of the declaration. Names may contain neither
 set to an empty string is present.
 
 For saved preferences, declare `storage_keys` and read them with
-`Engine.boot_storage`. On macOS, `defaults write` sets a value in the
+`App.boot_storage`. On macOS, `defaults write` sets a value in the
 app's defaults domain.
 
 [stage=fixtures]
@@ -205,10 +205,12 @@ the same name two different types. If your app pins an older patch than
 a dependency needs, use the dependency chain printed by `roc` to find
 the header to change. The build tool passes the compiler's message through.
 
-These are the platform's direct packages. Use `pf.Engine` and the other
-generated facades for the engine. A package used only by your app, such
-as the CSV writer in xref:files.adoc#export-csv[Export a table as CSV],
-belongs in the app header alone.
+These are the platform's direct packages. Use `pf.Tea` and `pf.TeaUi` (or
+`pf.Signals` and `pf.SignalsUi`) together with the shared modules (`pf.Look`,
+`pf.App`, `pf.Effect`, `pf.Clock`, `pf.Http`, `pf.Storage`, `pf.Files` and the
+rest). A package used only by your app, such as the CSV writer in
+xref:files.adoc#export-csv[Export a table as CSV], belongs in the app header
+alone.
 
 // tag::package-pins[]
 [cols="1,4",options="header"]
@@ -287,10 +289,13 @@ release workflow.
 // TODO(open-top-level)
 // TODO(generic-record-write)
 
+The notes below apply to apps using `pf.Signals` and `pf.SignalsUi` (often
+imported `as Engine` and `as Ui`), including Signals islands embedded in TEA:
+
 * A store needs at least two cells. `roc check` rejects a single-field record
-  builder, `{ a: Engine.cell(0) }.Engine.Cells`.
+  builder, `{ a: Signals.cell(0) }.Signals.Cells`.
 * Annotate `cells = store.cells()` with a record that names each cell's type,
-  such as `cells : { draft : Engine.Cell(_, Str) }` with every cell listed.
+  such as `cells : { draft : Signals.Cell(_, Str) }` with every cell listed.
   Without it, a build that is not specialized, such as the one the tool ships,
   builds the whole store again at each reference to `cells`, even if every
   cell's type is known. The annotation lets Roc build the store once, at
@@ -298,34 +303,32 @@ release workflow.
   Without the annotation, a list that the app does not fill yet
   can also crash the build with `SIGSEGV` in `boxy_lowering`.
 * Group the cells of a store by feature, with a record inside the record:
-  `{ search: { text: Engine.cell(""), results: Engine.cell([]) }.Engine.Cells, … }.Engine.Cells`,
+  `{ search: { text: Signals.cell(""), results: Signals.cell([]) }.Signals.Cells, … }.Signals.Cells`,
   read as `cells.search.text`. It keeps a large store readable. From about 16
   cells in one record it also makes writes cheaper. A write takes a step for each
   cell or group listed before its own, and in the builds that the tool makes a
   step is an allocation. The last of 64 cells takes 67 in one record and 18 in
   groups of 8. List the cells that change most often first, in the store and in
-  each group: Music lists `player` and `media` first in `playback`, because every
-  playback button writes them.
-* An outbox is a field of the store that `Engine.outbox_cell({})` describes, and
+  each group: a reactive app puts frequently updated cells first in their group.
+* An outbox is a field of the store that `Signals.outbox_cell({})` describes, and
   `Store.sending` says what sends its posts. A decision can post as often as it
   needs to, to several outboxes, and all of it is sent in that order when the turn
   ends.
-* `Engine.watch` and `Engine.watch_changes` never cancel what they asked
+* `Signals.watch` and `Signals.watch_changes` never cancel what they asked
   for. Anything that must stop or restart when its value changes (an
   interval, a timer, a file read a newer one supersedes) belongs under
-  `Engine.watch_latest`.
-* A builder's text is a signal. A literal works as one; a `Str` value needs
-  `Engine.const(value)`, and state needs `.signal()` or `.map`. A signal
-  from outside a local state or a row enters it with `.lift()`.
+  `Signals.watch_latest` (or `Tea.latest` in TEA).
+* In `SignalsUi`, a builder's text is a signal. A literal works as one; a `Str` value needs
+  `Signals.const(value)`, and state needs `.signal()` or `.map`. A signal
+  from outside a local state or a row enters it with `.lift()`. In `TeaUi`, pass plain values.
 * A dropdown takes a `List(Choice)`. Wrap plain titles in `Ui.choices`
-  or give each item a stable `key` and a display `label`. The choices and a
-  slider's `range` are signals, so put `Engine.const(…)` around fixed ones.
-* A slider's `on_input` receives an `I64`. Pass it directly to a numeric
-  cell and use `.to_str()` to show the value in a label.
-* Return xref:ui.adoc#empty-branches[`Ui.empty()`] from a branch of `Engine.when`
+  or give each item a stable `key` and a display `label`. In `SignalsUi`, choices and a
+  slider's `range` are signals, so put `Signals.const(…)` around fixed ones. In `TeaUi`, pass plain values.
+* A slider's `on_input` receives an `I64`.
+* Return xref:ui.adoc#empty-branches[`Ui.empty()`] from a branch of `when`
   or `match` that shows nothing.
-* An `Engine.each` row's template builds a single element: a widget with
-  local state, an `Engine.when` or a `switch` is not one, so wrap it in a
+* A `Signals.each` row's template builds a single element: a widget with
+  local state, a `Signals.when` or a `switch` is not one, so wrap it in a
   stack.
 * A helper whose parameter is a signal used at two types needs a type
   annotation; without one the compiler reports two incompatible `map`

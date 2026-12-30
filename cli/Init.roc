@@ -177,8 +177,8 @@ gitignore =
 
 ## The scaffold names the release's platform, not a path.
 expect {
-	source = "app [main] { pf: platform \"../../platform/main.roc\" }\n\nimport pf.Engine\n"
-	Init.with_platform(source, "https://x/0.0.1/h.tar.zst") == "app [main] { pf: platform \"https://x/0.0.1/h.tar.zst\" }\n\nimport pf.Engine\n"
+	source = "app [main] { pf: platform \"../../platform/main.roc\" }\n\nimport pf.Tea\n"
+	Init.with_platform(source, "https://x/0.0.1/h.tar.zst") == "app [main] { pf: platform \"https://x/0.0.1/h.tar.zst\" }\n\nimport pf.Tea\n"
 }
 
 ## The scaffold is the project itself, with a workflow and no launcher.
@@ -238,7 +238,7 @@ expect {
 	paths = steps.map(|step| step.path)
 	entry = steps.keep_if(|step| step.path == "src/main.roc").first().map_ok(|step| step.contents)
 	root = match entry {
-		Ok(Text(source)) => source.contains("pf: platform \"${reference}\"") and source.contains("Engine.state(0.U64, view)")
+		Ok(Text(source)) => source.contains("pf: platform \"${reference}\"") and source.contains("Tea.program({ init, update, view })")
 		_ => Bool.False
 	}
 	root

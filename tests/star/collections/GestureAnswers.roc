@@ -1,4 +1,4 @@
-import pf.Engine
+import pf.Signals
 import pf.RowSet
 
 ## What becomes of the gestures that a `RowSet` leaves to a worker: the answer
@@ -283,7 +283,7 @@ twelve = List.repeat({}, 12).map_with_index(|_, row| Row(row))
 turned : List(RowSet.Line)
 turned = twelve.rev()
 
-asked : RowSet({}), U64, Engine.Gesture -> RowSet({})
+asked : RowSet({}), U64, Signals.Gesture -> RowSet({})
 asked = |set, number, gesture| set.asked(RowSet.gesture({ asked: { number, order: 0, gesture }, row: NoRow }, { question: {}, version: 7, total: 12, start: 0, lines: twelve.take_first(4) }))
 
 ## The row that was clicked had another line when the list was drawn, and has none now.

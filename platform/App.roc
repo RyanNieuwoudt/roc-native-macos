@@ -1,11 +1,58 @@
+import engine.Engine as Upstream
 import engine.EngineHost
-import Engine
+import Boot as HostBoot
+import Effect
+import Environment
 import GivenInternal
+import Program as HostProgram
 import ProgramCore
 import ServiceWire
+import SignalsEffects
 
 ## What macOS asks of the running app, and commands that end it.
 App := [].{
+
+	## A macOS program bound to a runtime driver and its worker catalogue.
+	Program(state) : HostProgram.Program(state)
+
+	## Facts decoded for a boot-based first render or an environment result.
+	Boot : HostBoot.Facts
+
+	## Values read at boot are declared here; worker tasks are added with `with_workers`.
+	ProgramProps : HostBoot.ProgramProps
+
+	## The user's UTC offsets over an inclusive millisecond span.
+	Zone : HostBoot.Zone
+
+	## UTC has no transitions and is valid for every I64 wall-clock timestamp.
+	utc = HostBoot.utc
+
+	## The boot value of a declared storage key, or `Missing` if it has none.
+	boot_storage = HostBoot.boot_storage
+
+	## The session draft read before mount, or `Missing` when that key was absent.
+	boot_session = HostBoot.boot_session
+
+	## The value of a declared environment variable at boot.
+	boot_env = HostBoot.boot_env
+
+	## The match state of a declared media query.
+	boot_media = HostBoot.boot_media
+
+	## A location supplied by the host, or `NoUrl` for the default location.
+	boot_url = HostBoot.boot_url
+
+	## Read a fresh sample of the declared boot facts.
+	environment = Environment.snapshot
+
+	## Why the host could not provide a fresh environment sample.
+	EnvironmentError : Environment.Error
+
+	## Subscribe to changes since boot. Read the initial match with `boot_media`.
+	media_changes = Environment.media_changes
+
+	## Check the default page with an empty boot sample at compile time.
+	mounts = HostProgram.mounts
 
 	## A link or files that a person opened with this app.
 	##
@@ -26,7 +73,7 @@ App := [].{
 	## A link, files and a notification reach an app that hides its windows too. macOS
 	## brings the app forward, except for a button, but shows no hidden window. To show one, write `Visible`
 	## and send `Focus` with its name in the same turn, and load what it shows after that.
-	Event : [UrlOpened(Str), FilesOpened(Engine.Received), NotificationClicked({ tag : Str, button : [Body, Button(Str)] }), Reopened]
+	Event : [UrlOpened(Str), FilesOpened(GivenInternal.Received), NotificationClicked({ tag : Str, button : [Body, Button(Str)] }), Reopened]
 
 	## Subscribe to what macOS asks the app to open. Each request arrives once, in a
 	## turn of its own and in the order in which it was made. Only files on a volume
@@ -39,8 +86,8 @@ App := [].{
 	## gets each request. Without one, requests wait for the next subscription. The
 	## same is true after `Refused`: this subscription was not made, and no request
 	## is lost.
-	events : () -> Engine.Ask(Event, [Refused])
-	events = || EngineHost.service_ask(
+	events : () -> Effect.Ask(Event, [Refused])
+	events = || Effect.ask(
 		{
 			kind: events_kind,
 			payload: [],
@@ -61,17 +108,17 @@ App := [].{
 
 	## Request termination as Command-Q does. An edited window with a close handler
 	## holds it, and so does a leave guard.
-	quit : () -> Engine.Command
+	quit : () -> Effect.Command
 	quit = || ServiceWire.app_command(232)
 
 	## Let a quit go on, or begin one. In the turn of what the person does in a window,
 	## it is their answer for this window. Sent later, it answers for nothing. Every window
 	## that is still edited and has no answer is asked first.
-	continue_quit : () -> Engine.Command
+	continue_quit : () -> Effect.Command
 	continue_quit = || ServiceWire.app_command(233)
 
 	## Cancel a held quit. This has no effect when there is no pending quit.
-	cancel_quit : () -> Engine.Command
+	cancel_quit : () -> Effect.Command
 	cancel_quit = || ServiceWire.app_command(231)
 }
 
@@ -146,8 +193,8 @@ expect {
 	[(App.cancel_quit(), 231.U8), (App.quit(), 232), (App.continue_quit(), 233)]
 		.all(
 			|(command, kind)| {
-				view = || Engine.watch(Engine.const({}), |_| [Engine.command(command)], Engine.ignore({}))
-				(_, batch, _) = (ProgramCore.driver(Engine.program(view)).init)([])
+				view = || SignalsEffects.watch(Upstream.const({}), |_| [Effect.command(command)], Upstream.ignore({}))
+				(_, batch, _) = (HostProgram.driver(ProgramCore.program(view)).init)([])
 				frame = [33, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 				var $at = 0
 				while $at < batch.len() {

@@ -1,4 +1,4 @@
-import Engine
+import Look
 
 ## Wire values for list, grid, wrap, scroll and split builders and their event handlers.
 ListWords :: [].{
@@ -240,7 +240,7 @@ ListWords :: [].{
 	## Encode what the user did on a list, as the native table sends it: the
 	## gesture's number, the order of the rows that it saw, and the gesture. A
 	## place counts from 0.
-	gesture_word : Engine.AskedGesture -> Str
+	gesture_word : Look.AskedGesture -> Str
 	gesture_word = |{ number, order, gesture }| {
 		text = match gesture {
 			Only(place) => "only ${place.to_str()}"
@@ -264,7 +264,7 @@ ListWords :: [].{
 	}
 
 	## Read a gesture, only in the form that `gesture_word` writes.
-	parse_gesture : Str -> Try(Engine.AskedGesture, [BadGesture(Str)])
+	parse_gesture : Str -> Try(Look.AskedGesture, [BadGesture(Str)])
 	parse_gesture = |word| {
 		count = |text| U64.from_str(text).map_err(|_| BadGesture(word))
 		steps = |text| I64.from_str(text).map_err(|_| BadGesture(word))
@@ -299,7 +299,7 @@ ListWords :: [].{
 
 	## Read a gesture of a paged list. When the rows have changed places, the list
 	## adds the number of the row that the user saw, if it held that row.
-	parse_page_gesture : Str -> Try({ asked : Engine.AskedGesture, row : [Row(U64), NoRow] }, [BadGesture(Str)])
+	parse_page_gesture : Str -> Try({ asked : Look.AskedGesture, row : [Row(U64), NoRow] }, [BadGesture(Str)])
 	parse_page_gesture = |word| match word.split_on(" ") {
 		[number, "1", verb, place, row] => {
 			asked = ListWords.parse_gesture("${number} 1 ${verb} ${place}") ? |_| BadGesture(word)
@@ -351,7 +351,7 @@ ListWords :: [].{
 	}
 
 	## Initial window for a table list before its viewport is measured.
-	opening_window : U64 -> Engine.Window
+	opening_window : U64 -> Look.Window
 	opening_window = |count| {
 		if count == 0 {
 			crash "Ui.table_list: initial_rows must be positive"
@@ -360,11 +360,11 @@ ListWords :: [].{
 	}
 
 	## Encode a window request as two unsigned decimal numbers.
-	window_word : Engine.Window -> Str
+	window_word : Look.Window -> Str
 	window_word = |{ start, count }| "${start.to_str()} ${count.to_str()}"
 
 	## Read exactly two unsigned decimal numbers with a positive count.
-	window_of : Str -> Try(Engine.Window, [BadWindow])
+	window_of : Str -> Try(Look.Window, [BadWindow])
 	window_of = |word| {
 		if word.count_utf8_bytes() > 41 {
 			return Err(BadWindow)

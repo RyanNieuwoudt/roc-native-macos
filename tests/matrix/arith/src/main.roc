@@ -1,10 +1,14 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine exposing [Elem, In, Root, State]
 import pf.Grants
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 
 grants = Grants.none
+
+Model : I64
+
+Msg : [Next]
 
 ## The numbers a build can lower to library calls: 128-bit integer
 ## multiplication, division, remainder and shifts, `Dec` arithmetic,
@@ -12,8 +16,14 @@ grants = Grants.none
 ## Each row is computed from a count the button changes at run time, so no
 ## build can fold it away. `blueprint run check -- matrix` builds this
 ## fixture with every `--opt` and `--specialize` and runs its specs.
-main : Engine.Program
-main = Engine.program(|| Engine.state(7, view))
+main : Tea.Program(Model, Msg)
+main = Tea.program({ init, update, view })
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || (7, Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |k, Next| (if (k < highest) k + 1 else k, Tea.none())
 
 ## The highest count: Next stops here, so every row's operations stay in
 ## range for every count the app can reach. `I128.pow` crashes on overflow
@@ -22,9 +32,8 @@ main = Engine.program(|| Engine.state(7, view))
 highest : I64
 highest = 12
 
-view : State(In(Root, I64), I64) -> Elem(In(Root, I64))
-view = |count| {
-	n = count.signal()
+view : Model -> Tea.View(Msg)
+view = |k|
 	Ui.vstack(
 		{ spacing: 10, align: Fill, padding: All(12), width: AtLeast(560) },
 		[
@@ -33,8 +42,8 @@ view = |count| {
 				[
 					Ui.text("Arithmetic", { style: Title2, weight: Semibold }),
 					Ui.spacer(),
-					Ui.text(n.map(|k| "n ${k.to_str()}"), { style: Headline, digits: Monospaced }),
-					Ui.button("Next", { on_press: count.update(|k| if (k < highest) k + 1 else k), enabled: n.map(|k| k < highest) }),
+					Ui.text("n ${k.to_str()}", { style: Headline, digits: Monospaced }),
+					Ui.button("Next", { on_press: Next, enabled: k < highest }),
 				],
 			),
 			Ui.scroll(
@@ -46,8 +55,8 @@ view = |count| {
 							{ padding: All(10), width: Fill },
 							Ui.vstack(
 								{ spacing: 3, align: Fill },
-								[Ui.text(Engine.const(title), { style: Headline })]
-									.concat(rows.map(|row| Ui.text(n.map(row), { style: Callout, design: Monospaced, overflow: Wrap, width: Fill }))),
+								[Ui.text(title, { style: Headline })]
+									.concat(rows.map(|row| Ui.text(row(k), { style: Callout, design: Monospaced, overflow: Wrap, width: Fill }))),
 							),
 						),
 					),
@@ -55,7 +64,6 @@ view = |count| {
 			),
 		],
 	)
-}
 
 ## The rows, each a short line of results from the count.
 groups : List((Str, List((I64 -> Str))))

@@ -11,7 +11,7 @@
 ## 3. Lines and space part what belongs apart.
 ## `main.roc` names these values and no colour, so this is the one file to change for
 ## another look. See the manual's "Window appearance".
-import pf.Ui
+import pf.TeaUi as Ui
 
 ## A colour for light windows and one for dark ones, as 0xRRGGBB.
 Shade : { light : U32, dark : U32 }

@@ -1517,6 +1517,17 @@ package final class DrawingSurface: NSView {
         }
     }
 
+    /// A `size` listener was added to this surface; report its current size once laid out.
+    package func sizeListenerAdded() {
+        needsLayout = true
+        if bounds.size != .zero { noteSize() }
+    }
+
+    /// The surface stopped listening for `size`, so a future listener gets the current size again.
+    package func sizeListenerRemoved() {
+        heardSize = nil
+    }
+
     /// A layout can change the size many times. The app hears of the last one, in a turn
     /// after it, and of none that it knows.
     private func noteSize() {
@@ -1525,6 +1536,7 @@ package final class DrawingSurface: NSView {
         host.post { [weak self] in
             guard let self else { return }
             sizeWaits = false
+            guard hearsSize?() == true else { return }
             let size = (UInt32(max(0, bounds.width.rounded())), UInt32(max(0, bounds.height.rounded())))
             if let heardSize, heardSize == size { return }
             heardSize = size

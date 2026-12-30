@@ -12,31 +12,45 @@ public control props and signatures, see xref:ui.adoc#builders[the Ui reference]
 [mermaid]
 ....
 flowchart TB
-    App["app (Roc)"] -- "Ui / Engine" --> Engine["engine: roc-signals package, pure Roc"]
-    Engine -- "command stream (roc-signals wire protocol 28)" --> Host["Swift host: host/app/Host.swift"]
+    App["app (Roc)"] -- "Tea + TeaUi (or Signals + SignalsUi)" --> Shared["Look / Effect / App / Clock / Http / Storage / Files"]
+    Shared --> Runtime["TeaRuntime or roc-signals engine (Program.Program)"]
+    Runtime -- "command stream (roc-signals wire protocol 28)" --> Host["Swift host: host/app/Host.swift"]
     Host --> Tree["One node tree and one turn queue"]
     Tree --> Main["WindowHost for the list"]
     Tree --> Card["WindowHost for a card"]
     Main --> Views["List and buttons"]
     Card --> Editor["Fields and controls"]
     Card --> Sheet["WindowHost for an attached sheet"]
-    Host -- "AppKit events, effect results: one engine turn each" --> Engine
+    Host -- "AppKit events, effect results: one turn each" --> Runtime
 ....
+
+Two peer frontends:: The platform ships two peer UI frontends over one
+`Program.Program(State)` contract and one Protocol 28 host (`libhost.a`).
+`Tea` and `TeaUi` implement The Elm Architecture (immutable `model`, `update`,
+`view`, `subscriptions`, `Tea.lazy` memoization, keyed LIS diffing, and
+`Tea.island` / `Tea.island_store` for embedding fine-grained Signals islands
+through `StreamRemap`). `Signals` and `SignalsUi` expose the reactive
+cell/signal graph from the pinned `roc-signals` package. Both share every
+visual type, default and pure wire encoder through `Look`, and share platform
+services through `App`, `Effect`, `Clock`, `Http`, `Storage` and `Files`.
+Roc's dead-code elimination drops whichever frontend an app does not import.
 
 Engine:: `platform/main.roc` names the roc-signals 0.11.0 engine package
 as `engine`. It owns signals, turns and the protocol for issuing requests
 and commands. The platform supplies the services and their payloads.
-`Engine.roc` and `Layout.roc` are generated facades. `Wire.roc` and
-`Worker.roc` are maintained in the platform alongside the service modules
+`Signals.roc` and `Layout.roc` are generated facades. `Wire.roc`,
+`Worker.roc`, `Tea.roc`, `TeaRuntime.roc`, `TeaUi.roc`, `SignalsUi.roc` and
+`Look.roc` are maintained in the platform alongside the service modules
 (xref:contributing.adoc#engine-package[Updating the engine package]).
 
 Dates:: The platform and the packages fixture both name roc-time 0.6.1
-as `time`. `platform/Ui.roc` imports `time.GregorianDate` and tests it
+as `time`. `platform/Look.roc`, `platform/TeaUi.roc` and
+`platform/SignalsUi.roc` import `time.GregorianDate` and test it
 with the engine table. A table can carry its `GregorianDate` directly as the query
 and the row value. The test-only `DateProbe` also requires this specific
 type at its boundary, so a different date type cannot pass the check.
 
-Platform root:: `platform/main.roc` binds `ProgramCore.driver` to the page
+Platform root:: `platform/main.roc` binds `Program.driver(main)` to the page
 entry points `roc_engine_version, roc_engine_keys, roc_engine_init`,
 `roc_engine_event`, `roc_engine_handles`, `roc_engine_collect`,
 `roc_engine_settle` and `roc_engine_drop`. A listener that receives handles
@@ -47,10 +61,14 @@ the turn that the answers since then share (<<shared-answers>>). `WorkerRuntime`
 `roc_engine_forget`. Workers call the `roc_task_*` and `roc_wait_*` hosted functions
 (xref:architecture-services.adoc#workers[Workers]).
 
-`Ui.roc`:: The native vocabulary apps use. Each builder is a plain
-`Engine.element` with a native element name (`ui-vstack, ui-button`,
-`ui-text-field, ui-checkbox, ui-slider`, …). A control's state crosses as
-plain attributes (`value, checked, enabled`), and its look as one
+`TeaUi.roc`, `SignalsUi.roc` and `Look.roc`:: The native vocabulary apps use.
+Each builder emits a native element name (`ui-vstack, ui-button`,
+`ui-text-field, ui-checkbox, ui-slider`, …) using the exact same wire grammar
+for both frontends. `Look.roc` owns every shared visual type, default (`usual`)
+and pure wire encoder, including `Look.Scene` / `Look.scene` for pre-encoded
+drawing scenes (`TeaUi.surface_scene`). `scripts/ui_gen.roc -- --check`
+verifies declaration parity between `SignalsUi` and `TeaUi`. A control's state
+crosses as plain attributes (`value, checked, enabled`), and its look as one
 attribute per prop (xref:architecture-views.adoc#looks[Looks]); the engine only
 allows its `value`/`checked` _props_ on HTML inputs.
 
@@ -452,7 +470,7 @@ The engine supplies startup section 14. `host/core/Declarations.swift`
 decodes those sections once and checks their order. A declaration says
 what to collect. The corresponding boot facts come from `host/app/Boot.swift`.
 The engine reserves boot sections 13 and 14 for mounting and startup.
-`Engine.environment({})` samples the other facts again without remounting
+`App.environment({})` samples the other facts again without remounting
 and ends at section 11. Section 12 is read only at mount.
 
 [cols="1,3",options="header"]
@@ -492,7 +510,7 @@ sequenceDiagram
     Main->>Media: Update the declared matches
     Media->>Main: Post once if delivery is pending
     Main->>Media: Collect changes for live subscriptions
-    Main->>Page: Answer Engine.media_changes with tag 22
+    Main->>Page: Answer App.media_changes with tag 22
 ....
 
 The host captures the matching requests before entering Roc. It checks
@@ -768,7 +786,7 @@ The independent `effect_records` trace includes crossings and dropped
 replies that would add no row to the author's effect history. See
 xref:checking.adoc#validate-a-model-from-real-runs[Validate a model from real runs].
 
-Protocol 28 uses six service opcodes. Integers are little-endian. An
+Protocol 28 adds service and listener opcodes. Integers are little-endian. An
 envelope consists of a `u32` handle count, that many `u64` tokens, a
 `u32` byte count and exactly that many payload bytes.
 
@@ -784,6 +802,9 @@ envelope consists of a `u32` handle count, that many `u64` tokens, a
 * `SERVICE_DROP` (36) carries the `u64` ticket of a request that is never sent,
   because its part of the page went away.
 * `NOTICE` (37) carries a sentence for the log as a string.
+* `UNLISTEN` (38) carries a `u32` node id and a `str` event type, detaching
+  that listener from the node without tearing the node down. `TeaRuntime`
+  emits it when a diff removes a listener from a surviving element.
 * `CANCEL` (14) closes the request with the given `u64` id.
   The host rejects obsolete opcodes 13, 15, 16, 17, 19, 20 and 27.
 
@@ -1095,7 +1116,7 @@ answers. When an answer cancels the request of a later one in the same turn,
 the engine drops that one and the host records it as cancelled. In a spec each
 answer has a turn of its own, because which answers are ready together depends
 on the Mac. Only the last report of a request shares the turn of its answer. A service posts an answer with `context.postAnswer`, which leaves the
-turn open. One answer ends it first: that of `Engine.environment`, because it
+turn open. One answer ends it first: that of `App.environment`, because it
 reads the app's storage, and what earlier answers wrote there has to be applied.
 A group also ends early when the page has no room for the handles of its next
 answer. The handles that its handlers let go are free after that, so no answer is

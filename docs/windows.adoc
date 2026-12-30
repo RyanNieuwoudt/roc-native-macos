@@ -150,13 +150,13 @@ Music gives the visualizer and lyrics the whole window in full screen.
 It keeps the controls in a zoomed window, even if that window is just
 as wide. Use the state reported by the window to tell the two apart.
 
-. Give the store a `presented` cell initialized to `Normal`.
-. In `Ui.window`, set `on_state_change` to `Handle` with a handler that
-  writes each reported `Ui.WindowState` to that cell. To open directly
+. Keep a `presented` field on `Model` initialized to `Normal`.
+. In `Ui.window`, set `on_state_change` to `Handle` with a message that
+  updates that field with each reported `Ui.WindowState`. To open directly
   in full screen, also set `startup: { state: FullScreen }`.
-. Read the cell as a signal. In Music, `Presentation.show_controls`
-  returns false only in `FullScreen`. Use `Engine.when` to switch the
-  visible controls and leave playback and the menu bar mounted.
+. Read `model.window.presented`. In Music, `Presentation.show_controls`
+  returns false only in `FullScreen`. Build the window conditionally so
+  playback subscriptions and the menu bar stay mounted.
 
 [source,roc]
 ----
@@ -261,10 +261,9 @@ for the rules.
 == Ask before a destructive action
 
 In Music, open the Queue panel and choose *Clear Queue*. Keep the
-question in a local cell so it lives with the panel. Music starts the
-cell at `Idle` and moves it to `Asking` when the button is pressed.
-Map that state to the alert's `presentation` signal and put the alert
-in the same stack as the button.
+question in `Model.window.clear_queue`. Music starts it at `Idle` and moves it
+to `Asking` on `ClearQueueAsk`. Map that state to the alert's `presentation`
+prop and put the alert in the same stack as the button.
 
 [source,roc]
 ----
@@ -287,9 +286,10 @@ In Music, choose *New* and name the preset *Aurora*. Close the window
 or press Command-Q. Both requests ask whether to save the edits. Choosing
 another preset, New, the Sync Test and an import ask the same question.
 
-Compare the draft with the saved preset in a signal. Pass it to the
-window's `edited` prop to show the edited dot and to hold Quit while there are edits. Pass changes that no window
-shows to `Engine.guard_leave`, which holds Quit too.
+Compare the draft with the saved preset and pass the result to the
+window's `edited` prop to show the edited dot and to hold Quit while there are
+edits. Pass changes that no window shows to `Tea.guard_leave` (or
+`Signals.guard_leave` in a Signals app), which holds Quit too.
 Music keeps tracking the draft when the Editor panel is hidden.
 
 [source,roc]
@@ -308,13 +308,13 @@ include::../examples/media-player/src/Editor.roc[tag=preset-close-alert]
 ----
 
 * *Save* validates the draft, writes the preset and chosen preset ID to
-  local storage, then sends `Engine.command(App.continue_quit())`. If the
-  draft fails validation, Music keeps the editor open and sends
-  `Engine.command(App.cancel_quit())`.
+  local storage, then runs `Tea.exec(App.continue_quit())`. If the
+  draft fails validation, Music keeps the editor open and runs
+  `Tea.exec(App.cancel_quit())`.
 * *Don't Save* removes the window. Closing the last window also
   completes a held quit.
-* *Cancel* dismisses the alert, keeps the draft and sends
-  `Engine.command(App.cancel_quit())`. The same command is safe to send
+* *Cancel* dismisses the alert, keeps the draft and runs
+  `Tea.exec(App.cancel_quit())`. The same command is safe to send
   when the user requested a window close.
 
 When something else was to replace the preset, *Save* and *Don't Save* go on to it, and the window stays.
@@ -382,9 +382,10 @@ specs in the Windows fixture to exercise the form and its lifecycle.
 == Show details in a popover
 
 Use `Ui.popover` for details someone can edit alongside the main window.
-To-Do keeps the drafts of the open popovers in a cell of the page, by the key of
-the task. The Details button copies the saved notes into the draft, which changes the
-`presentation` signal to `Presented`.
+To-Do keeps the drafts of the open popovers in `Model.notes` keyed by task ID,
+and mirrors them into its Signals island (`src/TaskListIsland.roc`). The Details
+button emits `OpenDetails(id)`, which copies the saved notes into the draft and
+changes the popover's `presentation` signal to `Presented`.
 
 Don't keep such a draft in the state of a row. A list drops the rows that are far out of
 sight and those that a filter hides, and what they remember goes with them. When the
@@ -396,7 +397,7 @@ unchanged draft can then be dismissed. Discard closes it immediately.
 
 [source,roc]
 ----
-include::../examples/todos/src/main.roc[tag=task-popover]
+include::../examples/todos/src/TaskListIsland.roc[tag=task-popover]
 ----
 
 The note is part of the task saved to the database. Deleting the task

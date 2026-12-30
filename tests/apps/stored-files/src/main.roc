@@ -1,21 +1,18 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
 import pf.Clipboard
-import pf.Engine exposing [Elem, File]
-import pf.Files
+import pf.Files exposing [File]
 import pf.Grants
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Worker
 
 grants = Grants.use([Grants.workers, Grants.files, Grants.clipboard])
 
 ## Store a chosen file under a key, open it and remove it, remember one, open it again and forget it, or open a file of `assets/` by
 ## its path there, from the page or from a worker job. The last line of the window is the latest answer.
-main : Engine.Program(_)
-main = Engine.program_store({}, |_boot| store, |_boot| view()).with_workers([job.registration(), copies.registration()])
-
-## What the user asked for last. The serial makes each press distinct.
-Asked : [Idle, Store(U64, Str, File), Open(U64, Str), Remove(U64, Str), OpenAsset(U64, Str), Remember(U64, Str, File), Reopen(U64, Str), Forget(U64, Str), Copy(U64, File), InJob(U64, Order)]
+main : Tea.Program(Model, Msg)
+main = Tea.program({ init, update, view }).with_workers([job.registration(), copies.registration()])
 
 Order := [StoreIt(Str, File), OpenIt(Str), OpenAssetIn(Str), RemoveIt(Str)].{
 	encoder_for : _
@@ -47,31 +44,6 @@ copy! = |{ files, times, keep }| {
 	Ok($made)
 }
 
-store = Engine.store(
-	Stored,
-	{
-		key: Engine.cell("note.txt"),
-		held: Engine.cell(Nothing),
-		asked: Engine.cell(Idle),
-		serial: Engine.cell(0.U64),
-		answer: Engine.cell("Nothing asked"),
-		made: Engine.cell([]),
-		copy: Engine.cell(NoCopies),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-cells : {
-	key : Engine.Cell(_, Str),
-	held : Engine.Cell(_, [Nothing, Held(File)]),
-	asked : Engine.Cell(_, Asked),
-	serial : Engine.Cell(_, U64),
-	answer : Engine.Cell(_, Str),
-	made : Engine.Cell(_, List(File)),
-	copy : Engine.Cell(_, [NoCopies, Copy(Copies)]),
-}
-cells = store.cells()
-
 ## The same three operations in a worker. A quit lets the job finish.
 job : Worker.Task(Order, Str, Worker.Never)
 job = Worker.task({ name: "roc-native-macos.tests/stored-files", run!: run!, on_quit: Finish })
@@ -101,187 +73,161 @@ run! = |order| Ok(
 contents! : File => Str
 contents! = |file| "Job opened ${file.name()} (${file.mime()}): ${file.contents_utf8!({}) ?? "unreadable"}"
 
-view : () -> Elem(Engine.StoreRoot(_))
-view = || {
-	asked = cells.asked.signal()
-	form = { key: cells.key.signal(), held: cells.held.signal(), serial: cells.serial.signal() }.Engine.Signal
-	button = |label, make| Ui.button(
-		label,
+Model : {
+	key : Str,
+	held : [Nothing, Held(File)],
+	answer : Str,
+	made : List(File),
+}
+
+Msg : [
+	SetKey(Str),
+	Chosen(Files.Received),
+	Store,
+	Open,
+	Remove,
+	StoreInJob,
+	OpenInJob,
+	RemoveInJob,
+	Remember,
+	Reopen,
+	Forget,
+	OpenAsset,
+	OpenAssetInJob,
+	Copy,
+	MakeCopies(U64, [Every, Last]),
+	CopyTheCopies,
+	Stored(Try({}, Files.StoreError)),
+	Opened(Try(File, Files.StoredError)),
+	AssetOpened(Try(File, Files.AssetError)),
+	Remembered(Try({}, Files.RememberError)),
+	Reopened(Try(File, Files.RememberedError)),
+	Forgotten(Try({}, Files.ForgetError)),
+	Removed(Try({}, Files.RemoveError)),
+	Copied(Try({}, Clipboard.CopyFilesError)),
+	JobDone(Try(Str, Worker.Error(Worker.Never))),
+	CopiesDone(Try(List(File), Worker.Error([Full]))),
+]
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || ({ key: "note.txt", held: Nothing, answer: "Nothing asked", made: [] }, Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	SetKey(key) => ({ ..model, key }, Tea.none())
+	Chosen({ files, .. }) => ({ ..model, held: first_held(files) }, Tea.none())
+	Store => match model.held {
+		Held(file) => (model, Tea.send(Files.store(model.key, file), |result| Stored(result)))
+		Nothing => (model, Tea.none())
+	}
+	Open => (model, Tea.send(Files.stored(model.key), |result| Opened(result)))
+	Remove => (model, Tea.send(Files.remove(model.key), |result| Removed(result)))
+	StoreInJob => match model.held {
+		Held(file) => (model, Tea.send(job.ask(StoreIt(model.key, file)), |result| JobDone(result)))
+		Nothing => (model, Tea.none())
+	}
+	OpenInJob => (model, Tea.send(job.ask(OpenIt(model.key)), |result| JobDone(result)))
+	RemoveInJob => (model, Tea.send(job.ask(RemoveIt(model.key)), |result| JobDone(result)))
+	Remember => match model.held {
+		Held(file) => (model, Tea.send(Files.remember(model.key, file), |result| Remembered(result)))
+		Nothing => (model, Tea.none())
+	}
+	Reopen => (model, Tea.send(Files.remembered(model.key), |result| Reopened(result)))
+	Forget => (model, Tea.send(Files.forget(model.key), |result| Forgotten(result)))
+	OpenAsset => (model, Tea.send(Files.asset(model.key), |result| AssetOpened(result)))
+	OpenAssetInJob => (model, Tea.send(job.ask(OpenAssetIn(model.key)), |result| JobDone(result)))
+	Copy => match model.held {
+		Held(file) => (model, Tea.send(Clipboard.copy_files([file]), |result| Copied(result)))
+		Nothing => (model, Tea.none())
+	}
+	MakeCopies(times, keep) => match model.held {
+		Held(file) => (model, Tea.send(copies.ask({ files: [file], times, keep }), |result| CopiesDone(result)))
+		Nothing => (model, Tea.none())
+	}
+	CopyTheCopies => (model, Tea.send(copies.ask({ files: model.made, times: 1, keep: Every }), |result| CopiesDone(result)))
+	Stored(result) => ({ ..model, answer: shown(result, |{}| "Stored") }, Tea.none())
+	Opened(result) => ({ ..model, answer: shown(result, opened_text), held: if_held(result) }, Tea.none())
+	AssetOpened(result) => ({ ..model, answer: shown(result, opened_text), held: if_held(result) }, Tea.none())
+	Remembered(result) => ({ ..model, answer: shown(result, |{}| "Remembered") }, Tea.none())
+	Reopened(result) => ({ ..model, answer: shown(result, opened_text), held: if_held(result) }, Tea.none())
+	Forgotten(result) => ({ ..model, answer: shown(result, |{}| "Forgotten") }, Tea.none())
+	Removed(result) => ({ ..model, answer: shown(result, |{}| "Removed") }, Tea.none())
+	Copied(result) => ({ ..model, answer: shown(result, |_| "Copied") }, Tea.none())
+	JobDone(result) => (
 		{
-			on_press: Engine.handle_by(
-				form,
-				|{ key, held, serial }, _| [cells.serial.set(serial + 1), cells.asked.set(make(serial, key, held))],
-			),
+			..model,
+			answer: match result {
+				Ok(text) => text
+				Err(_) => "The job was lost"
+			},
 		},
+		Tea.none(),
 	)
+	CopiesDone(result) => match result {
+		Ok(made) => ({ ..model, answer: "${made.len().to_str()} copied, the last ${size_of_last(made)} bytes", made }, Tea.none())
+		Err(error) => ({ ..model, answer: Str.inspect(error) }, Tea.none())
+	}
+}
+
+opened_text : File -> Str
+opened_text = |file| "Opened ${file.name()} (${file.mime()}), ${file.size().to_str()} bytes"
+
+view : Model -> Tea.View(Msg)
+view = |model|
 	Ui.vstack(
 		{ spacing: 10, align: Fill, width: AtLeast(480) },
 		[
-			Ui.text_field(cells.key.signal(), { label: "Key", on_input: Engine.handle(|text| [cells.key.set(text)]) }),
-			Ui.file_button("Choose File…", { on_files: Engine.handle(|{ files, .. }| [cells.held.set(first_held(files))]) }),
+			Ui.text_field(model.key, { label: "Key", on_input: |text| SetKey(text) }),
+			Ui.file_button("Choose File…", { on_files: |received| Chosen(received) }),
 			Ui.hstack(
 				{},
 				[
-					button("Store", |n, key, held| with_file(held, |file| Store(n, key, file))),
-					button("Open", |n, key, _| Open(n, key)),
-					button("Remove", |n, key, _| Remove(n, key)),
+					Ui.button("Store", { on_press: Store }),
+					Ui.button("Open", { on_press: Open }),
+					Ui.button("Remove", { on_press: Remove }),
 				],
 			),
 			Ui.hstack(
 				{},
 				[
-					button("Store in job", |n, key, held| with_file(held, |file| InJob(n, StoreIt(key, file)))),
-					button("Open in job", |n, key, _| InJob(n, OpenIt(key))),
-					button("Remove in job", |n, key, _| InJob(n, RemoveIt(key))),
+					Ui.button("Store in job", { on_press: StoreInJob }),
+					Ui.button("Open in job", { on_press: OpenInJob }),
+					Ui.button("Remove in job", { on_press: RemoveInJob }),
 				],
 			),
 			Ui.hstack(
 				{},
 				[
-					button("Remember", |n, key, held| with_file(held, |file| Remember(n, key, file))),
-					button("Reopen", |n, key, _| Reopen(n, key)),
-					button("Forget", |n, key, _| Forget(n, key)),
+					Ui.button("Remember", { on_press: Remember }),
+					Ui.button("Reopen", { on_press: Reopen }),
+					Ui.button("Forget", { on_press: Forget }),
 				],
 			),
 			Ui.hstack(
 				{},
 				[
-					button("Open asset", |n, key, _| OpenAsset(n, key)),
-					button("Open asset in job", |n, key, _| InJob(n, OpenAssetIn(key))),
-					button("Copy", |n, _, held| with_file(held, |file| Copy(n, file))),
+					Ui.button("Open asset", { on_press: OpenAsset }),
+					Ui.button("Open asset in job", { on_press: OpenAssetInJob }),
+					Ui.button("Copy", { on_press: Copy }),
 				],
 			),
 			Ui.hstack(
 				{},
 				[
-					copy_button("64 copies", 64, Every),
-					copy_button("65 copies", 65, Every),
-					copy_button("Last of 300", 300, Last),
-					Ui.button(
-						"Copy the copies",
-						{ on_press: Engine.handle_by(cells.made.signal(), |files, _| [cells.copy.set(Copy({ files, times: 1, keep: Every }))]) },
-					),
+					Ui.button("64 copies", { on_press: MakeCopies(64, Every) }),
+					Ui.button("65 copies", { on_press: MakeCopies(65, Every) }),
+					Ui.button("Last of 300", { on_press: MakeCopies(300, Last) }),
+					Ui.button("Copy the copies", { on_press: CopyTheCopies }),
 				],
 			),
-			Ui.text(cells.answer.signal(), {}),
-			Engine.watch_changes(
-				cells.copy.signal(),
-				|wanted| match wanted {
-					Copy(order) => [copies.ask(order)]
-					NoCopies => []
-				},
-				Engine.react(
-					|_, result| match result {
-						Ok(made) => [cells.answer.set("${made.len().to_str()} copied, the last ${size_of_last(made)} bytes"), cells.made.set(made)]
-						Err(error) => [cells.answer.set(Str.inspect(error))]
-					},
-				),
-			),
-			Engine.watch_changes(
-				asked,
-				|a| match a {
-					Store(_, key, file) => [Files.store(key, file)]
-					_ => []
-				},
-				Engine.react(|_, result| [cells.answer.set(shown(result, |{}| "Stored"))]),
-			),
-			Engine.watch_changes(
-				asked,
-				|a| match a {
-					Open(_, key) => [Files.stored(key)]
-					_ => []
-				},
-				Engine.react(|_, result| [cells.answer.set(shown(result, |file| "Opened ${file.name()} (${file.mime()}), ${file.size().to_str()} bytes")), cells.held.set(if_held(result))]),
-			),
-			Engine.watch_changes(
-				asked,
-				|a| match a {
-					OpenAsset(_, name) => [Files.asset(name)]
-					_ => []
-				},
-				Engine.react(|_, result| [cells.answer.set(shown(result, |file| "Opened ${file.name()} (${file.mime()}), ${file.size().to_str()} bytes")), cells.held.set(if_held(result))]),
-			),
-			Engine.watch_changes(
-				asked,
-				|a| match a {
-					Remember(_, key, file) => [Files.remember(key, file)]
-					_ => []
-				},
-				Engine.react(|_, result| [cells.answer.set(shown(result, |{}| "Remembered"))]),
-			),
-			Engine.watch_changes(
-				asked,
-				|a| match a {
-					Reopen(_, key) => [Files.remembered(key)]
-					_ => []
-				},
-				Engine.react(|_, result| [cells.answer.set(shown(result, |file| "Opened ${file.name()} (${file.mime()}), ${file.size().to_str()} bytes")), cells.held.set(if_held(result))]),
-			),
-			Engine.watch_changes(
-				asked,
-				|a| match a {
-					Forget(_, key) => [Files.forget(key)]
-					_ => []
-				},
-				Engine.react(|_, result| [cells.answer.set(shown(result, |{}| "Forgotten"))]),
-			),
-			Engine.watch_changes(
-				asked,
-				|a| match a {
-					Copy(_, file) => [Clipboard.copy_files([file])]
-					_ => []
-				},
-				Engine.react(|_, result| [cells.answer.set(shown(result, |_| "Copied"))]),
-			),
-			Engine.watch_changes(
-				asked,
-				|a| match a {
-					Remove(_, key) => [Files.remove(key)]
-					_ => []
-				},
-				Engine.react(|_, result| [cells.answer.set(shown(result, |{}| "Removed"))]),
-			),
-			Engine.watch_changes(
-				asked,
-				|a| match a {
-					InJob(_, order) => [job.ask(order)]
-					_ => []
-				},
-				Engine.react(
-					|_, result| match result {
-						Ok(text) => [cells.answer.set(text)]
-						Err(_) => [cells.answer.set("The job was lost")]
-					},
-				),
-			),
+			Ui.text(model.answer, {}),
 		],
 	)
-}
-
-## Ask a worker job for copies of the chosen file.
-copy_button : Str, U64, [Every, Last] -> Elem(Engine.StoreRoot(_))
-copy_button = |label, times, keep| Ui.button(
-	Engine.const(label),
-	{
-		on_press: Engine.handle_by(
-			cells.held.signal(),
-			|held, _| match held {
-				Held(file) => [cells.copy.set(Copy({ files: [file], times, keep }))]
-				Nothing => []
-			},
-		),
-	},
-)
 
 size_of_last : List(File) -> Str
 size_of_last = |files| match files.last() {
 	Ok(file) => file.size().to_str()
 	Err(_) => "0"
-}
-
-with_file = |held, make| match held {
-	Held(file) => make(file)
-	Nothing => Idle
 }
 
 shown = |result, show| match result {

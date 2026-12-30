@@ -1,15 +1,16 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
+import pf.App
 import pf.Grants
-import pf.Ui
+import pf.Signals
+import pf.SignalsUi as Ui
 import pf.Worker
 
 grants = Grants.use([Grants.workers])
 
 ## Count words off the main thread through the three resource entry points.
-main : Engine.Program
-main = Engine.program(|| Engine.state("", view)).with_workers([count.registration()])
+main : App.Program(_)
+main = Signals.program(|| Signals.state("", view)).with_workers([count.registration()])
 
 ## The same task is shared by independent resource sites.
 count : Worker.Task(Str, U64, Worker.Never)
@@ -23,7 +24,7 @@ count = Worker.task({
 	},
 })
 
-view : Engine.State(Engine.In(Engine.Root, Str), Str) -> Engine.Elem(Engine.In(Engine.Root, Str))
+view : Signals.State(Signals.In(Signals.Root, Str), Str) -> Signals.Elem(Signals.In(Signals.Root, Str))
 view = |cell| {
 	input = cell.signal()
 	Ui.vstack(

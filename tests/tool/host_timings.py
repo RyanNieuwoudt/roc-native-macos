@@ -138,12 +138,15 @@ def check_sources():
     # A missing ancestor hides every changed path below it. Keep the
     # recorder's explicit allowlist in step with the public vocabulary.
     element = re.compile(r'"(ui-[a-z0-9-]+)"')
-    ui = set(element.findall(Path("platform/Ui.roc").read_text()))
     recorded = set(element.findall(Path("host/window/SyncObservation.swift").read_text()))
-    for name in sorted(ui - recorded):
-        problems.append(f"SyncObservation drops paths containing {name}.")
+    ui = set()
+    for path in ("platform/SignalsUi.roc", "platform/TeaUi.roc"):
+        tags = set(element.findall(Path(path).read_text()))
+        ui |= tags
+        for name in sorted(tags - recorded):
+            problems.append(f"SyncObservation drops paths containing {name} from {path}.")
     for name in sorted(recorded - ui):
-        problems.append(f"SyncObservation admits {name} outside platform/Ui.roc.")
+        problems.append(f"SyncObservation admits {name} outside platform/SignalsUi.roc and platform/TeaUi.roc.")
     for path in filter(None, os.fsdecode(paths).split("\0")):
         data = Path(path).read_bytes()
         if Path(path).suffix in (".json", ".md") or b"\0" in data:

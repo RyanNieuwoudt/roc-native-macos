@@ -1,5 +1,5 @@
 import engine.EngineHost
-import Engine
+import Effect
 import FileInternal
 import ServiceWire
 
@@ -38,12 +38,12 @@ Clipboard := [].{
 	CopyFilesError : [NotGranted, NoFiles, TooManyFiles, NotWholeFile, FileGone, NotSaved, Replaced, Unavailable, Refused]
 
 	## Copy plain text.
-	copy_text : Str -> Engine.Ask({}, CopyError)
+	copy_text : Str -> Effect.Ask({}, CopyError)
 	copy_text = |text| ask_text(text, [0], text.count_utf8_bytes() <= max_text)
 
 	## Copy one text in two forms. An app that shows formatted text pastes
 	## `html`, and others paste `text`.
-	copy_html : { html : Str, text : Str } -> Engine.Ask({}, CopyError)
+	copy_html : { html : Str, text : Str } -> Effect.Ask({}, CopyError)
 	copy_html = |{ html, text }| {
 		fits = text.count_utf8_bytes() <= max_text and html.count_utf8_bytes() <= max_text
 		ask_text(text, if (fits) ServiceWire.put_str([1], html) else [], fits)
@@ -52,21 +52,21 @@ Clipboard := [].{
 	## Copy a picture from a PNG file, or a range of one, such as a file that a
 	## worker job built or one that the app stored. The file is read off the main thread. Apps that want a
 	## TIFF get one from macOS.
-	copy_png : Engine.File -> Engine.Ask({}, CopyPngError)
+	copy_png : FileInternal.File -> Effect.Ask({}, CopyPngError)
 	copy_png = |file| {
 		{ handle, start, len } = FileInternal.file_range(file)
 		if len > max_png {
-			EngineHost.service_ask(request(png_kind, [], [], Refused([])), |_| Err(TooLarge))
+			Effect.ask(request(png_kind, [], [], Refused([])), |_| Err(TooLarge))
 		} else {
-			EngineHost.service_ask(request(png_kind, png_payload(start, len), [handle], None), png_outcome)
+			Effect.ask(request(png_kind, png_payload(start, len), [handle], None), png_outcome)
 		}
 	}
 
 	## Copy files, which Finder pastes as copies of them.
-	copy_files : List(Engine.File) -> Engine.Ask({}, CopyFilesError)
+	copy_files : List(FileInternal.File) -> Effect.Ask({}, CopyFilesError)
 	copy_files = |files| match validate_files(files) {
-		Err(why) => EngineHost.service_ask(request(files_kind, [], [], Refused([])), |_| Err(why))
-		Ok({}) => EngineHost.service_ask(request(files_kind, [], files.map(|file| FileInternal.file_range(file).handle), None), files_outcome)
+		Err(why) => Effect.ask(request(files_kind, [], [], Refused([])), |_| Err(why))
+		Ok({}) => Effect.ask(request(files_kind, [], files.map(|file| FileInternal.file_range(file).handle), None), files_outcome)
 	}
 }
 
@@ -98,12 +98,12 @@ request = |kind, payload, handles, local_refusal| {
 	local_refusal,
 }
 
-ask_text : Str, List(U8), Bool -> Engine.Ask({}, Clipboard.CopyError)
+ask_text : Str, List(U8), Bool -> Effect.Ask({}, Clipboard.CopyError)
 ask_text = |text, form, fits|
 	if fits {
-		EngineHost.service_ask(request(text_kind, text_payload(text, form), [], None), text_outcome)
+		Effect.ask(request(text_kind, text_payload(text, form), [], None), text_outcome)
 	} else {
-		EngineHost.service_ask(request(text_kind, [], [], Refused([])), |_| Err(TooLarge))
+		Effect.ask(request(text_kind, [], [], Refused([])), |_| Err(TooLarge))
 	}
 
 ## The text, then 0, or 1 and the HTML.
@@ -114,7 +114,7 @@ text_payload = |text, form| ServiceWire.put_str([], text).concat(form)
 png_payload : U64, U64 -> List(U8)
 png_payload = |start, len| ServiceWire.put_u64(ServiceWire.put_u64([1], start), len)
 
-validate_files : List(Engine.File) -> Try({}, [NoFiles, TooManyFiles, NotWholeFile])
+validate_files : List(FileInternal.File) -> Try({}, [NoFiles, TooManyFiles, NotWholeFile])
 validate_files = |files|
 	if files.is_empty() {
 		Err(NoFiles)
@@ -126,7 +126,7 @@ validate_files = |files|
 		Ok({})
 	}
 
-is_part : Engine.File -> Bool
+is_part : FileInternal.File -> Bool
 is_part = |file| {
 	{ start, len, size, .. } = FileInternal.file_parts(file)
 	start != 0 or len != size

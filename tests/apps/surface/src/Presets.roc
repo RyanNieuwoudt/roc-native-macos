@@ -1,4 +1,4 @@
-import pf.Ui
+import pf.SignalsUi as Ui
 
 ## Twelve music visualizations inspired by late-1990s feedback effects,
 ## plus a sync test. Each preset supplies a scene and trail for Core

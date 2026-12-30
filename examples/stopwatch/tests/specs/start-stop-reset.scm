@@ -13,10 +13,10 @@
     (mark-metrics)
     (tick-interval 47)
     (expect-metric-delta set_text 1)
-    ; Measured with both clocks mounted, native initial focus, and the packaged face.
+    ; Measured with both clocks mounted, native initial focus, and the packaged face (TEA).
     ; TODO(slow-lambda-sets)
-    (expect-allocations-at-most :dev 74)
-    (expect-allocated-bytes-at-most :dev 12791)
+    (expect-allocations-at-most :dev 222)
+    (expect-allocated-bytes-at-most :dev 58383)
     (click (button "Lap"))
     (advance-time 750)
     (tick-interval 47)

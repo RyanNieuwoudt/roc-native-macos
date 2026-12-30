@@ -4,20 +4,45 @@
 
 Look up the controls each `Ui` builder draws, which props it takes and
 which events it sends. A wrapper such as `Ui.tooltip` adds behavior to
-its child without adding a native view. For signals, stores, tables and watches, see the
-https://github.com/lukewilliamboswell/roc-signals[roc-signals engine].
+its child without adding a native view.
 
-An app imports both modules:
+The platform exposes two peer UI modules that share every visual type,
+default value and wire encoder through `Look`:
+
+* **`pf.TeaUi`** (with `pf.Tea`) — The Elm Architecture (TEA), recommended
+  for most apps. Every builder takes plain values and message callbacks
+  and returns `Tea.View(msg)`. Includes `TeaUi.lazy` memoization,
+  `TeaUi.surface_scene` (with pre-encoded `Look.Scene` / `Look.scene`),
+  `gestures: Gestures(ListGestures(msg))` on `TeaUi.list`, `focus_name` on
+  `row` and `tile`, and `Tea.island` / `Tea.island_store` for embedding
+  fine-grained Signals islands inside a TEA view.
+* **`pf.SignalsUi`** (with `pf.Signals`, backed by the
+  https://github.com/lukewilliamboswell/roc-signals[roc-signals engine]) —
+  fine-grained reactive cells, signals and windowed cell-table views
+  (`table_list`, `ordered_list`, `table_tiles`, and `_s` reactive-props
+  variants).
+
+Import whichever frontend your app uses as `Ui`:
 
 [source,roc]
 ----
-import pf.Engine exposing [Elem, Signal]
-import pf.Ui
+# TEA app (recommended default)
+import pf.Tea
+import pf.TeaUi as Ui
+
+# Signals app (or Signals-inside-TEA island)
+import pf.Signals exposing [Elem, Signal]
+import pf.SignalsUi as Ui
 ----
 
-The builders describe controls and layout. The host renders them with
-AppKit. Keyboard shortcuts and hover handlers attach behaviour to existing
-views.
+Both emit the exact same Protocol 28 host elements and attributes.
+`roc run scripts/ui_gen.roc -- --check` verifies declaration parity
+between `SignalsUi` and `TeaUi`. The builders describe controls and
+layout; the host renders them with AppKit. Keyboard shortcuts and hover
+handlers attach behaviour to existing views.
+
+The signatures and prose below show the `SignalsUi` forms where reactive
+signals and cell tables apply, and note TEA equivalents where they differ.
 
 == How a builder reads
 
@@ -68,63 +93,63 @@ Follow a builder's name to its exact Roc type in the API reference.
 |===
 | Builder | Signature | AppKit view
 
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.window[`window`] | `WindowProps(ctx), Elem(ctx) -> Elem(ctx)` | configures one native `NSWindow`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.windows[`windows`] | `List(Elem(ctx)) -> Elem(ctx)` | opens independent native windows over one store
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.vstack[`vstack`], https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.vstack_s[`vstack_s`] | `VStackProps, List(Elem(ctx)) -> Elem(ctx)` | a vertical stack
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.hstack[`hstack`], https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.hstack_s[`hstack_s`] | `HStackProps, List(Elem(ctx)) -> Elem(ctx)` | a horizontal stack
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.font[`font`] | `FontProps(ctx), Elem(ctx) -> Elem(ctx)` | no view: the <<fonts,font design>> of all that is in it
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.wrap[`wrap`] | `WrapProps, List(Elem(ctx)) -> Elem(ctx)` | flows native views onto new lines
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.grid[`grid`] | `GridProps, List(Elem(ctx)) -> Elem(ctx)` | flows native views into equal-width columns
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.form[`form`] | `FormProps(ctx), List(Elem(ctx)) -> Elem(ctx)` | vertical stack; Return in a text field, or its `submit_button`, runs `on_submit`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.form_grid[`form_grid`] | `FormGridProps, List(Elem(ctx)) -> Elem(ctx)` | a grid for aligning labels and controls, or the lines of a card
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.form_row[`form_row`] | `List(Elem(ctx)) -> Elem(ctx)` | a row of cells inside a `form_grid`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.box[`box`], https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.box_s[`box_s`] | `BoxProps, Elem(ctx) -> Elem(ctx)` | a surface around one child: a rounded fill, a border and, if asked for, a <<box-looks,material, gradient or shadow>>
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.group_box[`group_box`] | `GroupBoxProps(ctx), Elem(ctx) -> Elem(ctx)` | native `NSBox` with one child
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.split[`split`] | `SplitProps(ctx), SplitPanes(ctx) -> Elem(ctx)` | `NSSplitView` with a draggable divider
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.panes[`panes`] | `PanesProps(ctx), Elem(ctx) -> Elem(ctx)` | a sidebar and an inspector beside the window's content, in an `NSSplitViewController`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.scroll[`scroll`] | `ScrollProps, Elem(ctx) -> Elem(ctx)` | `NSScrollView` around a stack
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.list[`list`] | `ListProps(ctx), Elem(ctx) -> Elem(ctx)` | view-based `NSTableView`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.table_list[`table_list`] | `ListProps(ctx), TableRows(Engine.In(ctx, ListState(k)), st, k, v), ListView(Engine.In(ctx, ListState(k)), q, k, v, s), (key, row -> TableRow(...)) -> Elem(ctx)` | a `list` of a table's rows that draws only those near the visible ones
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.ordered_list[`ordered_list`] | `OrderedListProps(ctx), OrderedRows(Engine.In(ctx, ListState(k)), st, k, v), OrderedListView(Engine.In(ctx, ListState(k)), q, k, v), (key, row -> TableRow(...)) -> Elem(ctx)` | a `table_list` of rows in the order that the user gives them
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.paged_list[`paged_list`] | `ListProps(ctx), PageSource(ctx, q, item), (RowRef(ctx, item) -> TableRow(Row(ctx, item))) -> Elem(ctx)` | a `list` of the rows of a collection the page doesn't hold, such as a worker's database
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.outline[`outline`] | `OutlineProps(ctx), Elem(ctx) -> Elem(ctx)` | a tree or tree table with native disclosure controls
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.outline_row[`outline_row`] | `OutlineRowProps(ctx), List(Elem(ctx)) -> Elem(ctx)` | one visible tree entry, with its depth and disclosure state
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.row[`row`] | `RowProps(ctx), List(Elem(ctx)) -> Elem(ctx)` | one table row of a `list`, its children leading to trailing
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.table_row[`table_row`] | `TableRowProps(ctx), List(Elem(ctx)) -> TableRow(ctx)` | one row of a `table_list` or an `ordered_list`, whose list says whether it is selected
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.text[`text`], https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.text_s[`text_s`] | `Signal(ctx, Str), TextProps -> Elem(ctx)` | `NSTextField` label
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.editable_text[`editable_text`] | `Signal(ctx, Str), EditableTextProps(ctx) -> Elem(ctx)` | a label with a native text editor for changing its value in place
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.status_text[`status_text`] | `Signal(ctx, Str), StatusTextProps -> Elem(ctx)` | static text with optional VoiceOver announcements
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.announce[`announce`] | `Signal(ctx, AnnouncementEvent) -> Elem(ctx)` | speaks without taking space or receiving focus
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.button[`button`] | `Signal(ctx, Str), ButtonProps(ctx) -> Elem(ctx)` | `NSButton`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.link[`link`] | `Signal(ctx, Str), LinkProps(ctx) -> Elem(ctx)` | borderless `NSButton` in the system link colour or a xref:#tints[tint]
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.submit_button[`submit_button`] | `Signal(ctx, Str), SubmitProps(ctx) -> Elem(ctx)` | the window's default button; submits its `form`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.text_field[`text_field`] | `Signal(ctx, Str), TextFieldProps(ctx) -> Elem(ctx)` | editable `NSTextField` showing the value
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.caret_field[`caret_field`] | `Signal(ctx, TextState), CaretFieldProps(ctx) -> Elem(ctx)` | editable `NSTextField` whose text and selection the app controls
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.secure_field[`secure_field`] | `Signal(ctx, Str), SecureFieldProps(ctx) -> Elem(ctx)` | `NSSecureTextField` that shows bullets
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.search_field[`search_field`] | `Signal(ctx, Str), SearchFieldProps(ctx) -> Elem(ctx)` | `NSSearchField` with a search icon and a clear button
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.token_field[`token_field`] | `Signal(ctx, List(Str)), TokenFieldProps(ctx) -> Elem(ctx)` | `NSTokenField` for an ordered list of tags or names
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.combo_box[`combo_box`] | `Signal(ctx, Str), ComboBoxProps(ctx) -> Elem(ctx)` | `NSComboBox` that offers suggestions and accepts free text
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.text_area[`text_area`] | `Signal(ctx, Str), TextAreaProps(ctx) -> Elem(ctx)` | `NSTextView` in an `NSScrollView`. Each edit hands the app the whole text
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.checkbox[`checkbox`] | `Signal(ctx, Str), CheckboxProps(ctx) -> Elem(ctx)` | checkbox `NSButton`, titled by the subject
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.toggle_switch[`toggle_switch`] | `Signal(ctx, Str), ToggleSwitchProps(ctx) -> Elem(ctx)` | native switch with an accessible name
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.aggregate_checkbox[`aggregate_checkbox`] | `Signal(ctx, Str), AggregateCheckboxProps(ctx) -> Elem(ctx)` | titled checkbox with a mixed state
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.check_state[`check_state`] | `List(Bool) -> CheckState` | aggregate state for a list of Boolean values
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.disclosure[`disclosure`] | `DisclosureProps(ctx), (() -> Elem(ctx)) -> Elem(ctx)` | disclosure triangle beside title text
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.slider[`slider`] | `Signal(ctx, I64), SliderProps(ctx) -> Elem(ctx)` | `NSSlider`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.stepper[`stepper`] | `Signal(ctx, I64), StepperProps(ctx) -> Elem(ctx)` | two arrows in an `NSStepper`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.level_indicator[`level_indicator`] | `Signal(ctx, I64), LevelIndicatorProps(ctx) -> Elem(ctx)` | capacity, rating or relevancy in an `NSLevelIndicator`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.date_picker[`date_picker`] | `Signal(ctx, GregorianDate), DatePickerProps(ctx) -> Elem(ctx)` | `NSDatePicker` for a calendar date
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.time_picker[`time_picker`] | `Signal(ctx, ClockTime), TimePickerProps(ctx) -> Elem(ctx)` | `NSDatePicker` for a time of day
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.color_well[`color_well`] | `Signal(ctx, U32), ColorWellProps(ctx) -> Elem(ctx)` | `NSColorWell`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.dropdown[`dropdown`] | `Signal(ctx, Str), ChoiceProps(ctx) -> Elem(ctx)` | `NSPopUpButton` showing the selection
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.segmented[`segmented`] | `Signal(ctx, Str), SegmentedProps(ctx) -> Elem(ctx)` | `NSSegmentedControl` showing the selection
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.radio_group[`radio_group`] | `Signal(ctx, Str), RadioGroupProps(ctx) -> Elem(ctx)` | one radio button per choice
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.tabs[`tabs`] | `Signal(ctx, Str), TabsProps(ctx) -> Elem(ctx)` | a centred segmented control above an `Engine.switch` of pages
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.image[`image`], https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.image_s[`image_s`] | `Str, ImageProps -> Elem(ctx)` | `NSImageView` of an SF Symbol (`"star.fill"`)
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.asset_image[`asset_image`], https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.asset_image_s[`asset_image_s`] | `Signal(ctx, Str), AssetImageProps -> Elem(ctx)` | an image from the app's `assets/` (`"logo.png"`), drawn to its frame; see xref:files.adoc#assets[Ship assets and an icon with an app]
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.file_image[`file_image`] | `Signal(ctx, [NoFile, Show(File)]), FileImageProps(ctx) -> Elem(ctx)` | the picture in a file that the user gave or a job made; see xref:files.adoc#show-a-picture[Show a picture that the user gave]
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.progress_bar[`progress_bar`] | `Signal(ctx, Progress), ProgressBarProps(ctx) -> Elem(ctx)` | native bar with a filled fraction or an animated stripe
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.progress_spinner[`progress_spinner`] | `Signal(ctx, Progress), ProgressSpinnerProps(ctx) -> Elem(ctx)` | native spinner or filling ring
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.window[`window`] | `WindowProps(ctx), Elem(ctx) -> Elem(ctx)` | configures one native `NSWindow`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.windows[`windows`] | `List(Elem(ctx)) -> Elem(ctx)` | opens independent native windows over one store
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.vstack[`vstack`], https://lukewilliamboswell.github.io/roc-native-macos/api/SignalsUi/#SignalsUi.vstack_s[`vstack_s`] | `VStackProps, List(Elem(ctx)) -> Elem(ctx)` | a vertical stack
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.hstack[`hstack`], https://lukewilliamboswell.github.io/roc-native-macos/api/SignalsUi/#SignalsUi.hstack_s[`hstack_s`] | `HStackProps, List(Elem(ctx)) -> Elem(ctx)` | a horizontal stack
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.font[`font`] | `FontProps(ctx), Elem(ctx) -> Elem(ctx)` | no view: the <<fonts,font design>> of all that is in it
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.wrap[`wrap`] | `WrapProps, List(Elem(ctx)) -> Elem(ctx)` | flows native views onto new lines
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.grid[`grid`] | `GridProps, List(Elem(ctx)) -> Elem(ctx)` | flows native views into equal-width columns
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.form[`form`] | `FormProps(ctx), List(Elem(ctx)) -> Elem(ctx)` | vertical stack; Return in a text field, or its `submit_button`, runs `on_submit`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.form_grid[`form_grid`] | `FormGridProps, List(Elem(ctx)) -> Elem(ctx)` | a grid for aligning labels and controls, or the lines of a card
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.form_row[`form_row`] | `List(Elem(ctx)) -> Elem(ctx)` | a row of cells inside a `form_grid`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.box[`box`], https://lukewilliamboswell.github.io/roc-native-macos/api/SignalsUi/#SignalsUi.box_s[`box_s`] | `BoxProps, Elem(ctx) -> Elem(ctx)` | a surface around one child: a rounded fill, a border and, if asked for, a <<box-looks,material, gradient or shadow>>
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.group_box[`group_box`] | `GroupBoxProps(ctx), Elem(ctx) -> Elem(ctx)` | native `NSBox` with one child
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.split[`split`] | `SplitProps(ctx), SplitPanes(ctx) -> Elem(ctx)` | `NSSplitView` with a draggable divider
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.panes[`panes`] | `PanesProps(ctx), Elem(ctx) -> Elem(ctx)` | a sidebar and an inspector beside the window's content, in an `NSSplitViewController`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.scroll[`scroll`] | `ScrollProps, Elem(ctx) -> Elem(ctx)` | `NSScrollView` around a stack
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.list[`list`] | `ListProps(ctx), Elem(ctx) -> Elem(ctx)` | view-based `NSTableView`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/SignalsUi/#SignalsUi.table_list[`table_list`] | `ListProps(ctx), TableRows(In(ctx, ListState(k)), st, k, v), ListView(In(ctx, ListState(k)), q, k, v, s), (key, row -> TableRow(...)) -> Elem(ctx)` | a `list` of a table's rows that draws only those near the visible ones (`SignalsUi` only; in TEA use `TeaUi.list`, `TeaUi.paged_list`, or a `Tea.island_store` island)
+| https://lukewilliamboswell.github.io/roc-native-macos/api/SignalsUi/#SignalsUi.ordered_list[`ordered_list`] | `OrderedListProps(ctx), OrderedRows(In(ctx, ListState(k)), st, k, v), OrderedListView(In(ctx, ListState(k)), q, k, v), (key, row -> TableRow(...)) -> Elem(ctx)` | a `table_list` of rows in the order that the user gives them (`SignalsUi` only; in TEA embed via `Tea.island_store` or use `TeaUi.list` with `gestures`)
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.paged_list[`paged_list`] | `ListProps(ctx), PageSource(ctx, q, item), (RowRef(ctx, item) -> TableRow(Row(ctx, item))) -> Elem(ctx)` | a `list` of the rows of a collection the page doesn't hold, such as a worker's database
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.outline[`outline`] | `OutlineProps(ctx), Elem(ctx) -> Elem(ctx)` | a tree or tree table with native disclosure controls
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.outline_row[`outline_row`] | `OutlineRowProps(ctx), List(Elem(ctx)) -> Elem(ctx)` | one visible tree entry, with its depth and disclosure state
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.row[`row`] | `RowProps(ctx), List(Elem(ctx)) -> Elem(ctx)` | one table row of a `list`, its children leading to trailing
+| https://lukewilliamboswell.github.io/roc-native-macos/api/SignalsUi/#SignalsUi.table_row[`table_row`] | `TableRowProps(ctx), List(Elem(ctx)) -> TableRow(ctx)` | one row of a `table_list` or an `ordered_list`, whose list says whether it is selected
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.text[`text`], https://lukewilliamboswell.github.io/roc-native-macos/api/SignalsUi/#SignalsUi.text_s[`text_s`] | `Signal(ctx, Str), TextProps -> Elem(ctx)` | `NSTextField` label
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.editable_text[`editable_text`] | `Signal(ctx, Str), EditableTextProps(ctx) -> Elem(ctx)` | a label with a native text editor for changing its value in place
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.status_text[`status_text`] | `Signal(ctx, Str), StatusTextProps -> Elem(ctx)` | static text with optional VoiceOver announcements
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.announce[`announce`] | `Signal(ctx, AnnouncementEvent) -> Elem(ctx)` | speaks without taking space or receiving focus
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.button[`button`] | `Signal(ctx, Str), ButtonProps(ctx) -> Elem(ctx)` | `NSButton`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.link[`link`] | `Signal(ctx, Str), LinkProps(ctx) -> Elem(ctx)` | borderless `NSButton` in the system link colour or a xref:#tints[tint]
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.submit_button[`submit_button`] | `Signal(ctx, Str), SubmitProps(ctx) -> Elem(ctx)` | the window's default button; submits its `form`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.text_field[`text_field`] | `Signal(ctx, Str), TextFieldProps(ctx) -> Elem(ctx)` | editable `NSTextField` showing the value
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.caret_field[`caret_field`] | `Signal(ctx, TextState), CaretFieldProps(ctx) -> Elem(ctx)` | editable `NSTextField` whose text and selection the app controls
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.secure_field[`secure_field`] | `Signal(ctx, Str), SecureFieldProps(ctx) -> Elem(ctx)` | `NSSecureTextField` that shows bullets
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.search_field[`search_field`] | `Signal(ctx, Str), SearchFieldProps(ctx) -> Elem(ctx)` | `NSSearchField` with a search icon and a clear button
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.token_field[`token_field`] | `Signal(ctx, List(Str)), TokenFieldProps(ctx) -> Elem(ctx)` | `NSTokenField` for an ordered list of tags or names
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.combo_box[`combo_box`] | `Signal(ctx, Str), ComboBoxProps(ctx) -> Elem(ctx)` | `NSComboBox` that offers suggestions and accepts free text
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.text_area[`text_area`] | `Signal(ctx, Str), TextAreaProps(ctx) -> Elem(ctx)` | `NSTextView` in an `NSScrollView`. Each edit hands the app the whole text
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.checkbox[`checkbox`] | `Signal(ctx, Str), CheckboxProps(ctx) -> Elem(ctx)` | checkbox `NSButton`, titled by the subject
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.toggle_switch[`toggle_switch`] | `Signal(ctx, Str), ToggleSwitchProps(ctx) -> Elem(ctx)` | native switch with an accessible name
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.aggregate_checkbox[`aggregate_checkbox`] | `Signal(ctx, Str), AggregateCheckboxProps(ctx) -> Elem(ctx)` | titled checkbox with a mixed state
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.check_state[`check_state`] | `List(Bool) -> CheckState` | aggregate state for a list of Boolean values
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.disclosure[`disclosure`] | `DisclosureProps(ctx), (() -> Elem(ctx)) -> Elem(ctx)` | disclosure triangle beside title text
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.slider[`slider`] | `Signal(ctx, I64), SliderProps(ctx) -> Elem(ctx)` | `NSSlider`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.stepper[`stepper`] | `Signal(ctx, I64), StepperProps(ctx) -> Elem(ctx)` | two arrows in an `NSStepper`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.level_indicator[`level_indicator`] | `Signal(ctx, I64), LevelIndicatorProps(ctx) -> Elem(ctx)` | capacity, rating or relevancy in an `NSLevelIndicator`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.date_picker[`date_picker`] | `Signal(ctx, GregorianDate), DatePickerProps(ctx) -> Elem(ctx)` | `NSDatePicker` for a calendar date
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.time_picker[`time_picker`] | `Signal(ctx, ClockTime), TimePickerProps(ctx) -> Elem(ctx)` | `NSDatePicker` for a time of day
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.color_well[`color_well`] | `Signal(ctx, U32), ColorWellProps(ctx) -> Elem(ctx)` | `NSColorWell`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.dropdown[`dropdown`] | `Signal(ctx, Str), ChoiceProps(ctx) -> Elem(ctx)` | `NSPopUpButton` showing the selection
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.segmented[`segmented`] | `Signal(ctx, Str), SegmentedProps(ctx) -> Elem(ctx)` | `NSSegmentedControl` showing the selection
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.radio_group[`radio_group`] | `Signal(ctx, Str), RadioGroupProps(ctx) -> Elem(ctx)` | one radio button per choice
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.tabs[`tabs`] | `Signal(ctx, Str), TabsProps(ctx) -> Elem(ctx)` | a centred segmented control above a `Signals.switch` of pages (in TEA, renders the active tab's view)
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.image[`image`], https://lukewilliamboswell.github.io/roc-native-macos/api/SignalsUi/#SignalsUi.image_s[`image_s`] | `Str, ImageProps -> Elem(ctx)` | `NSImageView` of an SF Symbol (`"star.fill"`)
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.asset_image[`asset_image`], https://lukewilliamboswell.github.io/roc-native-macos/api/SignalsUi/#SignalsUi.asset_image_s[`asset_image_s`] | `Signal(ctx, Str), AssetImageProps -> Elem(ctx)` | an image from the app's `assets/` (`"logo.png"`), drawn to its frame; see xref:files.adoc#assets[Ship assets and an icon with an app]
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.file_image[`file_image`] | `Signal(ctx, [NoFile, Show(File)]), FileImageProps(ctx) -> Elem(ctx)` | the picture in a file that the user gave or a job made; see xref:files.adoc#show-a-picture[Show a picture that the user gave]
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.progress_bar[`progress_bar`] | `Signal(ctx, Progress), ProgressBarProps(ctx) -> Elem(ctx)` | native bar with a filled fraction or an animated stripe
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.progress_spinner[`progress_spinner`] | `Signal(ctx, Progress), ProgressSpinnerProps(ctx) -> Elem(ctx)` | native spinner or filling ring
 | `menu_bar` | `MenuBarProps(ctx), List(Elem(ctx)) -> Elem(ctx)` | system menu bar declaration
 | `menu` | `Signal(ctx, Str), List(Elem(ctx)) -> Elem(ctx)` | `NSMenu`
 | `menu_action` | `Command(ctx) -> Elem(ctx)` | `NSMenuItem`
@@ -140,28 +165,28 @@ Follow a builder's name to its exact Roc type in the API reference.
 | `toolbar_flexible_space` | `() -> Elem(ctx)` | flexible toolbar gap
 | `toolbar_toggle_sidebar`, `toolbar_toggle_inspector` | `() -> Elem(ctx)` | AppKit's button that shows and hides the pane
 | `toolbar_sidebar_separator`, `toolbar_inspector_separator` | `() -> Elem(ctx)` | separator that follows the pane's edge
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.shortcut[`shortcut`] | `List(Engine.Chord), ShortcutProps(ctx) -> Elem(ctx)` | none: a document key handler
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.shortcut[`shortcut`] | `List(Look.Chord), ShortcutProps(ctx) -> Elem(ctx)` | none: a document key handler
 | `edit_command` | `EditCommand, EditCommandProps(ctx) -> Elem(ctx)` | none: answers an item of the Edit menu
 | `paste_files` | `PasteFilesProps(ctx) -> Elem(ctx)` | none: takes the files of *Edit > Paste*, with `folders: Take` the folders and with `pictures: Take` the pictures
 | `paste_text` | `PasteTextProps(ctx) -> Elem(ctx)` | none: takes the text of *Edit > Paste* when no editable text has the focus. It needs no grant
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.command_key[`command_key`] | `Str -> Engine.Chord` | the chord of Command and a key
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.plain_key[`plain_key`] | `Str -> Engine.Chord` | a key with no modifiers, such as `"Escape"`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.file_button[`file_button`] | `Signal(ctx, Str), FileButtonProps(ctx) -> Elem(ctx)` | `NSButton` opening an `NSOpenPanel`, as in xref:files.adoc#work-with-files[Checksum]. For a menu command or a key, xref:files.adoc#open-files-from-a-command[use `Files.pick_files`]. Requires xref:services.adoc#grants[`Grants.files`]
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.drop_zone[`drop_zone`] | `DropZoneProps(ctx), Elem(ctx) -> Elem(ctx)` | a dashed drop target around one child, highlighted when files are over it. It also takes files that another app writes only after the drop, and with `folders: Take` xref:files.adoc#read-a-folder[folders]. Requires xref:services.adoc#grants[`Grants.files`]. See xref:files.adoc#work-with-files[Work with files]
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.drag_source[`drag_source`] | `DragSourceProps(ctx), Elem(ctx) -> Elem(ctx)` | lets the user drag its child out of the app as a file. Requires xref:services.adoc#grants[`Grants.files`]. See xref:files.adoc#drag-files-out[Let the user drag a file out]
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.hover[`hover`] | `HoverProps(ctx), Elem(ctx) -> Elem(ctx)` | none: its child's own view, which hears the pointer enter and leave
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.popover[`popover`] | `PopoverProps(ctx), Elem(ctx) -> Elem(ctx)` | shows a native popover beside the anchor
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.tooltip[`tooltip`] | `Signal(ctx, Str), Elem(ctx) -> Elem(ctx)` | adds help to the child’s existing view
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.surface[`surface`] | `Signal(ctx, List(Mark)), SurfaceProps(ctx) -> Elem(ctx)` | one native view drawing a scene of shapes. Display-paced surfaces and those with shaders use Metal when available and enabled, with Core Graphics as the fallback. See xref:ui.adoc#drawing[Drawing]
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.overlay[`overlay`] | `OverlayProps, Elem(ctx), Elem(ctx) -> Elem(ctx)` | a background (a `surface`, say) with a foreground of native views over it
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.divider[`divider`] | `() -> Elem(ctx)` | `NSBox` separator
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.spacer[`spacer`] | `() -> Elem(ctx)` | empty space that grows; spacers in one stack share it equally
-| https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.empty[`empty`] | `() -> Elem(ctx)` | takes no room in a stack. `box, group_box, overlay`, and `hover` skip it.
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.command_key[`command_key`] | `Str -> Look.Chord` | the chord of Command and a key
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.plain_key[`plain_key`] | `Str -> Look.Chord` | a key with no modifiers, such as `"Escape"`
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.file_button[`file_button`] | `Signal(ctx, Str), FileButtonProps(ctx) -> Elem(ctx)` | `NSButton` opening an `NSOpenPanel`, as in xref:files.adoc#work-with-files[Checksum]. For a menu command or a key, xref:files.adoc#open-files-from-a-command[use `Files.pick_files`]. Requires xref:services.adoc#grants[`Grants.files`]
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.drop_zone[`drop_zone`] | `DropZoneProps(ctx), Elem(ctx) -> Elem(ctx)` | a dashed drop target around one child, highlighted when files are over it. It also takes files that another app writes only after the drop, and with `folders: Take` xref:files.adoc#read-a-folder[folders]. Requires xref:services.adoc#grants[`Grants.files`]. See xref:files.adoc#work-with-files[Work with files]
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.drag_source[`drag_source`] | `DragSourceProps(ctx), Elem(ctx) -> Elem(ctx)` | lets the user drag its child out of the app as a file. Requires xref:services.adoc#grants[`Grants.files`]. See xref:files.adoc#drag-files-out[Let the user drag a file out]
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.hover[`hover`] | `HoverProps(ctx), Elem(ctx) -> Elem(ctx)` | none: its child's own view, which hears the pointer enter and leave
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.popover[`popover`] | `PopoverProps(ctx), Elem(ctx) -> Elem(ctx)` | shows a native popover beside the anchor
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.tooltip[`tooltip`] | `Signal(ctx, Str), Elem(ctx) -> Elem(ctx)` | adds help to the child’s existing view
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.surface[`surface`] | `Signal(ctx, List(Mark)), SurfaceProps(ctx) -> Elem(ctx)` | one native view drawing a scene of shapes. Display-paced surfaces and those with shaders use Metal when available and enabled, with Core Graphics as the fallback. See xref:ui.adoc#drawing[Drawing]
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.overlay[`overlay`] | `OverlayProps, Elem(ctx), Elem(ctx) -> Elem(ctx)` | a background (a `surface`, say) with a foreground of native views over it
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.divider[`divider`] | `() -> Elem(ctx)` | `NSBox` separator
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.spacer[`spacer`] | `() -> Elem(ctx)` | empty space that grows; spacers in one stack share it equally
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.empty[`empty`] | `() -> Elem(ctx)` | takes no room in a stack. `box, group_box, overlay`, and `hover` skip it.
 |===
 
 A `Ui.Choice` has a `key : Str` and a `label : Str`. The control shows
 the label and gives the handler the key. Use
-https://lukewilliamboswell.github.io/roc-native-macos/api/Ui/#Ui.choices[`Ui.choices`]
+https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.choices[`Ui.choices`]
 to turn a `List(Str)` into a `List(Choice)` when the titles also serve as keys.
 Labels may repeat, and keys must differ, because a pick sends one. Of two
 choices with the same key the control shows the first as selected, and the app
@@ -362,7 +387,7 @@ offer extra context. An empty string clears the help.
 
 The choices, a `range`, a `step`, the thresholds of a level and a `placeholder`
 are signals, so a control can follow what the app has loaded, and it keeps the
-keyboard focus. Put `Engine.const(…)` around a value that never changes. Only the
+keyboard focus. Put `Signals.const(…)` around a value that never changes. Only the
 user sends something:
 
 * A selected key whose choice has left shows no selection. The app keeps the
@@ -393,7 +418,7 @@ above your own content.
 
 [source,roc]
 ----
-Engine.when(busy, || Ui.text("Working", {}), || Ui.empty())
+Signals.when(busy, || Ui.text("Working", {}), || Ui.empty())
 ----
 
 [#props]
@@ -420,24 +445,24 @@ the table gives a different default. Sizes are in points.
 | `GroupBoxProps(ctx)` | `title : Signal(ctx, Str)` (required), `padding : Insets ?? All(12)`, frame
 | `PanesProps(ctx)` | `sidebar : SidePane(ctx) ?? NoPane, inspector : SidePane(ctx) ?? NoPane, remember : [Forget, Remember(Str)] ?? Forget`
 | `SidePane(ctx)` | `NoPane` or `Pane(SidePaneProps(ctx), Elem(ctx))`
-| `SidePaneProps(ctx)` | `opening : PaneState ?? Shown` (`Shown` or `Collapsed`), `width : PaneWidth ?? Standard` (`Standard` or `Between({ min : U32, max : U32 })`), and `background : Signal(ctx, PaneBackground) ?? Engine.const(Standard)` (`Standard` or `Solid(Color)`)
+| `SidePaneProps(ctx)` | `opening : PaneState ?? Shown` (`Shown` or `Collapsed`), `width : PaneWidth ?? Standard` (`Standard` or `Between({ min : U32, max : U32 })`), and `background : Signal(ctx, PaneBackground) ?? Signals.const(Standard)` (`Standard` or `Solid(Color)`)
 | `SplitPanes(ctx)` | `primary : Elem(ctx)` and `secondary : Elem(ctx)` (both required)
-| `SplitProps(ctx)` | `axis : SplitAxis ?? SideBySide, opening_primary : U32 ?? 260, min_primary : U32 ?? 140, min_secondary : U32 ?? 180, divider : SplitDivider ?? Thin, divider_tint : Signal(ctx, Tint) ?? Engine.const(Standard), remember : [Forget, Remember(Str)] ?? Forget, collapsed : Signal(ctx, SplitCollapse) ?? Engine.const(Expanded), on_collapse : [Ignored, Handled(HandlerOf(ctx, SplitCollapse))] ?? Ignored, width : Length ?? Fill, height : Length ?? Fill, focus_name : FocusName(ctx) ?? Unnamed`
+| `SplitProps(ctx)` | `axis : SplitAxis ?? SideBySide, opening_primary : U32 ?? 260, min_primary : U32 ?? 140, min_secondary : U32 ?? 180, divider : SplitDivider ?? Thin, divider_tint : Signal(ctx, Tint) ?? Signals.const(Standard), remember : [Forget, Remember(Str)] ?? Forget, collapsed : Signal(ctx, SplitCollapse) ?? Signals.const(Expanded), on_collapse : [Ignored, Handled(HandlerOf(ctx, SplitCollapse))] ?? Ignored, width : Length ?? Fill, height : Length ?? Fill, focus_name : FocusName(ctx) ?? Unnamed`
 | `ScrollProps` | `axis : ScrollAxis ?? Vertical, opening_width : U32 ?? 320, opening_height : U32 ?? 240, height : Length ?? AtLeast(80), width : Length ?? Fill, spacing : U32 ?? 8, padding : Insets ?? Zero`
 | `Column` | `key : Str` and `heading : Str` (required), `width : ColumnWidth ?? Points(120), min_width : U32 ?? 40, max_width : [Unbounded, AtMost(U32)] ?? Unbounded, align : [Leading, Center, Trailing] ?? Leading, resize : [Resizable, Locked] ?? Resizable, sort : [Unsortable, Sortable] ?? Unsortable`
-| `ListView(ctx, q, k, v, s)` | `query : Signal(ctx, q)` and `plan : (q -> Engine.QueryPlan(k, v, s))` (both required), `initial_rows : U64 ?? 40`
+| `ListView(ctx, q, k, v, s)` | `query : Signal(ctx, q)` and `plan : (q -> Signals.QueryPlan(k, v, s))` (both required), `initial_rows : U64 ?? 40`
 | `OrderedListProps(ctx)`, for `ordered_list` | the fields of `ListProps` without `sort`, `on_sort` and `on_deselect`
 | `OrderedListView(ctx, q, k, v)` | `query : Signal(ctx, q)` and `keep : (q -> (k, v -> Bool))` (both required), `initial_rows : U64 ?? 40`
-| `OrderedRows(ctx, st, k, v)` | `[Rows(Engine.Cell(st, Engine.OrderedTable(k, v))), SelectOne(SelectingOrdered(ctx, st, k, v)), SelectMany(SelectingOrdered(ctx, st, k, v))]`
-| `SelectingOrdered(ctx, st, k, v)` | the fields of `Selecting`, with an `Engine.SelectableOrderedTable(st, k, v)`, and `on_move : [Ignored, Handled(HandlerOf(ctx, Engine.Moved(k)))] ?? Ignored`, which lets the user drag rows
-| `ListProps(ctx)` | `label : Signal(ctx, Str)` (required), `columns : Columns ?? OneColumn, column_order : [Fixed, Reorderable] ?? Fixed, section_headers : SectionHeaders ?? Auto, sort : Signal(ctx, ColumnSort) ?? Engine.const(Unsorted), on_sort : [Ignored, Handled(HandlerOf(ctx, ColumnSort))] ?? Ignored, filter : Signal(ctx, Str) ?? Engine.const(""), remember : [Forget, Remember(Str)] ?? Forget, style : ListStyle ?? Inset, stripes : [Plain, Striped] ?? Plain, grid : GridLines ?? {}, min_row_height : U32 ?? 16, tint : Tint ?? Standard, selection_shape : SelectionShape ?? Automatic, border : AreaBorder ?? Bezel, background : Color ?? ControlBackground, opening_height : U32 ?? 320, height : Length ?? AtLeast(120), width : Length ?? FillAtLeast(240), focus_name : FocusName(ctx) ?? Unnamed, on_deselect : [Ignored, Handled(Handler(ctx))] ?? Ignored`
+| `OrderedRows(ctx, st, k, v)` | `[Rows(Signals.Cell(st, Signals.OrderedTable(k, v))), SelectOne(SelectingOrdered(ctx, st, k, v)), SelectMany(SelectingOrdered(ctx, st, k, v))]`
+| `SelectingOrdered(ctx, st, k, v)` | the fields of `Selecting`, with a `Signals.SelectableOrderedTable(st, k, v)`, and `on_move : [Ignored, Handled(HandlerOf(ctx, Signals.Moved(k)))] ?? Ignored`, which lets the user drag rows
+| `ListProps(ctx)` | `label : Signal(ctx, Str)` (required), `columns : Columns ?? OneColumn, column_order : [Fixed, Reorderable] ?? Fixed, section_headers : SectionHeaders ?? Auto, sort : Signal(ctx, ColumnSort) ?? Signals.const(Unsorted), on_sort : [Ignored, Handled(HandlerOf(ctx, ColumnSort))] ?? Ignored, filter : Signal(ctx, Str) ?? Signals.const(""), remember : [Forget, Remember(Str)] ?? Forget, style : ListStyle ?? Inset, stripes : [Plain, Striped] ?? Plain, grid : GridLines ?? {}, min_row_height : U32 ?? 16, tint : Tint ?? Standard, selection_shape : SelectionShape ?? Automatic, border : AreaBorder ?? Bezel, background : Color ?? ControlBackground, opening_height : U32 ?? 320, height : Length ?? AtLeast(120), width : Length ?? FillAtLeast(240), focus_name : FocusName(ctx) ?? Unnamed, on_deselect : [Ignored, Handled(Handler(ctx))] ?? Ignored`
 | `FocusName(ctx)` | `[Unnamed, Named(Signal(ctx, Str))]`
-| `TableRows(ctx, st, k, v)` | `[Rows(Engine.Cell(st, Engine.Table(k, v))), SelectOne(Selecting(ctx, st, k, v)), SelectMany(Selecting(ctx, st, k, v))]`
-| `Selecting(ctx, st, k, v)` | `table : Engine.SelectableTable(st, k, v)` (required), `on_change : [Ignored, Handled(HandlerOf(ctx, Engine.Chosen(k)))] ?? Ignored, on_activate : [Ignored, Handled(HandlerOf(ctx, k))] ?? Ignored, menu : (Signal(ctx, List(k)) -> List(Elem(ctx)))`, without items by default
-| `TableRowProps(ctx)` | `kind : Signal(ctx, RowKind) ?? Engine.const(Item), spacing : U32 ?? 8, padding : Insets ?? Zero, align : VerticalAlign ?? Center`
-| `PageSource(ctx, q, item)` | `page : Signal(ctx, ListPage(q, item))`, `key : item -> Str`, which no two rows of a page share, and `on_window : HandlerOf(ctx, Engine.Window)` (all required), `selection : [Unselectable, SelectOne(PageSelecting(ctx, q, item)), SelectMany(PageSelecting(ctx, q, item))] ?? Unselectable`
+| `TableRows(ctx, st, k, v)` | `[Rows(Signals.Cell(st, Signals.Table(k, v))), SelectOne(Selecting(ctx, st, k, v)), SelectMany(Selecting(ctx, st, k, v))]`
+| `Selecting(ctx, st, k, v)` | `table : Signals.SelectableTable(st, k, v)` (required), `on_change : [Ignored, Handled(HandlerOf(ctx, Signals.Chosen(k)))] ?? Ignored, on_activate : [Ignored, Handled(HandlerOf(ctx, k))] ?? Ignored, menu : (Signal(ctx, List(k)) -> List(Elem(ctx)))`, without items by default
+| `TableRowProps(ctx)` | `kind : Signal(ctx, RowKind) ?? Signals.const(Item), spacing : U32 ?? 8, padding : Insets ?? Zero, align : VerticalAlign ?? Center`
+| `PageSource(ctx, q, item)` | `page : Signal(ctx, ListPage(q, item))`, `key : item -> Str`, which no two rows of a page share, and `on_window : HandlerOf(ctx, Look.Window)` (all required), `selection : [Unselectable, SelectOne(PageSelecting(ctx, q, item)), SelectMany(PageSelecting(ctx, q, item))] ?? Unselectable`
 | `ListPage(q, item)` | `{ question : q, version : U64, total : U64, start : U64, rows : List(item) }`, one answer about a long list
-| `PageSelecting(ctx, q, item)`, for `paged_list` | `chosen : Signal(ctx, RowSet(q))`, `line : item -> RowSet.Line` and `on_gesture : HandlerOf(ctx, RowSet.Gesture(q))` (all required), `menu : (Signal(Engine.In(ctx, PageMenu), RowSet.Rows) -> List(Elem(Engine.In(ctx, PageMenu))))`, without items by default, and `drag_out : [Fixed, DragOut({ name, on_drop })] ?? Fixed`, which lets the user xref:files.adoc#drag-files-out[drag the rows out of the app]
+| `PageSelecting(ctx, q, item)`, for `paged_list` | `chosen : Signal(ctx, RowSet(q))`, `line : item -> RowSet.Line` and `on_gesture : HandlerOf(ctx, RowSet.Gesture(q))` (all required), `menu : (Signal(Signals.In(ctx, PageMenu), RowSet.Rows) -> List(Elem(Signals.In(ctx, PageMenu))))`, without items by default, and `drag_out : [Fixed, DragOut({ name, on_drop })] ?? Fixed`, which lets the user xref:files.adoc#drag-files-out[drag the rows out of the app]
 | `AreaBorder` | `[Bezel, NoBorder]`
 | `ColumnWidth` | `[Points(U32), Fill]`
 | `GridLines` | `rows : [NoLine, Solid, Dashed] ?? NoLine, columns : [NoLine, Solid] ?? NoLine, tint : Tint ?? Standard`
@@ -449,19 +474,19 @@ the table gives a different default. Sizes are in points.
 | `DiscloseRequest` | `[Expand, Collapse]`
 | `OutlineProps(ctx)` | `label : Signal(ctx, Str)` (required), `columns : Columns ?? OneColumn, style : ListStyle ?? Automatic, stripes : [Plain, Striped] ?? Plain, grid : GridLines ?? {}, min_row_height : U32 ?? 16, tint : Tint ?? Standard, selection_shape : SelectionShape ?? Automatic, border : AreaBorder ?? Bezel, background : Color ?? ControlBackground, on_deselect : [Ignored, Handled(Handler(ctx))] ?? Ignored, opening_height : U32 ?? 320, height : Length ?? AtLeast(120), width : Length ?? FillAtLeast(240)`
 | `OutlineRowProps(ctx)` | `depth : Signal(ctx, U32)`, `disclosure : Signal(ctx, Disclosure)`, `on_disclose : HandlerOf(ctx, DiscloseRequest)`, `selected : Signal(ctx, RowSelection)` and `on_select : Handler(ctx)` (all required), `on_activate : [Ignored, Handled(Handler(ctx))] ?? Ignored`
-| `RowProps(ctx)` | `kind : Signal(ctx, RowKind) ?? Engine.const(Item)`, `selected : Signal(ctx, RowSelection)` and `on_select : Handler(ctx)` (both required), `on_activate : [Ignored, Handled(Handler(ctx))] ?? Ignored`, `spacing : U32 ?? 8, padding : Insets ?? Zero, align : VerticalAlign ?? Center`
-| `FontProps(ctx)` | `design : Signal(ctx, Design) ?? Engine.const(Inherited)`
+| `RowProps(ctx)` | `kind : Signal(ctx, RowKind) ?? Signals.const(Item)`, `selected : Signal(ctx, RowSelection)` and `on_select : Handler(ctx)` (both required), `on_activate : [Ignored, Handled(Handler(ctx))] ?? Ignored`, `spacing : U32 ?? 8, padding : Insets ?? Zero, align : VerticalAlign ?? Center`
+| `FontProps(ctx)` | `design : Signal(ctx, Design) ?? Signals.const(Inherited)`
 | `EditingMode` | `[Editable, Locked]`
-| `EditableTextProps(ctx)` | `on_commit : HandlerOf(ctx, Str)` (required), `editing : Signal(ctx, EditingMode) ?? Engine.const(Editable), style : TextStyle ?? Body, color : Signal(ctx, Color) ?? Engine.const(Label), background : Color ?? TextBackground, tint : Tint ?? Standard, substitutions : Substitutions ?? Automatic, design : Design ?? Inherited, digits : Digits ?? Standard, overflow : TextOverflow ?? TruncateTail, align : TextAlign ?? Natural, width : Length ?? Fill, squeeze : Squeeze ?? Standard`
+| `EditableTextProps(ctx)` | `on_commit : HandlerOf(ctx, Str)` (required), `editing : Signal(ctx, EditingMode) ?? Signals.const(Editable), style : TextStyle ?? Body, color : Signal(ctx, Color) ?? Signals.const(Label), background : Color ?? TextBackground, tint : Tint ?? Standard, substitutions : Substitutions ?? Automatic, design : Design ?? Inherited, digits : Digits ?? Standard, overflow : TextOverflow ?? TruncateTail, align : TextAlign ?? Natural, width : Length ?? Fill, squeeze : Squeeze ?? Standard`
 | `TextProps` | `style : TextStyle ?? Body, size : FontSize ?? Standard, weight : Weight ?? Standard, design : Design ?? Inherited, digits : Digits ?? Standard, font : TextFont ?? SystemFont, color : Color ?? Label, overflow : TextOverflow ?? TruncateTail, align : TextAlign ?? Natural`, frame
-| `ButtonProps(ctx)` | `on_press : HandlerOf(ctx, Engine.Click)` (required), `enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True), bezel : Bezel ?? Push, role : ButtonRole ?? Normal, tint : Tint ?? Standard, icon : Icon ?? NoIcon, title_display : TitleDisplay ?? Visible, size : ControlSize ?? Regular`, frame, `focus_name : FocusName(ctx) ?? Unnamed`
-| `LinkProps(ctx)` | `on_press : HandlerOf(ctx, Engine.Click)` (required), `enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True), tint : Tint ?? Standard, size : ControlSize ?? Regular, width : Length ?? Auto, squeeze : Squeeze ?? Standard, focus_name : FocusName(ctx) ?? Unnamed`
+| `ButtonProps(ctx)` | `on_press : HandlerOf(ctx, Look.Click)` (required), `enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), bezel : Bezel ?? Push, role : ButtonRole ?? Normal, tint : Tint ?? Standard, icon : Icon ?? NoIcon, title_display : TitleDisplay ?? Visible, size : ControlSize ?? Regular`, frame, `focus_name : FocusName(ctx) ?? Unnamed`
+| `LinkProps(ctx)` | `on_press : HandlerOf(ctx, Look.Click)` (required), `enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), tint : Tint ?? Standard, size : ControlSize ?? Regular, width : Length ?? Auto, squeeze : Squeeze ?? Standard, focus_name : FocusName(ctx) ?? Unnamed`
 | `SubmitProps(ctx)` | as `ButtonProps` without `on_press` and `role` (it is always the default button)
 | Label placement | `label_placement : LabelPlacement ?? Hidden` on text, caret, secure and search fields, combo boxes, text areas, sliders, steppers, level indicators, switches, colour wells, date and time pickers, dropdowns, segmented controls, radio groups, progress bars and spinners
 | `TextFieldProps(ctx)` | `label : Signal(ctx, Str)` (required), `on_input : Handler(ctx)` (required), `placeholder : Signal(ctx, Str) ?? "", enabled, bezel : [Square, Rounded] ?? Square, border : FieldBorder ?? Bezel, tint : Tint ?? Standard, substitutions : Substitutions ?? Automatic, size : ControlSize ?? Regular, width : Length ?? AtLeast(220), height, squeeze, focus_name : FocusName(ctx) ?? Unnamed`
 | `CaretFieldProps(ctx)` | `label : Signal(ctx, Str)`, `on_edit : HandlerOf(ctx, TextState)` and `on_select : HandlerOf(ctx, TextRange)` are required. The optional props are the same as on `TextFieldProps(ctx)`.
 | `SecureFieldProps(ctx), SearchFieldProps(ctx)` | `label : Signal(ctx, Str)` and `on_input : Handler(ctx)` (required), `placeholder : Signal(ctx, Str) ?? "", border : FieldBorder ?? Bezel, tint : Tint ?? Standard, enabled, size : ControlSize ?? Regular, width : Length ?? AtLeast(220), squeeze : Squeeze ?? Standard, focus_name : FocusName(ctx) ?? Unnamed`. `SearchFieldProps` also has `substitutions : Substitutions ?? Automatic`
-| `TokenFieldProps(ctx)` | Required `label : Signal(ctx, Str)` and `on_change : HandlerOf(ctx, List(Str))`. Defaults to `completions: NoCompletions`, `style: Standard`, `border: Bezel`, `tint: Standard`, `substitutions: Automatic`, `placeholder : Signal(ctx, Str) ?? ""`, `enabled: Engine.const(Bool.True)`, `size: Regular`, `width: FillAtLeast(220)`, `squeeze: Standard`, `focus_name: Unnamed` and `label_placement: Hidden`.
+| `TokenFieldProps(ctx)` | Required `label : Signal(ctx, Str)` and `on_change : HandlerOf(ctx, List(Str))`. Defaults to `completions: NoCompletions`, `style: Standard`, `border: Bezel`, `tint: Standard`, `substitutions: Automatic`, `placeholder : Signal(ctx, Str) ?? ""`, `enabled: Signals.const(Bool.True)`, `size: Regular`, `width: FillAtLeast(220)`, `squeeze: Standard`, `focus_name: Unnamed` and `label_placement: Hidden`.
 | `TokenCompletions(ctx)` | For `completions: Completing({ matches, on_typing })`, provide `matches : Signal(ctx, List(Str))` in best-first order and `on_typing : Handler(ctx)` to receive the draft text.
 | `ComboBoxProps(ctx)` | The same props as `SearchFieldProps` and a required `suggestions : Signal(ctx, List(Str))`
 | `TextAreaProps(ctx)` | `label : Signal(ctx, Str)` (required), `on_input : Handler(ctx)` (required), `enabled, design : Design ?? Inherited, digits : Digits ?? Standard, color : Color ?? Label, size : ControlSize ?? Regular, border : AreaBorder ?? Bezel, background : Color ?? TextBackground, tint : Tint ?? Standard, substitutions : Substitutions ?? Automatic, width : Length ?? FillAtLeast(220), height : Length ?? AtLeast(96), focus_name : FocusName(ctx) ?? Unnamed`
@@ -471,11 +496,11 @@ the table gives a different default. Sizes are in points.
 | `AggregateCheckboxProps(ctx)` | Required `state : Signal(ctx, CheckState)` and `on_change : HandlerOf(ctx, Bool)`. Defaults to `enabled: true, size: Regular, tint: Standard`.
 | `DisclosureProps(ctx)` | `title : Signal(ctx, Str), expanded : Signal(ctx, Bool)` and `on_toggle : HandlerOf(ctx, Bool)` (required), `enabled, spacing : U32 ?? 8, size, tint : Tint ?? Standard, width, focus_name : FocusName(ctx) ?? Unnamed`
 | `SliderProps(ctx)` | `label : Signal(ctx, Str)` (required), `range : Signal(ctx, { min : I64, max : I64 })` and `on_input : HandlerOf(ctx, I64)` (required), `value_of, spoken : Signal(ctx, Str) ?? "", ticks : SliderTicks ?? NoTicks, enabled, size, tint : Tint ?? Standard, width : Length ?? AtLeast(220), squeeze, focus_name : FocusName(ctx) ?? Unnamed`
-| `StepperProps(ctx)` | Required `label : Signal(ctx, Str), range : Signal(ctx, { min : I64, max : I64 }), on_change : HandlerOf(ctx, I64)`. Defaults to `step : Signal(ctx, I64) ?? Engine.const(1), ends: Stops, enabled: true, size: Regular`.
-| `LevelIndicatorProps(ctx)` | Required `label : Signal(ctx, Str), range : Signal(ctx, { min : I64, max : I64 })`. Defaults to `style: ContinuousCapacity, warning, critical : Signal(ctx, LevelThreshold) ?? Engine.const(NoThreshold), on_change: Ignored, enabled: true, size: Regular, tint: Standard, width: Auto`.
-| `DatePickerProps(ctx)` | `label : Signal(ctx, Str)` and `on_change : HandlerOf(ctx, GregorianDate)` (required), `min, max : Signal(ctx, DateLimit) ?? Engine.const(NoLimit), style : DatePickerStyle ?? FieldAndStepper, border : FieldBorder ?? Bezel, enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True), size : ControlSize ?? Regular`
-| `TimePickerProps(ctx)` | `label : Signal(ctx, Str)` and `on_change : HandlerOf(ctx, ClockTime)` (required), `precision : [Minutes, Seconds] ?? Minutes, style : [FieldAndStepper, Field, Clock] ?? FieldAndStepper, border : FieldBorder ?? Bezel, enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True), size : ControlSize ?? Regular`
-| `ColorWellProps(ctx)` | `label : Signal(ctx, Str)` and `on_change : HandlerOf(ctx, U32)` (required), `style : ColorWellStyle ?? Standard, enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True), size : ControlSize ?? Regular`
+| `StepperProps(ctx)` | Required `label : Signal(ctx, Str), range : Signal(ctx, { min : I64, max : I64 }), on_change : HandlerOf(ctx, I64)`. Defaults to `step : Signal(ctx, I64) ?? Signals.const(1), ends: Stops, enabled: true, size: Regular`.
+| `LevelIndicatorProps(ctx)` | Required `label : Signal(ctx, Str), range : Signal(ctx, { min : I64, max : I64 })`. Defaults to `style: ContinuousCapacity, warning, critical : Signal(ctx, LevelThreshold) ?? Signals.const(NoThreshold), on_change: Ignored, enabled: true, size: Regular, tint: Standard, width: Auto`.
+| `DatePickerProps(ctx)` | `label : Signal(ctx, Str)` and `on_change : HandlerOf(ctx, GregorianDate)` (required), `min, max : Signal(ctx, DateLimit) ?? Signals.const(NoLimit), style : DatePickerStyle ?? FieldAndStepper, border : FieldBorder ?? Bezel, enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), size : ControlSize ?? Regular`
+| `TimePickerProps(ctx)` | `label : Signal(ctx, Str)` and `on_change : HandlerOf(ctx, ClockTime)` (required), `precision : [Minutes, Seconds] ?? Minutes, style : [FieldAndStepper, Field, Clock] ?? FieldAndStepper, border : FieldBorder ?? Bezel, enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), size : ControlSize ?? Regular`
+| `ColorWellProps(ctx)` | `label : Signal(ctx, Str)` and `on_change : HandlerOf(ctx, U32)` (required), `style : ColorWellStyle ?? Standard, enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), size : ControlSize ?? Regular`
 | `Choice` | `{ key : Str, label : Str }`
 | `ChoiceProps(ctx)` | `label : Signal(ctx, Str)` (required), `choices : Signal(ctx, List(Choice))` and `on_change : Handler(ctx)` (required), `enabled, bezel : Bezel ?? Push, tint : Tint ?? Standard, size, width, squeeze, focus_name : FocusName(ctx) ?? Unnamed`
 | `SegmentedProps(ctx)` | as `ChoiceProps`, without `bezel`
@@ -491,22 +516,22 @@ the table gives a different default. Sizes are in points.
 | `ToolbarMenuProps(ctx)` | `key : Str` and `items : List(Elem(ctx))` (required), `icon : Icon ?? NoIcon`, `enabled : Signal(ctx, Bool)` (defaults to true)
 | `ToolbarSearchProps(ctx)` | `label : Signal(ctx, Str)` and `on_input : Handler(ctx)` (required), `on_submit : [Ignored, Handled(Handler(ctx))] ?? Ignored`, `placeholder : Signal(ctx, Str) ?? "Search"`
 | `MenuBarProps(ctx)` | `application`, `file`, `edit`, `view`, `window`, `help` each default to an empty `List(Elem(ctx))`
-| `Command(ctx)` | `title : Signal(ctx, Str), on_run : Handler(ctx)`, `key : KeyEquivalent ?? NoKey, icon : Icon ?? NoIcon, enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True)`
-| `MenuToggleProps(ctx)` | `checked : Signal(ctx, Bool), on_toggle : HandlerOf(ctx, Bool)`, `key : KeyEquivalent ?? NoKey, enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True)`
-| `MenuButtonProps(ctx)` | `items : List(Elem(ctx))` (required), `enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True), bezel : Bezel ?? Push, tint : Tint ?? Standard, icon : Icon ?? NoIcon, title_display : TitleDisplay ?? Visible, size : ControlSize ?? Regular, width : Length ?? Auto, squeeze : Squeeze ?? Standard, focus_name : FocusName(ctx) ?? Unnamed`
-| `EditCommandProps(ctx)` | `on_run : Handler(ctx)` (required), `enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True), title : EditTitle(ctx) ?? StandardTitle`
+| `Command(ctx)` | `title : Signal(ctx, Str), on_run : Handler(ctx)`, `key : KeyEquivalent ?? NoKey, icon : Icon ?? NoIcon, enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True)`
+| `MenuToggleProps(ctx)` | `checked : Signal(ctx, Bool), on_toggle : HandlerOf(ctx, Bool)`, `key : KeyEquivalent ?? NoKey, enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True)`
+| `MenuButtonProps(ctx)` | `items : List(Elem(ctx))` (required), `enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), bezel : Bezel ?? Push, tint : Tint ?? Standard, icon : Icon ?? NoIcon, title_display : TitleDisplay ?? Visible, size : ControlSize ?? Regular, width : Length ?? Auto, squeeze : Squeeze ?? Standard, focus_name : FocusName(ctx) ?? Unnamed`
+| `EditCommandProps(ctx)` | `on_run : Handler(ctx)` (required), `enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), title : EditTitle(ctx) ?? StandardTitle`
 | `EditCommand` | `[Undo, Redo, Cut, Copy, Delete]`
-| `PasteFilesProps(ctx)` | `on_files : Engine.FilesHandler(ctx)` (required), `folders : [Refuse, Take] ?? Refuse, pictures : [Skip, Take] ?? Skip`
+| `PasteFilesProps(ctx)` | `on_files : Signals.FilesHandler(ctx)` (required), `folders : [Refuse, Take] ?? Refuse, pictures : [Skip, Take] ?? Skip`
 | `PasteTextProps(ctx)` | `on_text : HandlerOf(ctx, Try(Str, [TooLarge, Unavailable]))` (required)
 | `EditTitle(ctx)` | `[StandardTitle, Titled(Signal(ctx, Str))]`
-| `ShortcutProps(ctx)` | `on_key : HandlerOf(ctx, Engine.Key)` (required)
-| `FileButtonProps(ctx)` | `on_files : Engine.FilesHandler(ctx)` (required), `selection : [SingleFile, MultipleFiles] ?? SingleFile, filters : List(Files.FileFilter) ?? [], bezel, tint, icon, title_display, size, width, squeeze, focus_name : FocusName(ctx) ?? Unnamed`
-| `DropZoneProps(ctx)` | `on_drop : Engine.FilesHandler(ctx)` (required), `folders : [Refuse, Take] ?? Refuse`, `padding : Insets ?? All(16), radius : U32 ?? 10, outline : DropOutline ?? Always, width : Length ?? Fill, height`
+| `ShortcutProps(ctx)` | `on_key : HandlerOf(ctx, Look.Key)` (required)
+| `FileButtonProps(ctx)` | `on_files : Signals.FilesHandler(ctx)` (required), `selection : [SingleFile, MultipleFiles] ?? SingleFile, filters : List(Files.FileFilter) ?? [], bezel, tint, icon, title_display, size, width, squeeze, focus_name : FocusName(ctx) ?? Unnamed`
+| `DropZoneProps(ctx)` | `on_drop : Signals.FilesHandler(ctx)` (required), `folders : [Refuse, Take] ?? Refuse`, `padding : Insets ?? All(16), radius : U32 ?? 10, outline : DropOutline ?? Always, width : Length ?? Fill, height`
 | `PopoverProps(ctx)` | `presentation : Signal(ctx, PopoverPresentation), on_dismiss : HandlerOf(ctx, {}), label : Signal(ctx, Str), content : () -> Elem(ctx)` (required), `edge : PopoverEdge ?? Below, background : PaneBackground ?? Standard`
 | `PopoverPresentation` | `[Presented, Dismissed]`
 | `PopoverEdge` | `[Above, Below, Leading, Trailing]`
 | `HoverProps(ctx)` | `on_hover : HandlerOf(ctx, Bool)` (required); `hover` has no frame of its own, its child's is used
-| `SurfaceProps(ctx)` | `description : GraphicDescription(ctx)` (required), `regions : Signal(ctx, List(Region)) ?? Engine.const([])`, `space : Signal(ctx, Space) ?? Engine.const(Points), background : Signal(ctx, Color) ?? Engine.const(Clear), pacing : Signal(ctx, Pacing) ?? Engine.const(OnDemand), trail : Signal(ctx, Trail) ?? Engine.const(NoTrail), reset : Signal(ctx, U64) ?? Engine.const(0)` (a new value clears the trail), `shader : Signal(ctx, Shader) ?? Engine.const(NoShader)` and `on_shader : [Ignored, Handled(HandlerOf(ctx, ShaderStatus))] ?? Ignored` (xref:ui.adoc#shaders[Shaders]), `on_pointer, on_scroll, on_zoom` and `on_hover` (xref:ui.adoc#drawing[Drawing]), `on_size : [Ignored, Handled(HandlerOf(ctx, Layout.Size))] ?? Ignored` (Size, in the same section), `width : Length ?? Fill, height : Length ?? Fixed(160), squeeze`
+| `SurfaceProps(ctx)` | `description : GraphicDescription(ctx)` (required), `regions : Signal(ctx, List(Region)) ?? Signals.const([])`, `space : Signal(ctx, Space) ?? Signals.const(Points), background : Signal(ctx, Color) ?? Signals.const(Clear), pacing : Signal(ctx, Pacing) ?? Signals.const(OnDemand), trail : Signal(ctx, Trail) ?? Signals.const(NoTrail), reset : Signal(ctx, U64) ?? Signals.const(0)` (a new value clears the trail), `shader : Signal(ctx, Shader) ?? Signals.const(NoShader)` and `on_shader : [Ignored, Handled(HandlerOf(ctx, ShaderStatus))] ?? Ignored` (xref:ui.adoc#shaders[Shaders]), `on_pointer, on_scroll, on_zoom` and `on_hover` (xref:ui.adoc#drawing[Drawing]), `on_size : [Ignored, Handled(HandlerOf(ctx, Layout.Size))] ?? Ignored` (Size, in the same section), `width : Length ?? Fill, height : Length ?? Fixed(160), squeeze`
 | `OverlayProps` | `sized_by : [Background, Foreground] ?? Background, horizontal : HorizontalAlign ?? Fill, vertical : [Top, Center, Bottom, Fill] ?? Bottom, padding : Insets ?? All(16)` (between the background's edges and the foreground), `width : Length ?? Fill, height, squeeze`
 |===
 
@@ -548,8 +573,8 @@ Ui.surface(
         Stroke(Polyline(ps), { color: Green, width: Value(2) }),
     ]),
     {
-        description: Described({ label: Engine.const("Temperature") }),
-        space: Engine.const(Fit({ x: 0, y: 0, width: 320, height: 160 })),
+        description: Described({ label: Signals.const("Temperature") }),
+        space: Signals.const(Fit({ x: 0, y: 0, width: 320, height: 160 })),
     },
 )
 ----
@@ -563,7 +588,7 @@ in a `Ui.overlay`.
 Use `Described({ label, details })` for an informative picture.
 `GraphicDescriptionProps(ctx)` takes a nonempty `label : Signal(ctx, Str)`
 and an optional `details : Signal(ctx, [NoDetails, Details(Str)])`.
-The default is `Engine.const(NoDetails)`. Changing `details` updates the
+The default is `Signals.const(NoDetails)`. Changing `details` updates the
 picture's accessibility help. `NoDetails` clears the description.
 `Decorative` hides the picture from VoiceOver and requires empty `regions`.
 
@@ -618,6 +643,13 @@ a mark. Surfaces that overlap, as in a `Ui.overlay`, move together when they cha
 holds up to three pictures of 4 bytes a pixel, each up to 1.6 times its own size, and one at rest.
 A surface longer than 16,384 pixels, which is 8,192 points on a Retina screen, has no such picture:
 each new view draws all of its marks on the main thread.
+
+`TeaUi.surface_scene : Look.Scene, SurfaceProps(msg) -> Tea.View(msg)` takes a
+pre-encoded `Look.Scene` built once with `Look.scene(marks)` so high-frequency
+viewport (`space`) updates do not re-serialize unchanged marks. In `TeaUi`,
+`TeaUi.list` also accepts `gestures : [StandardSelection, Gestures(ListGestures(msg))]`
+for drag-reordering, multi-selection gestures and row context menus, and both
+`TeaUi.row` and `TeaUi.tile` accept `focus_name : FocusName ?? Unnamed`.
 
 [#surface-input]
 *Pointer, scroll and pinch.* A surface hears the hand through four handlers. Every
@@ -740,7 +772,7 @@ These are rates, so a trail lasts as long at 60 Hz as at 120 Hz:
 [source,roc]
 ----
 # Rings that zoom away and fade by half every 300 ms.
-trail: Engine.const(Trail({ half_life_ms: 300, zoom: 1.4, turn: 0, shift: { x: 0, y: 0 } }))
+trail: Signals.const(Trail({ half_life_ms: 300, zoom: 1.4, turn: 0, shift: { x: 0, y: 0 } }))
 ----
 
 Each frame is drawn in this order:
@@ -813,7 +845,7 @@ zoom =
     \\    return opaque(hsv2rgb(hsv) * pow(0.5, f.dt / p.half_life));
     \\}
 
-shader: Engine.const(Shaders({ warp: Stage(zoom), params: [("push", Value(0.04)), ("half_life", Value(0.4))] }))
+shader: Signals.const(Shaders({ warp: Stage(zoom), params: [("push", Value(0.04)), ("half_life", Value(0.4))] }))
 ----
 
 *A frame* (`Frame f`) gives each pixel:
@@ -880,7 +912,7 @@ hears what the stages are doing, each time it changes:
 
 [source,roc]
 ----
-on_shader: Handled(Engine.handle(|status| [cells.shader.set(status)]))
+on_shader: Handled(Signals.handle(|status| [cells.shader.set(status)]))
 
 Ui.ShaderStatus : [NoShader, Running, Fallback, Failed(List(Ui.ShaderError))]
 Ui.ShaderError : { stage : [Warp, Composite], line : U32, column : U32, message : Str }
@@ -926,7 +958,8 @@ parameter ranges and the layers they draw with Core Graphics.
 === Charts
 
 `Charts` draws an app's own numbers as bars or lines, with axes, names and a legend. `Charts.bars` makes a plain value and
-says what is wrong with the numbers. So does `Charts.lines`. `Charts.view` shows it on a `Ui.surface`:
+says what is wrong with the numbers. So does `Charts.lines`. Show a chart with `Charts.tea_view` in a TEA app or
+`Charts.signals_view` in a Signals app:
 
 [source,roc]
 ----
@@ -937,7 +970,17 @@ chart = |days| Charts.bars({
     series: [{ name: "Visits", values: days.map(|row| row.visits) }],
 }) ?? crash "A week has a number for each day."
 
-Charts.view(week.map(chart), { height: Fixed(220) })
+# Signals
+Charts.signals_view(week.map(chart), { height: Fixed(220) })
+
+# TEA (size and hover live in the model)
+Charts.tea_view(chart(model.week), {
+    size: model.chart_size,
+    hover: model.chart_hover,
+    on_size: ChartResized,
+    on_hover: ChartHovered,
+    height: Fixed(220),
+})
 ----
 
 * `bars` and `lines` answer a `ChartError` for numbers that can't be drawn: `WrongCount` when a series doesn't have one number for each category,
@@ -1014,7 +1057,7 @@ through to what is behind it, so a readout can lie over a whole drawing. `Charts
 Ui.overlay(
     { vertical: Bottom, padding: All(12) },
     visualizer,
-    Engine.when(show_lyrics, || Ui.box({ fill: Adaptive({ light: 0x000000, dark: 0x000000 }) }, Ui.text(line, { overflow: Wrap, align: Center, width: Fill })), || Ui.empty()),
+    Signals.when(show_lyrics, || Ui.box({ fill: Adaptive({ light: 0x000000, dark: 0x000000 }) }, Ui.text(line, { overflow: Wrap, align: Center, width: Fill })), || Ui.empty()),
 )
 ----
 
@@ -1333,7 +1376,7 @@ the stack or grid around it. `blur`, `down` and `across` are held to 100 points.
 *Opacity.* `opacity` fades the box, its shadow and everything in it as one
 picture. It changes nothing else: what is inside still takes clicks and
 keys, and VoiceOver still reads it, at 0 too. Disable a control that can't be used, and use
-`Engine.when` for something that isn't there. A number outside 0 to 1 is held to that
+`Signals.when` for something that isn't there. A number outside 0 to 1 is held to that
 range, and a NaN reads 0.
 
 Use these with restraint. Give one panel in a window a shadow or a gradient, not
@@ -1389,7 +1432,7 @@ control has none either.
 
 Pass `appearance` to `Ui.window` as a signal of `WindowAppearance`.
 The window and its sheets follow changes to the scheme and to a `Solid` background. Each field
-has a default, so `Engine.const({})` keeps the system look.
+has a default, so `Signals.const({})` keeps the system look.
 
 [cols="1,1,3",options="header"]
 |===
@@ -1489,7 +1532,7 @@ belong to that part. A control keeps its height, except that a serif one can
 differ by a point. The innermost `Ui.font` wins, and a text whose
 `design` is not `Inherited` keeps its own. `digits` goes with either.
 Use `Proportional` for the usual font inside another. A constant is
-`{ design: Engine.const(Rounded) }`.
+`{ design: Signals.const(Rounded) }`.
 
 These keep the font of the system:
 
@@ -1557,7 +1600,7 @@ endif::[]
 | Builder | Event | When, and what the handler receives
 
 | `split` (`on_collapse`) | `collapse` | the requested `SplitCollapse` after a user hides or restores a pane
-| `button` (`on_press`) | `click` | an `Engine.Click`
+| `button` (`on_press`) | `click` | a `Look.Click`
 | `text_field, text_area` (`on_input`) | `input` | the whole text on each committed edit
 | `editable_text` (`on_commit`) | `commit` | the full changed text once the edit ends
 | `caret_field` (`on_edit`) | `edit` | the whole text and selection after typing, deleting, pasting, dropping, undoing or committing composed text
@@ -1587,10 +1630,10 @@ endif::[]
 | `form` (`on_submit`) | `submit` | Return in one of its text fields, or a click on its `submit_button`
 | `toolbar_search` (`on_submit: Handled(h)`) | `submit` | Return in the field, with empty text
 | `edit_command` (`on_run`) | `select` | the user chooses the item of the Edit menu or presses its key, with empty text
-| `shortcut` (`on_key`) | `keydown` | the `Engine.Key`; compare its `heard` with a chord to tell several apart
-| `file_button` (`on_files`) | `change` | the chosen files, as `Engine.Received`
-| `drop_zone` (`on_drop`) | `drop` | the dropped files and folders, as `Engine.Received`
-| `paste_files` (`on_files`) | `paste` | the pasted files, folders and pictures, as `Engine.Received`
+| `shortcut` (`on_key`) | `keydown` | the `Look.Key`; compare its `heard` with a chord to tell several apart
+| `file_button` (`on_files`) | `change` | the chosen files, as `Files.Received`
+| `drop_zone` (`on_drop`) | `drop` | the dropped files and folders, as `Files.Received`
+| `paste_files` (`on_files`) | `paste` | the pasted files, folders and pictures, as `Files.Received`
 | `paste_text` (`on_text`) | `paste`, `paste-failed` | the pasted text, or `too-large` or `unavailable`. The app gets either as one `Try`
 | `drag_source` (`on_drop`), `paged_list` (`drag_out`) | `drag-out` | somebody has taken what the user dragged out of the app, and waits for the file. The payload is the place, as `Files.DropPlace`. In a list the handler also gets the rows that were dragged
 | `popover` (`on_dismiss`) | `dismiss` | Escape or a click outside requests dismissal with `{}`; the app decides whether to close
@@ -1603,7 +1646,7 @@ every cell costs no more views than the cells:
 [source,roc]
 ----
 Ui.hover(
-    { on_hover: Engine.handle(|inside| [cells.pointed.set(if inside "Red" else "")]) },
+    { on_hover: Signals.handle(|inside| [cells.pointed.set(if inside "Red" else "")]) },
     Ui.box({ fill: Red, width: Fixed(26), height: Fixed(26) }, Ui.spacer()),
 )
 ----
@@ -1665,7 +1708,7 @@ described below.
 | Field | Values
 
 | `title` | A `Signal(ctx, WindowTitle)`. `AppTitle` (the default) reads the bundle’s display name or the process name when run bare. `Title(text)` sets a literal title. The native window exposes this name to accessibility.
-| `appearance` | A signal of <<window-appearance,`WindowAppearance`>>. Set a colour scheme, material or title bar style. The default is `Engine.const({})`.
+| `appearance` | A signal of <<window-appearance,`WindowAppearance`>>. Set a colour scheme, material or title bar style. The default is `Signals.const({})`.
 | `subtitle` | A text signal. An empty string (the default) clears the subtitle.
 | `startup` | A `WindowStartup` record with `position`, `size` and `state`. The host applies placement and size before showing the window, then applies the opening state once. Reload keeps a single window’s frame within the current limits. A `Ui.windows` group reopens its windows using their startup settings or remembered frames.
 | `frame` | A `WindowFrame`. The default, `Forget`, starts each launch with the app's placement. `Remember(name)` saves the window's position and size between launches.
@@ -1675,7 +1718,7 @@ described below.
 | `focus_name` | A `FocusName(ctx)`. The default is `Unnamed`. With `Named(name)`, a `Focus` command addressed to the name brings the window forward.
 | `min_size`, `max_size` | Signals of `WindowBounds`. The default is `Unbounded`. Use `Constrained({ width: Points(480) })` for a width limit alone. Each axis of `WindowBoundAxes` defaults to `Unconstrained`.
 | `resizing` | A `WindowResizing` value. `Resizable` (the default) lets people drag the edges or use macOS Window menu actions. `FixedSize` removes the native ability to resize and zoom.
-| `close` | A `WindowClose(ctx)` value. `UseDefaultClose` (the default) closes the window and ends the app. `Handle(handler)` calls a `HandlerOf(ctx, CloseReason)` and leaves the window open. The reason is `Close` for the close button and Command-W, and `Quit` for a quit, which asks while the window is `edited` or an `Engine.guard_leave` is active. Otherwise the app quits, and no handler hears of it.
+| `close` | A `WindowClose(ctx)` value. `UseDefaultClose` (the default) closes the window and ends the app. `Handle(handler)` calls a `HandlerOf(ctx, CloseReason)` and leaves the window open. The reason is `Close` for the close button and Command-W, and `Quit` for a quit, which asks while the window is `edited` or an `Signals.guard_leave` is active. Otherwise the app quits, and no handler hears of it.
 | `edited` | A `Signal(ctx, Bool)` for the window's edited dot. The default is `Bool.False`.
 | `status_bar` | A `WindowStatusBar(ctx)` value. `NoStatusBar` (the default) leaves the bottom edge clear. `StatusBar(element)` pins one element, often a stack, to the bottom edge.
 | `backdrop` | A `WindowBackdrop(ctx)` value. `NoBackdrop` is the default. `Backdrop(element)` puts one element behind the title bar, the toolbar, the page and the status bar. See <<window-backdrop,A picture behind the window>>.
@@ -1751,7 +1794,7 @@ declared window ends the app once its turn settles. A sheet or alert
 blocks a close request to its owner.
 
 A window whose `edited` signal is true holds Quit, and its close handler asks what to do. Quit asks one such window
-after the other, the key window first. `Engine.guard_leave(unsaved)` holds Quit too while its signal is true. If no window is edited,
+after the other, the key window first. `Signals.guard_leave(unsaved)` holds Quit too while its signal is true. If no window is edited,
 the key window or the first one with a handler asks for it. When that window closes and the signal is still true, Quit is cancelled.
 xref:services.adoc#app-termination[App termination] says how the app answers. A plain root uses the guard for its dot.
 With no eligible close handler, Quit finishes immediately.
@@ -1794,7 +1837,7 @@ just that part of the layout, as Music's panels do.
 
 Use `Ui.windows(children)` as the app's sole outermost element. Its
 children are `Ui.window` declarations, including windows yielded by
-`Engine.each` or `Engine.when`. App-level `Ui.menu_bar`, `Ui.dock_tile` and
+`Signals.each` or `Signals.when`. App-level `Ui.menu_bar`, `Ui.dock_tile` and
 `Ui.status_item` declarations can be siblings. Put views inside a window.
 Every window is a sibling of the others. A window inside another window
 or a sheet is invalid.
@@ -1808,14 +1851,14 @@ With `startup.position: SystemPosition`, the first window opens centred.
 Subsequent windows cascade from the main window. The optional
 `on_activate` handler observes which window became main. To bring an
 already open window forward, if it is not <<hidden-window,hidden>>, give it a unique `focus_name` and send
-`Engine.command(Focus(name))`.
+`Signals.command(Focus(name))`.
 
 [#window-tabs]
-The windows of one `Engine.each` are of one kind, so a person can merge them
+The windows of one `Signals.each` are of one kind, so a person can merge them
 into tabs with Merge All Windows in the Window menu, or have macOS open them as
 tabs with "Prefer tabs when opening documents" in System Settings. The app does
 nothing for it. A window that you declare by itself stays by itself, and so do
-the windows of another `Engine.each`.
+the windows of another `Signals.each`.
 
 Each tab is still a window of your app. It has its own close request, and its
 `on_activate` handler runs when it comes to the front. A tab behind goes on
@@ -1865,7 +1908,7 @@ another is hidden. So give the person a way back: a status item, a command in th
 there is neither a status item nor a subscription to `App.events`, `dev` says that nothing brings the window back.
 An app xref:desktop.adoc#without-a-dock-icon[without a Dock icon] needs the subscription even with a status item, and `dev` says so.
 
-While a window is edited or an `Engine.guard_leave` is active, a quit asks a hidden window like any other, and its close handler gets `Quit`. Write
+While a window is edited or an `Signals.guard_leave` is active, a quit asks a hidden window like any other, and its close handler gets `Quit`. Write
 `Visible` in the same turn as the question. If the question stays in a hidden window, the app doesn't quit, and `dev` names
 the window. Without either, the app quits and no handler hears of it, so say what isn't saved.
 
@@ -2047,7 +2090,7 @@ name or a described symbol before each value.
 
 A short row spans its last cell across the remaining columns. Put a
 divider in a one-cell row to span the grid. A grid with no rows takes
-zero height. Use `Engine.when` to insert or remove a row as state changes.
+zero height. Use `Signals.when` to insert or remove a row as state changes.
 An empty column list, a child besides a form row, or a row with more
 cells than columns is a fatal error.
 
@@ -2151,12 +2194,12 @@ inside a `Ui.box`. See xref:windows.adoc#lay-out-a-window-in-panes[Lay out a win
 
 [source,roc]
 ----
-Ui.box({ width: Fill, height: Fill }, Engine.when(visible, || Ui.text("Details", {}), || Ui.empty()))
+Ui.box({ width: Fill, height: Fill }, Signals.when(visible, || Ui.text("Details", {}), || Ui.empty()))
 ----
 
 * `SplitAxis` places the primary pane on the left (`SideBySide`) or
   above the secondary pane (`Stacked`). Distances are points along that axis.
-* `SplitDivider` selects the native `Thin, Thick` or `PaneSplitter` style. `divider_tint: Engine.const(Tinted(color))`
+* `SplitDivider` selects the native `Thin, Thick` or `PaneSplitter` style. `divider_tint: Signals.const(Tinted(color))`
   gives the divider a colour. AppKit's is black in a dark window, which is a hard line on a background of your own.
 * `opening_primary` sets the first size of the primary pane. A window that is too
   narrow for it shows it once there is room. The secondary
@@ -2184,16 +2227,16 @@ contents of the two panes. Hidden pane contents leave the tree.
 
 == Lists
 
-`Engine.each` takes a signal of `Engine.Rows`. Choose a key that identifies
+`Signals.each` takes a signal of `Signals.Rows`. Choose a key that identifies
 the item across insertions and moves. For example, the stopwatch assigns
-each lap a unique number, so it builds `Engine.Rows.distinct(splits(times),
+each lap a unique number, so it builds `Signals.Rows.distinct(splits(times),
 |lap| lap.number.to_str())`. This keeps the first item for each key.
-When a duplicate is an error, use `Engine.Rows.from_list(items, key_of)`
-and handle `Err(DuplicateKey(key))`. Use `Engine.Rows.by_position(items)`
+When a duplicate is an error, use `Signals.Rows.from_list(items, key_of)`
+and handle `Err(DuplicateKey(key))`. Use `Signals.Rows.by_position(items)`
 only when identity follows the position.
 
 A table view's `plan` function takes the query and returns an
-`Engine.QueryPlan` record. `keep` selects rows and `sort` returns an
+`Signals.QueryPlan` record. `keep` selects rows and `sort` returns an
 ordered value. Rows with the same sort value keep the order their keys
 entered the table. The Contacts example filters on name, company or
 city. Its initial order is family name, given names and key. After a header
@@ -2213,7 +2256,7 @@ Both the query and row value can be package types. For example, use
 xref:develop.adoc#use-a-package[Use a package] for the release to name.
 
 `Ui.table_list(props, rows, { query, plan }, template)` lists the rows of
-a table in an `NSTableView`: the rows of an `Engine.table_view` of the table
+a table in an `NSTableView`: the rows of an `Signals.table_view` of the table
 with that `query` and `plan`, each drawn by `template` as a `Ui.table_row`. The
 list keeps the view's window itself: the engine draws only the rows around
 those on screen (a screenful or more on each side), the table is sized for
@@ -2223,7 +2266,7 @@ shows as an empty row of the same height until it is drawn, which is rarely
 long enough to see. So mounting the list, holding it and a filter that lets
 many rows in or out cost the rows drawn, not the table: a million rows open
 in about the time the engine takes to build its view of them. The template
-runs in the list's context, `Engine.In(ctx, Ui.ListState(k))`: cells read and
+runs in the list's context, `Signals.In(ctx, Ui.ListState(k))`: cells read and
 write there as anywhere, and a signal of the enclosing context enters with
 `lift`.
 
@@ -2251,7 +2294,7 @@ its last ones one turn later, unless you set a higher count.
 === Rows in the user's order
 
 `Ui.ordered_list(props, rows, { query, keep }, template)` lists the rows of an
-`Engine.OrderedTable` in the table's own order, which the user changes by hand. It has
+`Signals.OrderedTable` in the table's own order, which the user changes by hand. It has
 no sort, so its props have no `sort` or `on_sort`. Everything else is as in a `table_list`: the window, the rows that the user
 selects, their menu and the template.
 
@@ -2265,7 +2308,7 @@ Ui.ordered_list(
 )
 ----
 
-Give `SelectOne` and `SelectMany` a table from `Engine.selectable_ordered_table`.
+Give `SelectOne` and `SelectMany` a table from `Signals.selectable_ordered_table`.
 `keep` says which rows the query shows. For all rows, give a constant query and a
 `keep` that is always true.
 
@@ -2276,7 +2319,7 @@ again. The list doesn't follow it. When the user moved or added the row, return
 `table_list` too. See xref:lists.adoc#keep-the-users-order[Keep the user's order].
 
 With `on_move` the user can drag rows, within the list and to another list of the same table
-that has one too. The handler gets an `Engine.Moved(k)`: the `keys` of the rows, and the `place`
+that has one too. The handler gets an `Signals.Moved(k)`: the `keys` of the rows, and the `place`
 where they go, which is only ever `Before` the next row that the list shows or `Last`, the end
 of the table, also behind rows that the filter hides. It
 doesn't run if the rows are there already, but it always runs for rows of another list.
@@ -2377,7 +2420,7 @@ appears on a headerless list.
 // TODO(omitted-signals)
 
 If a specialized Roc build stops in `lambda_solve` on an unsorted list,
-supply the default explicitly with `sort: Engine.const(Unsorted)`. The
+supply the default explicitly with `sort: Signals.const(Unsorted)`. The
 Rows benchmark uses this workaround for both `Ui.list` and `Ui.table_list`.
 
 The app orders the rows. The host keeps the arrow at the current order
@@ -2493,7 +2536,7 @@ accent colour while the list has the focus, and are grey when it doesn't.
 
 === Section headers
 
-Use `kind: Engine.const(SectionHeader)` to put a section heading in the same sequence
+Use `kind: Signals.const(SectionHeader)` to put a section heading in the same sequence
 as the items it introduces. It counts as one row. In a list with named
 columns, give a heading one element spanning all columns. Item rows
 still take one child per column. The list ignores a heading's `selected`
@@ -2514,8 +2557,8 @@ See xref:lists.adoc#group-rows[Group rows under headers].
 [#list-table-selection]
 ==== Rows of a table
 
-Describe the table with `Engine.selectable_table` in the store. It then holds
-which rows are selected. For an ordered table use `Engine.selectable_ordered_table`.
+Describe the table with `Signals.selectable_table` in the store. It then holds
+which rows are selected. For an ordered table use `Signals.selectable_ordered_table`.
 Give it to the list as `SelectMany({ table })`, or
 as `SelectOne({ table })` to allow one row at a time. The engine applies every
 click and key press to the selection, and it knows the order of all the rows. A
@@ -2524,8 +2567,8 @@ row doesn't have to be loaded, so a range can end anywhere in the table.
 [source,roc]
 ----
 cells = {
-    contacts: Engine.selectable_table({ rows: Table.empty({}), selectable: |_, contact| !contact.is_heading }),
-}.Engine.Cells
+    contacts: Signals.selectable_table({ rows: Table.empty({}), selectable: |_, contact| !contact.is_heading }),
+}.Signals.Cells
 
 Ui.table_list({ label: "Contacts" }, SelectMany({ table: cells.contacts }), { query, plan }, |_, contact| row(contact))
 ----
@@ -2557,7 +2600,7 @@ The app writes no code to keep the selection. Two handlers are for what else it
 wants to do:
 
 - `on_change` runs once after each gesture that changed the selection, before
-  the list shows it. Its `Engine.Chosen` says what the gesture did. To
+  the list shows it. Its `Signals.Chosen` says what the gesture did. To
   refuse a row, take it out there with `selection.remove`. The user never sees it
   selected.
 - `on_activate` receives the key of the row to open.
@@ -2567,9 +2610,9 @@ Outside the list, use the same table:
 - `cells.contacts.selection` has `select`, `add`, `remove` and `clear` as writes for any
   handler, and `len_with_hidden()` for the number of selected rows. `show(key)` scrolls the
   list to a row and selects nothing.
-- `Engine.selected_in(cells.contacts, { query, plan }, body)` gives `body` the
+- `Signals.selected_in(cells.contacts, { query, plan }, body)` gives `body` the
   number of selected rows that the query shows, and the key if it is only one.
-- `Engine.handle_shown(cells.contacts, { query, plan }, |keys, event| …)` makes a
+- `Signals.handle_shown(cells.contacts, { query, plan }, |keys, event| …)` makes a
   handler that acts on those rows, such as Delete.
 - For an ordered table these two are `selected_in_ordered` and `handle_shown_ordered`,
   and take `{ query, keep }`.
@@ -2584,16 +2627,16 @@ rows. The table starts with its rows:
 [source,roc]
 ----
 cells = {
-    days: Engine.selectable_table({
+    days: Signals.selectable_table({
         rows: Table.from_list(["Monday", "Tuesday", "Wednesday"].map_with_index(|row, key| { key, row })) ?? crash "Days repeat.",
         selectable: |_, _| Bool.True,
     }),
-}.Engine.Cells
+}.Signals.Cells
 
 Ui.table_list(
     { label: "Days" },
     SelectMany({ table: cells.days }),
-    { query: Engine.const({}), plan: |_| { keep: |_, _| Bool.True, sort: |key, _| key } },
+    { query: Signals.const({}), plan: |_| { keep: |_, _| Bool.True, sort: |key, _| key } },
     |_, day| Ui.table_row({}, [Ui.text(day.signal(), {})]),
 )
 ----
@@ -2641,7 +2684,7 @@ task that calls `applied!` with the set, and give its answer to `answered`:
 | `count()`, `contains(row)` | how many rows are selected, those outside the page and those that a search hides too, and whether one is
 | `rows()` | the selected rows for a command, as `RowSet.Rows`, also those that a search hides. `Err(Waiting)` while a gesture can still change them, and `Err(RowsChanged)` when the last click came to nothing
 | `only(rows)`, `without(rows)` | the app selects these rows alone, or takes rows out that it deleted
-| `opened()` | the rows that a double-click or Return opened. Read it with `Engine.watch_changes`
+| `opened()` | the rows that a double-click or Return opened. Read it with `Signals.watch_changes`
 |===
 
 `applied!` answers `Applied(set)`, or `RowsChanged(set)` if the user clicked a row that had
@@ -2691,8 +2734,8 @@ itself has focus. In a `list`, set `on_activate: Handled(handler)` on
 the rows for the same action. In a `paged_list`, read `opened` of its `RowSet`. See
 xref:lists.adoc#select-several-rows[Select several rows].
 
-`Ui.list({ label: "Contacts" }, rows)` puts any rows, an `Engine.table_view` (with a `window`
-of the app's own, or `Engine.every_row`) or an `each` of `Ui.row`s, in an
+`Ui.list({ label: "Contacts" }, rows)` puts any rows, an `Signals.table_view` (with a `window`
+of the app's own, or `Signals.every_row`) or an `each` of `Ui.row`s, in an
 `NSTableView`. AppKit draws only the rows on screen, and a row's views are
 made when it is first scrolled into sight, but the engine draws every row
 its `window` holds: 10,000 rows cost the engine and the host a small node
@@ -2833,7 +2876,7 @@ See xref:lists.adoc#show-a-tree[Show a tree].
 == Grids of tiles
 
 `Ui.tiles(props, items)` lays out a collection from left to right in
-a scrolling grid. Supply `Ui.tile` elements, for example with `Engine.each`.
+a scrolling grid. Supply `Ui.tile` elements, for example with `Signals.each`.
 It keeps their nodes and creates native views as they come into sight.
 `Ui.table_tiles(props, source)` also limits the engine to a window of
 items around those in sight.
@@ -2898,7 +2941,7 @@ itself. If the key is one that a person gave to another menu item in System
 Settings, their choice wins and nobody gets a warning: neither you nor
 they have made a mistake.
 
-Use `Ui.shortcut([Ui.command_key("n")], { on_key: Engine.handle(|_key| ...) })`
+Use `Ui.shortcut([Ui.command_key("n")], { on_key: Signals.handle(|_key| ...) })`
 for a key outside the menu bar. A shortcut that hears the key prevents its
 default action. Key names follow the DOM (`Enter, Escape, ArrowUp`, …).
 
@@ -2935,8 +2978,8 @@ names are unique among mounted controls. An empty signal value leaves the
 control unnamed. On `Ui.tabs`, the name belongs to the segmented tab bar.
 On `Ui.split`, it belongs to the keyboard-operable divider.
 
-Send `Engine.command(Focus("draft"))` from an effect site such as
-`Engine.on_post`. The host lays out the turn's changes and then transfers
+Send `Signals.command(Focus("draft"))` from an effect site such as
+`Signals.on_post`. The host lays out the turn's changes and then transfers
 focus, scrolling the control into view where needed. `Blur("draft")`
 resigns focus if the control currently owns it. `SelectText("draft")`
 focuses the control and selects its entire text when it is a text field
@@ -2949,7 +2992,7 @@ See xref:accessibility.adoc#move-focus-for-the-user[Move focus for the user].
 [specs="examples/design-system/tests/specs/typing.scm"]
 === Keep the focus when a part is built again
 
-When an `Engine.switch`, `Engine.when` or `Engine.remount_on` builds a part of the page again in another look, the person
+When an `Signals.switch`, `Signals.when` or `Signals.remount_on` builds a part of the page again in another look, the person
 goes on in the same control, with the same insertion point. This needs nothing from you as long as the new part has the
 same words and values as the old one, and one control in it with the same label.
 Another record in the same form isn't the same, so what is typed for one never comes into the next.
@@ -2985,7 +3028,7 @@ Use `Ui.menu_action` with a `Ui.Command` carrying a reactive title and
 enabled state, and an optional icon and `Key(chord)`. Use `Ui.menu_toggle`
 with a checked signal and a handler that receives the requested checked
 state. A `Ui.menu` inside another menu becomes a submenu. Add separators
-between groups and use `Engine.each` for changing lists of items.
+between groups and use `Signals.each` for changing lists of items.
 
 Use `Ui.context_menu(items, content)` to attach the same declarations
 to a view. Secondary click or Control-click opens the menu anywhere on the
@@ -3103,7 +3146,7 @@ those in menu bar windows and popovers.
 
 `Ui.edit_command(command, props)` lets the app answer `Undo`, `Redo`, `Cut`, `Copy` or `Delete` of
 the Edit menu in its window. It draws nothing, and can be anywhere in the page except in a row.
-A page made with `Engine.each` is in a row, so a window that is made so has them in its <<the-window,`commands`>>.
+A page made with `Signals.each` is in a row, so a window that is made so has them in its <<the-window,`commands`>>.
 The same holds for `Ui.paste_files`, `Ui.paste_text` and `Ui.shortcut`.
 The newest one mounted for a command counts, also while its `enabled` is false. When it leaves
 the page, the one before it answers again. Each pane and each popover has a newest `Cut`, `Copy` and
@@ -3230,7 +3273,7 @@ A toolbar can have one search field:
 ----
 Ui.toolbar_search(cells.query.signal(), {
 	label: "Notes",
-	on_input: Engine.handle(|text| [cells.query.set(text)]),
+	on_input: Signals.handle(|text| [cells.query.set(text)]),
 })
 ----
 

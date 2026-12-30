@@ -1,19 +1,21 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
-import pf.Files
+import pf.Clock
+import pf.Effect
+import pf.Files exposing [File]
 import pf.Grants
 import pf.System
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Worker
 
 grants = Grants.use([Grants.workers])
 
 ## Jobs that wait in the middle of their work, and jobs that never end. With
 ## one worker in the pool, each spec shows that another job gets the worker.
-main : Engine.Program(_)
+main : Tea.Program(Model, Msg)
 main =
-	Engine.program_store({}, |_boot| store, |_boot| view())
+	Tea.program({ init, update, view })
 		.with_workers([
 			nap.registration(),
 			short_nap.registration(),
@@ -85,7 +87,7 @@ wake = rested.task({ name: "roc-native-macos.fixture/worker-waits/rested/wake", 
 
 ## A file of 64 MiB, which takes long enough to read that a stop finds the job
 ## in the read.
-write_large : Worker.Task(U64, Engine.File, Problem)
+write_large : Worker.Task(U64, File, Problem)
 write_large = Worker.task({
 	name: "roc-native-macos.fixture/worker-waits/write-large",
 	run!: |mib| {
@@ -99,7 +101,7 @@ write_large = Worker.task({
 })
 
 ## Read all of the file again and again until a stop.
-read_on : Worker.Task(Engine.File, U64, Problem)
+read_on : Worker.Task(File, U64, Problem)
 read_on = Worker.task({
 	name: "roc-native-macos.fixture/worker-waits/read-on",
 	run!: |file| {
@@ -126,7 +128,7 @@ hold = Worker.task({
 })
 
 ## The instance keeps this file between its jobs, so it stays open while none runs.
-kept : Worker.Preparation(U64, Engine.File, Problem)
+kept : Worker.Preparation(U64, File, Problem)
 kept = Worker.preparation({
 	name: "roc-native-macos.fixture/worker-waits/kept",
 	prepare!: |_| {
@@ -145,7 +147,7 @@ read_kept = kept.task({
 })
 
 ## A preparation that stops in the middle, with a file half written.
-ending : Worker.Preparation([Crashes, NeverEnds, Prepares], Engine.File, Problem)
+ending : Worker.Preparation([Crashes, NeverEnds, Prepares], File, Problem)
 ending = Worker.preparation({
 	name: "roc-native-macos.fixture/worker-waits/ending",
 	prepare!: |end| {
@@ -204,7 +206,7 @@ fill_within = Worker.task({ name: "roc-native-macos.fixture/worker-waits/fill-wi
 
 ## The state counts toward the limit of each job that uses it. Its file is open
 ## for as long as a worker holds the state.
-filled : Worker.Preparation(U64, { bytes : List(U8), file : Engine.File }, Problem)
+filled : Worker.Preparation(U64, { bytes : List(U8), file : File }, Problem)
 filled = Worker.preparation({
 	name: "roc-native-macos.fixture/worker-waits/filled",
 	prepare!: |mib| Ok({ bytes: bytes_of(mib), file: Files.build!({ name: "filled.txt" }).finish!() }),
@@ -216,127 +218,172 @@ read_filled = filled.task({ name: "roc-native-macos.fixture/worker-waits/filled/
 size_filled = filled.task({ name: "roc-native-macos.fixture/worker-waits/filled/size", run!: |held, _| Ok(held.bytes.len()), memory_limit: Mib(4) })
 
 ## What the page asks for.
-Scene : [Nothing, Naps, CountBesideNaps, OneNap, Timed, Later, Overdue, Preparing, Endless, Behind, BehindOneTask, EveryCore, EndlessTimed, TimedBehind, Writing, Reading(Engine.File), Holding, Keeping, LettingGo, Filling, FillingAlone, FillingWithin, PreparingBytes({ init : U64, input : U64 }), SizingBytes, Ending([Crashes, NeverEnds, Prepares]), EndingSoon]
+Scene : [Nothing, Naps, CountBesideNaps, OneNap, Timed, Later, Overdue, Preparing, Endless, Behind, BehindOneTask, EveryCore, EndlessTimed, TimedBehind, Writing, Reading(File), Holding, Keeping, LettingGo, Filling, FillingAlone, FillingWithin, PreparingBytes({ init : U64, input : U64 }), SizingBytes, Ending([Crashes, NeverEnds, Prepares]), EndingSoon]
 
-Answer : [Napped, Counted, Woken, Written(Engine.File)]
+Answer : [Napped, Counted, Woken, Written(File)]
 
-store = Engine.store(
-	Waits,
-	{
-		scene: Engine.cell(Nothing),
-		naps: Engine.cell(0.U64),
-		presses: Engine.cell(0.U64),
-		told: Engine.cell(""),
-	}.Engine.Cells,
+Held : [Nothing, Here(Worker.Kept(U64))]
+
+Model : {
+	scene : Scene,
+	scene_gen : U64,
+	naps : U64,
+	presses : U64,
+	told : Str,
+	held : Held,
+	asked : U64,
+	answers : List(List(U64)),
+}
+
+Msg : [
+	AskFor(Scene),
+	Press,
+	Answered(U64, Try(Answer, Worker.Error(Problem))),
+	KeepNumbers,
+	SortAgain,
+	DropNumbers,
+	KeptNumbers(Try(Worker.Kept(U64), Worker.KeepError)),
+	SortedNumbers(List(U64)),
+]
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || (
+	{ scene: Nothing, scene_gen: 0, naps: 0, presses: 0, told: "", held: Nothing, asked: 0, answers: [] },
+	Tea.none(),
 )
 
-# TODO(open-top-level)
-cells : {
-	scene : Engine.Cell(_, Scene),
-	naps : Engine.Cell(_, U64),
-	presses : Engine.Cell(_, U64),
-	told : Engine.Cell(_, Str),
-}
-cells = store.cells()
+## Give each job in the scene its own `latest` slot, and cancel any unused slots.
+max_scene_jobs : U64
+max_scene_jobs = 32
 
-view : () -> Engine.Elem(Engine.StoreRoot(_))
-view = ||
+run_scene : U64, Scene -> Tea.Cmd(Msg)
+run_scene = |gen, scene| {
+	asks = plan(scene)
+	sent = asks.map_with_index(|ask, i| Tea.latest("scene-${i.to_str()}", ask, |result| Answered(gen, result)))
+	extra = (asks.len()).until(max_scene_jobs).fold([], |cmds, i| cmds.append(Tea.cancel("scene-${i.to_str()}")))
+	Tea.batch(sent.concat(extra))
+}
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	AskFor(scene) => {
+		next_gen = model.scene_gen + 1
+		({ ..model, scene, scene_gen: next_gen, naps: 0, told: "" }, run_scene(next_gen, scene))
+	}
+	Press => ({ ..model, presses: model.presses + 1 }, Tea.none())
+	Answered(gen, result) =>
+		if (gen != model.scene_gen) (model, Tea.none())
+		else match result {
+			Ok(Napped) => ({ ..model, naps: model.naps + 1 }, Tea.none())
+			# Four jobs still wait. Leaving the scene stops them.
+			Ok(Counted) => {
+				next_gen = model.scene_gen + 1
+				({ ..model, scene: Nothing, scene_gen: next_gen, told: "Counted" }, run_scene(next_gen, Nothing))
+			}
+			Ok(Woken) => {
+				next_gen = model.scene_gen + 1
+				({ ..model, scene: Overdue, scene_gen: next_gen }, run_scene(next_gen, Overdue))
+			}
+			Ok(Written(file)) => {
+				next_gen = model.scene_gen + 1
+				({ ..model, scene: Reading(file), scene_gen: next_gen }, run_scene(next_gen, Reading(file)))
+			}
+			Err(Failed(WrongContext)) => ({ ..model, told: "Wrong context" }, Tea.none())
+			Err(Failed(NotWritten)) => ({ ..model, told: "The file was not written" }, Tea.none())
+			Err(Timeout) => ({ ..model, told: "Timed out" }, Tea.none())
+			Err(Lost(AppCrash)) => ({ ..model, told: "Crashed" }, Tea.none())
+			Err(Lost(OutOfMemory)) => ({ ..model, told: "Out of memory" }, Tea.none())
+			Err(_) => ({ ..model, told: "Lost" }, Tea.none())
+		}
+	KeepNumbers =>
+		if (model.asked > 0) ({ ..model, asked: 1 }, Tea.none())
+		else ({ ..model, asked: 1 }, Tea.latest("keep-numbers", falling.keep(3), |res| KeptNumbers(res)))
+	SortAgain => {
+		next_asked = model.asked + 1
+		keep_cmd = if (model.asked == 0) Tea.latest("keep-numbers", falling.keep(3), |res| KeptNumbers(res)) else Tea.none()
+		sort_cmd = match model.held {
+			Here(input) => Tea.latest("sort-numbers", sort_falling.ask({ init: if (next_asked < 3) Kept(input) else Value(3), input: {} }), |res| SortedNumbers(res ?? []))
+			Nothing => Tea.none()
+		}
+		({ ..model, asked: next_asked }, Tea.batch([keep_cmd, sort_cmd]))
+	}
+	DropNumbers => ({ ..model, held: Nothing, asked: 0 }, Tea.batch([Tea.cancel("keep-numbers"), Tea.cancel("sort-numbers")]))
+	KeptNumbers(answer) =>
+		match answer {
+			Ok(input) =>
+				if (model.asked == 0) (model, Tea.none())
+				else (
+					{ ..model, held: Here(input) },
+					Tea.latest("sort-numbers", sort_falling.ask({ init: if (model.asked < 3) Kept(input) else Value(3), input: {} }), |res| SortedNumbers(res ?? [])),
+				)
+			Err(_) => ({ ..model, held: Nothing }, Tea.cancel("sort-numbers"))
+		}
+	SortedNumbers(answer) => ({ ..model, answers: model.answers.append(answer) }, Tea.none())
+}
+
+view : Model -> Tea.View(Msg)
+view = |model|
 	Ui.vstack(
 		{ padding: All(16), align: Fill },
 		[
 			# The answers come first, so that they show in a window that isn't tall
 			# enough for every button.
-			sorting(),
-			Ui.text(cells.naps.signal().map(|n| "Naps: ${n.to_str()}"), {}),
-			Ui.text(cells.told.signal(), {}),
-			Ui.button("Four naps", { on_press: ask_for(Naps) }),
-			Ui.button("Count beside four naps", { on_press: ask_for(CountBesideNaps) }),
-			Ui.button("One nap", { on_press: ask_for(OneNap) }),
-			Ui.button("Nap past the timeout", { on_press: ask_for(Timed) }),
-			Ui.button("Nap five seconds from now", { on_press: ask_for(Later) }),
-			Ui.button("Nap in a preparation", { on_press: ask_for(Preparing) }),
-			Ui.button("Endless job", { on_press: ask_for(Endless) }),
-			Ui.button("Count behind two endless jobs", { on_press: ask_for(Behind) }),
-			Ui.button("Count behind two endless jobs of one task", { on_press: ask_for(BehindOneTask) }),
-			Ui.button("Endless jobs on every core", { on_press: ask_for(EveryCore) }),
-			Ui.button("Press", { on_press: Engine.handle(|_| [cells.presses.update(|n| n + 1)]) }),
-			Ui.text(cells.presses.signal().map(|n| "Presses: ${n.to_str()}"), {}),
-			Ui.button("Endless job with a timeout", { on_press: ask_for(EndlessTimed) }),
-			Ui.button("Timeout behind an endless job", { on_press: ask_for(TimedBehind) }),
-			Ui.button("Hold three files", { on_press: ask_for(Holding) }),
-			Ui.button("Keep a file", { on_press: ask_for(Keeping) }),
-			Ui.button("Stop the job that keeps it", { on_press: ask_for(LettingGo) }),
-			Ui.button("Read a large file", { on_press: ask_for(Writing) }),
-			Ui.button("Pass the memory limit", { on_press: ask_for(Filling) }),
-			Ui.button("Fill 7 MiB", { on_press: ask_for(FillingAlone) }),
-			Ui.button("Stay within the memory limit", { on_press: ask_for(FillingWithin) }),
-			Ui.button("Prepare more than the limit", { on_press: ask_for(PreparingBytes({ init: 9, input: 0 })) }),
-			Ui.button("Prepare 5 MiB", { on_press: ask_for(PreparingBytes({ init: 5, input: 0 })) }),
-			Ui.button("Add 4 MiB to the 5", { on_press: ask_for(PreparingBytes({ init: 5, input: 4 })) }),
-			Ui.button("Use the 5 with a limit of 4", { on_press: ask_for(SizingBytes) }),
-			Ui.button("Crash in a preparation", { on_press: ask_for(Ending(Crashes)) }),
-			Ui.button("Endless preparation", { on_press: ask_for(Ending(NeverEnds)) }),
-			Ui.button("Endless preparation with a timeout", { on_press: ask_for(EndingSoon) }),
-			Ui.button("Prepare the same", { on_press: ask_for(Ending(Prepares)) }),
-			Ui.button("Cancel", { on_press: ask_for(Nothing) }),
-			Engine.watch_latest(cells.scene.signal(), plan, Engine.react(answered)),
+			Ui.vstack(
+				{},
+				[
+					Ui.button("Keep the numbers", { on_press: KeepNumbers }),
+					Ui.button("Sort the numbers again", { on_press: SortAgain }),
+					Ui.button("Drop the numbers", { on_press: DropNumbers }),
+					Ui.text("Sorted: ${Str.inspect(model.answers)}", {}),
+				],
+			),
+			Ui.text("Naps: ${model.naps.to_str()}", {}),
+			Ui.text(model.told, {}),
+			Ui.button("Four naps", { on_press: AskFor(Naps) }),
+			Ui.button("Count beside four naps", { on_press: AskFor(CountBesideNaps) }),
+			Ui.button("One nap", { on_press: AskFor(OneNap) }),
+			Ui.button("Nap past the timeout", { on_press: AskFor(Timed) }),
+			Ui.button("Nap five seconds from now", { on_press: AskFor(Later) }),
+			Ui.button("Nap in a preparation", { on_press: AskFor(Preparing) }),
+			Ui.button("Endless job", { on_press: AskFor(Endless) }),
+			Ui.button("Count behind two endless jobs", { on_press: AskFor(Behind) }),
+			Ui.button("Count behind two endless jobs of one task", { on_press: AskFor(BehindOneTask) }),
+			Ui.button("Endless jobs on every core", { on_press: AskFor(EveryCore) }),
+			Ui.button("Press", { on_press: Press }),
+			Ui.text("Presses: ${model.presses.to_str()}", {}),
+			Ui.button("Endless job with a timeout", { on_press: AskFor(EndlessTimed) }),
+			Ui.button("Timeout behind an endless job", { on_press: AskFor(TimedBehind) }),
+			Ui.button("Hold three files", { on_press: AskFor(Holding) }),
+			Ui.button("Keep a file", { on_press: AskFor(Keeping) }),
+			Ui.button("Stop the job that keeps it", { on_press: AskFor(LettingGo) }),
+			Ui.button("Read a large file", { on_press: AskFor(Writing) }),
+			Ui.button("Pass the memory limit", { on_press: AskFor(Filling) }),
+			Ui.button("Fill 7 MiB", { on_press: AskFor(FillingAlone) }),
+			Ui.button("Stay within the memory limit", { on_press: AskFor(FillingWithin) }),
+			Ui.button("Prepare more than the limit", { on_press: AskFor(PreparingBytes({ init: 9, input: 0 })) }),
+			Ui.button("Prepare 5 MiB", { on_press: AskFor(PreparingBytes({ init: 5, input: 0 })) }),
+			Ui.button("Add 4 MiB to the 5", { on_press: AskFor(PreparingBytes({ init: 5, input: 4 })) }),
+			Ui.button("Use the 5 with a limit of 4", { on_press: AskFor(SizingBytes) }),
+			Ui.button("Crash in a preparation", { on_press: AskFor(Ending(Crashes)) }),
+			Ui.button("Endless preparation", { on_press: AskFor(Ending(NeverEnds)) }),
+			Ui.button("Endless preparation with a timeout", { on_press: AskFor(EndingSoon) }),
+			Ui.button("Prepare the same", { on_press: AskFor(Ending(Prepares)) }),
+			Ui.button("Cancel", { on_press: AskFor(Nothing) }),
 		],
 	)
-
-## Ask twice over one kept input, and once over an equal value, which a worker
-## prepares afresh. All three answers are the same.
-sorting : () -> Engine.Elem(Engine.StoreRoot(_))
-sorting = || Engine.state(
-	{ held: Nothing, asked: 0.U64, answers: [] },
-	|st| {
-		over = |init| sort_falling.ask({ init, input: {} })
-		Ui.vstack(
-			{},
-			[
-				Ui.button("Keep the numbers", { on_press: st.update(|now| { ..now, asked: 1 }) }),
-				Ui.button("Sort the numbers again", { on_press: st.update(|now| { ..now, asked: now.asked + 1 }) }),
-				Ui.button("Drop the numbers", { on_press: st.update(|now| { ..now, held: Nothing, asked: 0 }) }),
-				Ui.text(st.signal().map(|now| "Sorted: ${Str.inspect(now.answers)}"), {}),
-				Engine.watch_latest(
-					st.signal().map(|now| now.asked > 0),
-					|wanted| if (wanted) [falling.keep(3)] else [],
-					st.on_result(
-						|now, _, answer| {
-							..now,
-							held: match answer {
-								Ok(input) => Here(input)
-								Err(_) => Nothing
-							},
-						},
-					),
-				),
-				Engine.watch_latest(
-					st.signal().map(|now| { held: now.held, asked: now.asked }),
-					|{ held, asked }| match held {
-						Here(input) => [over(if (asked < 3) Kept(input) else Value(3))]
-						Nothing => []
-					},
-					st.on_result(|now, _, answer| { ..now, answers: now.answers.append(answer ?? []) }),
-				),
-			],
-		)
-	},
-)
-
-ask_for = |scene| Engine.handle(|_| [cells.scene.set(scene), cells.naps.set(0), cells.told.set("")])
 
 ## A minute is longer than any spec runs, so these naps end by a stop.
 minute : U64
 minute = 60_000
 
-plan : Scene -> List(Engine.Ask(Answer, Worker.Error(Problem)))
+plan : Scene -> List(Effect.Ask(Answer, Worker.Error(Problem)))
 plan = |scene| match scene {
 	Nothing => []
 	Naps => List.repeat(napping(100), 4)
 	CountBesideNaps => List.repeat(napping(minute), 4).append(count.ask(1_000).map_ok(|_| Counted))
 	OneNap => [napping(minute)]
 	Timed => [short_nap.ask(minute).map_ok(|_| Napped)]
-	Later => [Engine.timer(5000).map_ok(|_| Woken).map_err(|_| Failed(NotWritten))]
+	Later => [Clock.timer(5000).map_ok(|_| Woken).map_err(|_| Failed(NotWritten))]
 	Overdue => [long_nap.ask(minute).map_ok(|_| Napped)]
 	Endless => [endless.ask(2).map_ok(|_| Counted)]
 	# As many as a pool can run at once. They outlast a few presses, and end by
@@ -356,27 +403,12 @@ plan = |scene| match scene {
 	FillingAlone => [fill_alone.ask(7).map_ok(|_| Napped)]
 	Filling => [fill.ask(16).map_ok(|_| Counted), count.ask(1_000).map_ok(|_| Napped)]
 	FillingWithin => [fill_within.ask(16).map_ok(|_| Napped)]
-	PreparingBytes({ init, input }) => [read_filled.ask({ init: Value(init), input }).map_ok(|_| Napped)]
+	PreparingBytes({ init: init_mib, input }) => [read_filled.ask({ init: Value(init_mib), input }).map_ok(|_| Napped)]
 	SizingBytes => [size_filled.ask({ init: Value(5), input: 0 }).map_ok(|_| Napped)]
 	Ending(end) => [use_ending.ask({ init: Value(end), input: 0.U64 }).map_ok(|_| Napped)]
 	EndingSoon => [use_ending_soon.ask({ init: Value(NeverEnds), input: 0.U64 }).map_ok(|_| Napped)]
 	Preparing => [wake.ask({ init: Value(1), input: 2 }).map_ok(|_| Napped)]
 }
 
-napping : U64 -> Engine.Ask(Answer, Worker.Error(Problem))
+napping : U64 -> Effect.Ask(Answer, Worker.Error(Problem))
 napping = |ms| nap.ask(ms).map_ok(|_| Napped)
-
-answered : Scene, Try(Answer, Worker.Error(Problem)) -> List(Engine.Write(_))
-answered = |_, result| match result {
-	Ok(Napped) => [cells.naps.update(|n| n + 1)]
-	# Four jobs still wait. Leaving the scene stops them.
-	Ok(Counted) => [cells.scene.set(Nothing), cells.told.set("Counted")]
-	Ok(Woken) => [cells.scene.set(Overdue)]
-	Ok(Written(file)) => [cells.scene.set(Reading(file))]
-	Err(Failed(WrongContext)) => [cells.told.set("Wrong context")]
-	Err(Failed(NotWritten)) => [cells.told.set("The file was not written")]
-	Err(Timeout) => [cells.told.set("Timed out")]
-	Err(Lost(AppCrash)) => [cells.told.set("Crashed")]
-	Err(Lost(OutOfMemory)) => [cells.told.set("Out of memory")]
-	Err(_) => [cells.told.set("Lost")]
-}

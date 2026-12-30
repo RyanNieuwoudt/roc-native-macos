@@ -1,9 +1,12 @@
 # roc-native-macos
 
-Build native macOS apps in Roc. Describe your view with `Ui` builders and
-manage state with signals and stores. The platform draws AppKit controls
-and uses [roc-signals](https://github.com/lukewilliamboswell/roc-signals)
-to update the parts of the view that read changed state.
+Build native macOS apps in Roc. Describe your view with native AppKit
+builders (`pf.TeaUi` or `pf.SignalsUi`) backed by
+[roc-signals](https://github.com/lukewilliamboswell/roc-signals). Start with
+the Elm Architecture (`pf.Tea` + `pf.TeaUi`), embed a Signals island where a
+screen needs fine-grained reactive list or table updates, or use full Signals
+(`pf.Signals` + `pf.SignalsUi`) for complex reactive apps. Both share `Look`,
+`App`, `Effect`, `Clock`, `Http`, `Storage`, and `Files`.
 
 > [!NOTE]
 > This platform is experimental. If you try it, let us know what worked and
@@ -39,51 +42,66 @@ Here’s the [Counter source](examples/counter/src/main.roc) in `src/main.roc`.
 ```roc
 app [grants, main] { pf: platform "https://github.com/lukewilliamboswell/roc-native-macos/releases/download/<version>/<hash>.tar.zst" }
 # Keep a tally of people, laps or stitches. See https://lukewilliamboswell.github.io/roc-native-macos/first-app.html#write-an-app
-import pf.Engine exposing [Elem, In, Root, State]
 import pf.Grants
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
+
+Model : U64
+
+Msg : [Increment, Decrement, Reset]
 
 ## Counter needs no optional services.
 grants : Grants.Config
 grants = Grants.none
 
-## Start a local unsigned count at zero and build its view once.
-main : Engine.Program
-main = Engine.program(|| Engine.state(0.U64, view))
+## Start a local unsigned count at zero and update it from messages.
+main : Tea.Program(Model, Msg)
+main = Tea.program({ init, update, view })
 
-## The text follows the count's signal. Add keys in the shortcut list below.
-view : State(In(Root, U64), U64) -> Elem(In(Root, U64))
-view = |count| {
-	increment = |n| n + 1 # Change this step for both the button and keys.
-	reset = |_| 0
+init : () -> (Model, Tea.Cmd(Msg))
+init = || (0.U64, Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |count, msg| {
+	next = match msg {
+		Increment => count + 1
+		Decrement => decrement(count)
+		Reset => 0
+	}
+	(next, Tea.none())
+}
+
+## Show the current count with buttons and keyboard shortcuts.
+view : Model -> Tea.View(Msg)
+view = |count|
 	Ui.vstack(
 		{ spacing: 16, align: Center, padding: Axes({ horizontal: 24, vertical: 14 }), width: AtLeast(320) },
 		[
 			Ui.text("Counter", { style: Headline, color: SecondaryLabel }),
 			Ui.box(
 				{ fill: ControlBackground, border: Line({ color: Separator, width: 1 }), radius: 16, padding: All(16), width: Fill },
-				Ui.status_text("${count.signal()}", { text: { size: Fixed(72), weight: Medium, digits: Monospaced, align: Center, width: Fill } }),
+				# VoiceOver says each new count.
+				Ui.status_text("${count.to_str()}", { text: { size: Fixed(72), weight: Medium, digits: Monospaced, align: Center, width: Fill } }),
 			),
 			Ui.hstack(
 				{ spacing: 12 },
 				[
 					Ui.tooltip(
 						"Decrease count",
-						Ui.button("Decrease", { enabled: count.signal().map(|n| n > 0), on_press: count.update(decrement), icon: Symbol("minus"), title_display: Hidden, size: Large }),
+						Ui.button("Decrease", { enabled: count > 0, on_press: Decrement, icon: Symbol("minus"), title_display: Hidden, size: Large }),
 					),
-					Ui.button("Reset", { enabled: Engine.const(Bool.True), on_press: count.update(reset), size: Large, width: AtLeast(88) }),
+					Ui.button("Reset", { on_press: Reset, size: Large, width: AtLeast(88) }),
 					Ui.tooltip(
 						"Increase count",
-						Ui.button("Increase", { enabled: Engine.const(Bool.True), on_press: count.update(increment), icon: Symbol("plus"), title_display: Hidden, size: Large }),
+						Ui.button("Increase", { on_press: Increment, icon: Symbol("plus"), title_display: Hidden, size: Large }),
 					),
 				],
 			),
-			Ui.shortcut([Ui.plain_key("ArrowUp"), Ui.plain_key("=")], { on_key: count.update(increment) }),
-			Ui.shortcut([Ui.plain_key("ArrowDown"), Ui.plain_key("-")], { on_key: count.update(decrement) }),
-			Ui.shortcut([Ui.command_key("0")], { on_key: count.update(reset) }),
+			Ui.shortcut([Ui.plain_key("ArrowUp"), Ui.plain_key("=")], { on_key: Increment }),
+			Ui.shortcut([Ui.plain_key("ArrowDown"), Ui.plain_key("-")], { on_key: Decrement }),
+			Ui.shortcut([Ui.command_key("0")], { on_key: Reset }),
 		],
 	)
-}
 
 ## Stop at zero so a decrement from the keyboard cannot underflow.
 decrement : U64 -> U64

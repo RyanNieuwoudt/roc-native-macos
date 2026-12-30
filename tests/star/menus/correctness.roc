@@ -3,9 +3,10 @@ app [target] {
 	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst",
 }
 
-import pf.Engine
+import pf.Signals
+import pf.Program
 import pf.ProgramCore
-import pf.Ui
+import pf.SignalsUi as Ui
 import pf.UiWords
 import star.Fuzz
 import star.Star
@@ -52,32 +53,32 @@ target = Star.suite([
 	}),
 ])
 
-menus : Input -> Engine.Elem(Engine.Root)
+menus : Input -> Signals.Elem(Signals.Root)
 menus = |sample| {
 	items = sample.items.map(element)
-	custom = List.repeat("Tools", sample.custom.to_u64() % 5).map(|title| Ui.menu(Engine.const(title), items))
+	custom = List.repeat("Tools", sample.custom.to_u64() % 5).map(|title| Ui.menu(Signals.const(title), items))
 	Ui.menu_bar({ application: items, file: items, edit: items, view: items, window: items, help: items }, custom)
 }
 
 # TODO(omitted-signals)
-element : Item -> Engine.Elem(Engine.Root)
+element : Item -> Signals.Elem(Signals.Root)
 element = |{ title, style }| {
-	label = Engine.const(title)
-	run = Engine.handle(|_| [])
+	label = Signals.const(title)
+	run = Signals.handle(|_| [])
 	match style % 7 {
-		0 => Ui.menu_action({ title: label, enabled: Engine.const(Bool.True), on_run: run })
-		1 => Ui.menu_action({ title: label, enabled: Engine.const(Bool.True), on_run: run, key: Key(Ui.command_key("n")) })
-		2 => Ui.menu_toggle(label, { enabled: Engine.const(Bool.True), checked: Engine.const(Bool.True), on_toggle: Engine.handle(|_| []) })
-		3 => Ui.menu_toggle(label, { enabled: Engine.const(Bool.True), checked: Engine.const(Bool.False), on_toggle: Engine.handle(|_| []), key: Key(Ui.plain_key("F12")) })
+		0 => Ui.menu_action({ title: label, enabled: Signals.const(Bool.True), on_run: run })
+		1 => Ui.menu_action({ title: label, enabled: Signals.const(Bool.True), on_run: run, key: Key(Ui.command_key("n")) })
+		2 => Ui.menu_toggle(label, { enabled: Signals.const(Bool.True), checked: Signals.const(Bool.True), on_toggle: Signals.handle(|_| []) })
+		3 => Ui.menu_toggle(label, { enabled: Signals.const(Bool.True), checked: Signals.const(Bool.False), on_toggle: Signals.handle(|_| []), key: Key(Ui.plain_key("F12")) })
 		4 => Ui.menu_separator()
 		5 => Ui.menu(label, [Ui.menu_separator()])
-		_ => Ui.menu(label, [Ui.menu("Inner", [Ui.menu("Deep", [Ui.menu_action({ title: label, enabled: Engine.const(Bool.True), on_run: run })])])])
+		_ => Ui.menu(label, [Ui.menu("Inner", [Ui.menu("Deep", [Ui.menu_action({ title: label, enabled: Signals.const(Bool.True), on_run: run })])])])
 	}
 }
 
 preserved : Input -> Bool
 preserved = |sample| {
-	(_, commands, _) = (ProgramCore.driver(Engine.program(|| menus(sample))).init)([])
+	(_, commands, _) = (Program.driver(Signals.program(|| menus(sample))).init)([])
 	decode(commands) == expected(sample)
 }
 
@@ -111,16 +112,16 @@ expected = |sample| {
 	slots.concat(custom).fold([node(0, "ui-menu-bar")], |nodes, menu| nodes.append(menu).concat(items))
 }
 
-toolbar_command : Item -> Ui.Command(Engine.Root)
+toolbar_command : Item -> Ui.Command(Signals.Root)
 toolbar_command = |item| {
-	title: Engine.const(item.title),
-	enabled: Engine.const(item.style % 8 < 4),
+	title: Signals.const(item.title),
+	enabled: Signals.const(item.style % 8 < 4),
 	icon: Symbol("plus"),
-	on_run: Engine.handle(|_| []),
+	on_run: Signals.handle(|_| []),
 	key: Key(Ui.command_key("n")),
 }
 
-toolbar_element : Item, U64 -> Engine.Elem(Engine.Root)
+toolbar_element : Item, U64 -> Signals.Elem(Signals.Root)
 toolbar_element = |item, index| {
 	key = "${index.to_str()}:${item.title}"
 	command = toolbar_command(item)
@@ -151,7 +152,7 @@ toolbar_preserved = |sample| {
 	if Ui.decode_toolbar_style(style_word) != Ok(style) or Ui.decode_toolbar_display(display_word) != Ok(display) or Ui.decode_toolbar_style(display_word) != Err(UnknownToolbarStyle(display_word)) or Ui.decode_toolbar_display(style_word) != Err(UnknownToolbarDisplay(style_word)) {
 		return Bool.False
 	}
-	(_, batch, _) = (ProgramCore.driver(Engine.program(|| Ui.toolbar({ style, display }, sample.items.map_with_index(toolbar_element)))).init)([])
+	(_, batch, _) = (Program.driver(Signals.program(|| Ui.toolbar({ style, display }, sample.items.map_with_index(toolbar_element)))).init)([])
 	var $wanted = [{ ..node(0, "ui-toolbar"), style: if (style == Automatic) "" else style_word, display: if (display == Standard) "" else display_word }]
 	var $index = 0.U64
 	for item in sample.items {

@@ -38,14 +38,16 @@
                              (vstack :views 2
                                (segmented :items ("All" "Active" "Done") :selected "All" :tint adaptive:5a62e0:6068e2)
                                (checkbox "Mark all as done" :checked #f :tint adaptive:5a62e0:6068e2)))
-                           (list :rows 1 :with-views 1 :height 394 :visible-from 0 :visible-to 0 :background adaptive:fcfdff:181c2c :border none :grid "solid none" :grid-tint adaptive:c9d6ef:36405e :tint adaptive:5a62e0:6068e2
-                             (row :views 4
-                               (checkbox "Review the longer task in the larger window" :checked #f :tint adaptive:5a62e0:6068e2)
-                               (editable-text "Review the longer task in the larger window" :tint adaptive:5a62e0:6068e2)
-                               (tooltip "Remove Review the longer task in the larger window"
-                                 (button "Remove Review the longer task in the larger window"))
-                               (popover :presentation dismissed
-                                 (button "Details for Review the longer task in the larger window")))))
+                           (vstack :views 1
+                             (vstack :views 1
+                               (list :rows 1 :with-views 1 :height 394 :visible-from 0 :visible-to 0 :background adaptive:fcfdff:181c2c :border none :grid "solid none" :grid-tint adaptive:c9d6ef:36405e :tint adaptive:5a62e0:6068e2
+                                 (row :views 4
+                                   (checkbox "Review the longer task in the larger window" :checked #f :tint adaptive:5a62e0:6068e2)
+                                   (editable-text "Review the longer task in the larger window" :tint adaptive:5a62e0:6068e2)
+                                   (tooltip "Remove Review the longer task in the larger window"
+                                     (button "Remove Review the longer task in the larger window"))
+                                   (popover :presentation dismissed
+                                     (button "Details for Review the longer task in the larger window")))))))
                          (box :border "sides:1 0 0 0:adaptive:c9d6ef:36405e" :fill clear
                            (hstack :views 8
                              (text "1 of 1 left" :color adaptive:59627f:a6b0ce :design monospaced-digits :text-style subheadline)

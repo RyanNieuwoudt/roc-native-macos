@@ -138,6 +138,12 @@ package final class SurfaceMovement: NSObject {
     /// The pointer moves with no button down, so a press that is still open has lost its end.
     package func pointerIsFree() { pressed?.interruptPress() }
 
+    /// The surface stopped listening for pointer presses.
+    func forgetPress(in surface: DrawingSurface) {
+        waiting.removeAll { $0.surface === surface && $0.kind == .drag }
+        if pressed === surface { pressed = nil }
+    }
+
     /// The surface goes away and hears nothing more.
     package func forget(_ surface: DrawingSurface) {
         waiting.removeAll { $0.surface === surface }
@@ -249,6 +255,19 @@ extension DrawingSurface {
         guard hears(.hover), press == nil, let host, pointerPlace != place, !isHiddenOrHasHiddenAncestor else { return }
         pointerPlace = place
         host.movement.move(self, .place, at: place)
+    }
+
+    /// Stop tracking an active pointer press without dispatching a release event.
+    package func clearPress() {
+        guard press != nil else { return }
+        press = nil
+        host?.movement.forgetPress(in: self)
+    }
+
+    /// Stop tracking pointer hover without dispatching a leave event.
+    package func clearHover() {
+        pointerPlace = nil
+        host?.movement.dropPlace(in: self)
     }
 
     /// The pointer is no longer over the surface. True once for each time that it came.

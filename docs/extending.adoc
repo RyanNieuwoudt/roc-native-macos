@@ -64,9 +64,12 @@ Use `Ui.slider` and `host/elements/SliderKind.swift` as a worked example.
 The slider can receive its range and value in any order and sends an
 input event when the user moves it.
 
-. In `platform/Ui.roc`, define the props, builder and wire name. Give
-  each prop a native default. Test the encoded words and any limits
-  with `expect`.
+. In `platform/Look.roc`, define any shared look types, defaults and pure
+  wire encoders with `expect` tests. Add the props and builder to both
+  `platform/TeaUi.roc` and `platform/SignalsUi.roc` (or add a
+  `ControlSpec` to `scripts/src/UiCatalog.roc` for mechanical controls),
+  using the same wire name. Run `roc run scripts/ui_gen.roc -- --check`
+  to confirm declaration parity between `SignalsUi` and `TeaUi`.
 . Add `host/elements/<Name>Kind.swift`. Pick a basename unique across
   the host. Declare a final `@MainActor` class inheriting `ElementHandler`
   and conforming to `ElementKind`. List its wire names in `names`.
@@ -220,11 +223,12 @@ Apps style elements through props records in AppKit's own vocabulary; the
 API is in xref:ui.adoc#ui-looks[the Ui reference] and the attribute grammar and
 AppKit mapping in xref:architecture-views.adoc#looks[Looks]. Adding a look:
 
-. a defaulted field on the props type in `Ui.roc` whose type is a tag union
+. a defaulted field on the props type in `TeaUi.roc` and `SignalsUi.roc`
+  (with its type in `Look.roc`) whose type is a tag union
   (or a number with a real native default), with a "platform decides" tag
   such as `Auto` or `Standard` rather than a magic zero;
-. a word function outside the `Ui := [].{ … }` block, and an `expect` for
-  its words;
+. a word function in `Look.roc` outside the `Look := [].{ … }` block,
+  and an `expect` for its words;
 . a `set` case in the control's `*Kind.swift` file that parses the word and calls
   `fatal` on anything else, independent of the order attributes arrive in
   (a template row applies them in dictionary order);

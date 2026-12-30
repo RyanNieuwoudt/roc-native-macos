@@ -68,7 +68,7 @@ Other listed kinds are reserved, and unlisted kinds are free.
 | 13, 14 | Active requests. Digests of a list of files, and URL, respectively.
 | 12 | Active request. HTTP with a file as its body. It has the handle of the file, and the payload is that of 1 with `start:u64 length:u64` in place of `body:str`.
 | 15 | HTTP request with a file body.
-| 16, 22 | Active requests. Media changes and environment snapshots, respectively (`Engine.media_changes, Engine.environment`).
+| 16, 22 | Active requests. Media changes and environment snapshots, respectively (`App.media_changes, App.environment`).
 | 18 | Retired. Local storage changes from another tab. The former macOS host accepted the subscription without emitting updates.
 | 19, 64 | Active requests. Copy text or HTML, and a PNG file, respectively (`Clipboard`). The body of 19 is `text:str`, then 0, or 1 and `html:str`. That of 64 is `1:u8 start:u64 len:u64`.
 | 40, 47 | Folder listings.
@@ -105,6 +105,7 @@ Other listed kinds are reserved, and unlisted kinds are free.
 | 344 | Audio output devices.
 | 350–355 | Page-side `System` services.
 | 356–399 | Remaining worker and network services.
+| 65000 | Active command (internal to embedded islands). `Tea.emit_to_tea`; intercepted by `StreamRemap` and delivered to the parent TEA program's `on_emit` handler without crossing to the host.
 |===
 
 [#service-answer-tags]
@@ -146,7 +147,7 @@ listed tags are reserved, and unlisted tags are free.
 | 75 | Active. The files the user picked, with their handles. The record is that of a file event.
 | 76 | Active. The folder the user picked, as `name:str`, with its handle.
 | 81–83 | Allocated. Environment snapshot failures. `Environment` decodes unsampled fact, timeout and refusal, respectively.
-| 84 | Allocated. Clock unavailable. `HostEffects` decodes this tag.
+| 84 | Allocated. Clock unavailable. `Clock` decodes this tag.
 | 192 | Active. Updates of a streaming worker job.
 | 193, 194 | Active. An input kept for a preparation, with its handle, and a refusal. Its byte is 0 when the page keeps as many inputs as it may and 1 when its handle table is full.
 | 195 | Active. A worker job that a quit waits for could not be sent. Its byte says why.

@@ -7,8 +7,7 @@ import logic.Desk
 import logic.Tags
 import logic.VCard
 import Csv
-import pf.Engine exposing [File]
-import pf.Files
+import pf.Files exposing [File]
 import pf.Print
 import pf.RowSet
 import pf.Sqlite

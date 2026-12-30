@@ -1,5 +1,5 @@
 import logic.Palette
-import pf.Ui
+import pf.TeaUi as Ui
 
 ## The looks that the gallery can have. A theme is a value: it holds the props that
 ## the pages pass to the builders, so a page says what a text is for and the theme

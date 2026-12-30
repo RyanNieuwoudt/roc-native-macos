@@ -1,6 +1,7 @@
-import engine.Engine
+import engine.Engine as Upstream
 import engine.EngineHost
 import engine.WireCodec
+import Effect
 import HandleWire
 import ServiceWire
 
@@ -66,7 +67,7 @@ FileInternal := [].{
 		to_inspect = |file| "File(${Str.inspect(file.name)}, ${file.len.to_str()} bytes)"
 
 		## A native file URL for the whole file. A byte range has no URL of its own.
-		object_url : File -> Engine.Ask(Str, FileError)
+		object_url : File -> Effect.Ask(Str, FileError)
 		object_url = |file| ask_file(
 			file,
 			{
@@ -132,7 +133,7 @@ FileInternal := [].{
 		## In a worker job, the 32-byte SHA-256 digest of the whole file or range,
 		## however large. The host reads it a piece at a time, so the job never holds
 		## the bytes. A file that was changed in place answers `Unreadable`. On the
-		## page, ask `Engine.sha256`.
+		## page, ask `Files.sha256`.
 		sha256! : File => Try(List(U8), [Unreadable])
 		sha256! = |file| digest!(file, "sha256!", { before: 0, total: 0, reports: 0 })
 
@@ -280,13 +281,13 @@ FileInternal := [].{
 	## one into the UI heap. The results come in lists, in the order in which the
 	## files finish, until each file has answered once. A file that has none says
 	## why in its own result. No files answer once, with an empty list.
-	sha256 : List(File) -> Engine.Ask(List(Digested), [Refused])
+	sha256 : List(File) -> Effect.Ask(List(Digested), [Refused])
 	sha256 = |files| {
 		var $payload = List.with_capacity(1 + 16 * files.len()).append(1)
 		for file in files {
 			$payload = ServiceWire.put_u64(ServiceWire.put_u64($payload, file.start), file.len)
 		}
-		EngineHost.service_ask(
+		Effect.ask(
 			{
 				kind: 13,
 				payload: $payload,
@@ -304,8 +305,8 @@ FileInternal := [].{
 	AssetError : [TooManyHandles, Unavailable, Refused]
 
 	## For the platform's `Files.store`.
-	store : Str, File -> Engine.Ask({}, StoreError)
-	store = |key, file| EngineHost.service_ask(
+	store : Str, File -> Effect.Ask({}, StoreError)
+	store = |key, file| Effect.ask(
 		stored_request(61, ServiceWire.put_str(range_payload([], file, 4 + key.count_utf8_bytes()), key), [file.blob]),
 		|outcome| match stored_outcome(outcome) {
 			Done => Ok({})
@@ -321,8 +322,8 @@ FileInternal := [].{
 	)
 
 	## For the platform's `Files.asset`. The answers are those for a stored file.
-	asset : Str -> Engine.Ask(File, AssetError)
-	asset = |name| EngineHost.service_ask(
+	asset : Str -> Effect.Ask(File, AssetError)
+	asset = |name| Effect.ask(
 		stored_request(204, ServiceWire.put_str([], name), []),
 		|outcome| match stored_outcome(outcome) {
 			Found(file) => Ok(file)
@@ -334,8 +335,8 @@ FileInternal := [].{
 	)
 
 	## For the platform's `Files.stored`.
-	stored : Str -> Engine.Ask(File, StoredError)
-	stored = |key| EngineHost.service_ask(
+	stored : Str -> Effect.Ask(File, StoredError)
+	stored = |key| Effect.ask(
 		stored_request(62, ServiceWire.put_str([], key), []),
 		|outcome| match stored_outcome(outcome) {
 			Found(file) => Ok(file)
@@ -349,8 +350,8 @@ FileInternal := [].{
 	)
 
 	## For the platform's `Files.remove`.
-	remove : Str -> Engine.Ask({}, RemoveError)
-	remove = |key| EngineHost.service_ask(
+	remove : Str -> Effect.Ask({}, RemoveError)
+	remove = |key| Effect.ask(
 		stored_request(63, ServiceWire.put_str([], key), []),
 		|outcome| match stored_outcome(outcome) {
 			Done => Ok({})
@@ -366,8 +367,8 @@ FileInternal := [].{
 	ForgetError : [NotGranted, KeyTooLong, Unavailable, Refused]
 
 	## For the platform's `Files.remember`.
-	remember : Str, File -> Engine.Ask({}, RememberError)
-	remember = |key, file| EngineHost.service_ask(
+	remember : Str, File -> Effect.Ask({}, RememberError)
+	remember = |key, file| Effect.ask(
 		stored_request(205, ServiceWire.put_str([], key), [file.blob]),
 		|outcome| match remembered_outcome(outcome) {
 			Done => Ok({})
@@ -384,8 +385,8 @@ FileInternal := [].{
 	)
 
 	## For the platform's `Files.remembered`.
-	remembered : Str -> Engine.Ask(File, RememberedError)
-	remembered = |key| EngineHost.service_ask(
+	remembered : Str -> Effect.Ask(File, RememberedError)
+	remembered = |key| Effect.ask(
 		stored_request(206, ServiceWire.put_str([], key), []),
 		|outcome| match remembered_outcome(outcome) {
 			Found(file) => Ok(file)
@@ -403,8 +404,8 @@ FileInternal := [].{
 	)
 
 	## For the platform's `Files.forget`.
-	forget : Str -> Engine.Ask({}, ForgetError)
-	forget = |key| EngineHost.service_ask(
+	forget : Str -> Effect.Ask({}, ForgetError)
+	forget = |key| Effect.ask(
 		stored_request(207, ServiceWire.put_str([], key), []),
 		|outcome| match remembered_outcome(outcome) {
 			Done => Ok({})
@@ -473,7 +474,7 @@ FileInternal := [].{
 	SaveError : [InvalidName, Unreadable, AccessDenied, DiskFull, TooManyHandles, Unavailable, NotGranted, Refused]
 
 	## For the platform's `Files.save_file`.
-	save_file : File, SaveFileProps -> Engine.Ask(SaveResult, SaveError)
+	save_file : File, SaveFileProps -> Effect.Ask(SaveResult, SaveError)
 	save_file = |file, SaveFileProps.({ suggested_name })| {
 		request = |payload, handles, local_refusal| {
 			kind: 65,
@@ -483,12 +484,12 @@ FileInternal := [].{
 			local_refusal,
 		}
 		if is_file_name(suggested_name) {
-			EngineHost.service_ask(
+			Effect.ask(
 				request(ServiceWire.put_str(range_payload([], file, 4 + suggested_name.count_utf8_bytes()), suggested_name), [file.blob], None),
 				save_outcome,
 			)
 		} else {
-			EngineHost.service_ask(request([], [], Refused([])), |_| Err(InvalidName))
+			Effect.ask(request([], [], Refused([])), |_| Err(InvalidName))
 		}
 	}
 
@@ -504,13 +505,13 @@ FileInternal := [].{
 	FinishDropError : [DropOver, Unreadable, AccessDenied, DiskFull, Unavailable, NotGranted, Refused]
 
 	## For the platform's `Files.finish_drop`.
-	finish_drop : DropPlace, Try(File, [NoFile]) -> Engine.Ask({}, FinishDropError)
+	finish_drop : DropPlace, Try(File, [NoFile]) -> Effect.Ask({}, FinishDropError)
 	finish_drop = |{ place }, made| {
 		(payload, handles) = match made {
 			Ok(file) => (range_payload([1], file, 0), [place, file.blob])
 			Err(NoFile) => ([0], [place])
 		}
-		EngineHost.service_ask(
+		Effect.ask(
 			{
 				kind: 202,
 				payload,
@@ -530,18 +531,22 @@ FileInternal := [].{
 		if (is_file_name(clean)) clean else "Untitled"
 	}
 
+	## Decode a `drag-out` handles event payload into its drop place and lift number.
+	decode_drag_out : List(U8), List(EngineHost.HostHandle) -> Try({ place : DropPlace, lift : U64 }, Str)
+	decode_drag_out = |bytes, handles| match (handles, get_u64({ bytes, offset: 0 })) {
+		([place], Ok({ value, rest })) if rest.offset == bytes.len() and HandleWire.kind(place) == drop_kind => Ok({ place: { place }, lift: value })
+		_ => Err("a dragged file needs one place and the number of its drag")
+	}
+
 	## Hear that a receiver took the drag and waits for its file. `lift` is the
 	## number of the gesture with which a list's drag began.
-	on_drag_out : Engine.HandlerOf(ctx, { place : DropPlace, lift : U64 }) -> Engine.Attr(ctx)
+	on_drag_out : Upstream.HandlerOf(ctx, { place : DropPlace, lift : U64 }) -> Upstream.Attr(ctx)
 	on_drag_out = |handler| EngineHost.on_handles(
 		{
 			event: "drag-out",
 			kind: FileInternal.event_kind,
 			policy: { prevent: False, stop: False },
-			decode: |bytes, handles| match (handles, get_u64({ bytes, offset: 0 })) {
-				([place], Ok({ value, rest })) if rest.offset == bytes.len() and HandleWire.kind(place) == drop_kind => Ok({ place: { place }, lift: value })
-				_ => Err("a dragged file needs one place and the number of its drag")
-			},
+			decode: FileInternal.decode_drag_out,
 		},
 		handler,
 	)
@@ -549,8 +554,8 @@ FileInternal := [].{
 	QuickLookError : [NotGranted, FileGone, Unavailable, Refused]
 
 	## For the platform's `Files.quick_look`.
-	quick_look : File -> Engine.Ask([Closed], QuickLookError)
-	quick_look = |file| EngineHost.service_ask(
+	quick_look : File -> Effect.Ask([Closed], QuickLookError)
+	quick_look = |file| Effect.ask(
 		{
 			kind: 203,
 			payload: [],
@@ -663,8 +668,8 @@ FileInternal := [].{
 
 Reach : HandleWire.Reach
 
-ask_file : FileInternal.File, { kind : U16, payload : List(U8), read : EngineHost.ServiceOutcome -> Try(value, FileInternal.FileError) } -> Engine.Ask(value, FileInternal.FileError)
-ask_file = |file, { kind, payload, read }| EngineHost.service_ask(
+ask_file : FileInternal.File, { kind : U16, payload : List(U8), read : EngineHost.ServiceOutcome -> Try(value, FileInternal.FileError) } -> Effect.Ask(value, FileInternal.FileError)
+ask_file = |file, { kind, payload, read }| Effect.ask(
 	{
 		kind,
 		payload,

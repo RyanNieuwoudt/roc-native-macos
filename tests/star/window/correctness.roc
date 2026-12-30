@@ -3,8 +3,8 @@ app [target] {
 	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst",
 }
 
-import pf.Engine
-import pf.Ui
+import pf.Signals
+import pf.SignalsUi as Ui
 import pf.UiWords
 import star.Fuzz
 import star.Star
@@ -257,7 +257,7 @@ presentation_ok = |word| {
 
 buttons_ok : List(U8) -> Bool
 buttons_ok = |bytes| {
-	buttons : List(Ui.AlertButton(Engine.Root))
+	buttons : List(Ui.AlertButton(Signals.Root))
 	buttons = bytes.map(
 		|byte| {
 			role = match byte % 3 {
@@ -265,7 +265,7 @@ buttons_ok = |bytes| {
 				1 => Cancel
 				_ => Destructive
 			}
-			Ui.AlertButton.{ title: byte.to_str(), role, on_press: Engine.handle(|_| []) }
+			Ui.AlertButton.{ title: byte.to_str(), role, on_press: Signals.handle(|_| []) }
 		},
 	)
 	cancels = bytes.keep_if(|byte| byte % 3 == 1).len()

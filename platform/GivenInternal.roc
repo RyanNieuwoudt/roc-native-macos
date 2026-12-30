@@ -1,5 +1,6 @@
-import engine.Engine
+import engine.Engine as Upstream
 import engine.EngineHost
+import Effect
 import FileInternal
 import FolderInternal
 import HandleWire
@@ -16,12 +17,12 @@ GivenInternal := [].{
 	Received : { files : List(FileInternal.File), folders : List(FolderInternal.Folder), refused : U64 }
 
 	## A handler for a file picker, drop or paste event.
-	FilesHandler(ctx) : Engine.HandlerOf(ctx, Received)
+	FilesHandler(ctx) : Upstream.HandlerOf(ctx, Received)
 
 	## Listen for files chosen in a file picker or dropped from Finder.
-	on_files : [Change, Drop, Paste], FilesHandler(ctx) -> Engine.Attr(ctx)
+	on_files : [Change, Drop, Paste], FilesHandler(ctx) -> Upstream.Attr(ctx)
 	on_files = |event, handler| {
-		name : Engine.EventType
+		name : Upstream.EventType
 		name = match event {
 			Change => "change"
 			Drop => "drop"
@@ -43,8 +44,8 @@ GivenInternal := [].{
 	PickFilesError : [NotGranted, Unavailable, Refused]
 
 	## For the platform's `Files.pick_files`.
-	pick_files : FileInternal.PickFilesProps -> Engine.Ask(PickFilesResult, PickFilesError)
-	pick_files = |props| EngineHost.service_ask(
+	pick_files : FileInternal.PickFilesProps -> Effect.Ask(PickFilesResult, PickFilesError)
+	pick_files = |props| Effect.ask(
 		{
 			kind: 59,
 			payload: pick_payload(props),

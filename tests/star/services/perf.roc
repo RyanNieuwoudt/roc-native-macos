@@ -6,7 +6,7 @@ app [target] {
 
 import engine.EngineHost
 import pf.Boot
-import pf.Engine
+import pf.Signals
 import pf.FileInternal
 import pf.FileWire
 import pf.ServiceWire
@@ -113,14 +113,14 @@ target = Star.suite([
 		name: "rows-distinct",
 		cases: row_counts,
 		setup: |count| rows(count, count // 2),
-		run: |items| Engine.Rows.distinct(items, |item| item.key),
+		run: |items| Signals.Rows.distinct(items, |item| item.key),
 		max_growth: Linear,
 	}),
 	Bench.workload({
 		name: "rows-from-list",
 		cases: row_counts,
 		setup: |count| rows(count, count),
-		run: |items| Engine.Rows.from_list(items, |item| item.key),
+		run: |items| Signals.Rows.from_list(items, |item| item.key),
 		max_growth: Linear,
 	}),
 ])
@@ -207,7 +207,7 @@ expect {
 expect {
 	duplicates = rows(64, 32)
 	unique = rows(64, 64)
-	Engine.Rows.distinct(duplicates, |item| item.key).to_list() == duplicates.take_first(32)
-		and Engine.Rows.from_list(unique, |item| item.key).map_ok(|keyed| keyed.to_list()) == Ok(unique)
-		and Engine.Rows.from_list(duplicates, |item| item.key) == Err(DuplicateKey("0"))
+	Signals.Rows.distinct(duplicates, |item| item.key).to_list() == duplicates.take_first(32)
+		and Signals.Rows.from_list(unique, |item| item.key).map_ok(|keyed| keyed.to_list()) == Ok(unique)
+		and Signals.Rows.from_list(duplicates, |item| item.key) == Err(DuplicateKey("0"))
 }

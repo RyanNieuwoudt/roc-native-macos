@@ -1,10 +1,12 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
 import pf.Cmd
-import pf.Engine
+import pf.Effect
+import pf.Files
 import pf.Grants
 import pf.System
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Worker
 
 # tag::grant[]
@@ -13,9 +15,9 @@ grants = Grants.use([Grants.workers, Grants.files, Grants.cmd({ programs: ["/bin
 # end::grant[]
 
 ## Jobs that run programs which every Mac has.
-main : Engine.Program(_)
+main : Tea.Program(Model, Msg)
 main =
-	Engine.program_store({}, |_boot| store, |_boot| view())
+	Tea.program({ init, update, view })
 		.with_workers([
 			say.registration(),
 			show.registration(),
@@ -44,7 +46,7 @@ say = Worker.task({
 # end::say[]
 
 ## A file that a person dropped, by its path.
-show : Worker.Task(Engine.File, List(Str), Problem)
+show : Worker.Task(Files.File, List(Str), Problem)
 show = Worker.task({
 	name: "roc-native-macos.fixture/cmd/show",
 	run!: |file| {
@@ -198,61 +200,79 @@ ask_prepared = prepared.task({ name: "roc-native-macos.fixture/cmd/prepared/ask"
 
 Problem : [Start(Cmd.RunError), Talk(Cmd.IoError), Write(Cmd.WriteError), Line(Cmd.LineError)]
 
-Scene : [Nothing, Saying, Showing(Engine.File), Ending, Listing(Str), Talking, Killing, Refused, Held, Computing, Preparing]
+Scene : [Nothing, Saying, Showing(Files.File), Ending, Listing(Str), Talking, Killing, Refused, Held, Computing, Preparing]
 
-store = Engine.store(
-	Programs,
-	{
-		scene: Engine.cell(Nothing),
-		beside: Engine.cell(Bool.False),
-		told: Engine.cell([]),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-cells : {
-	scene : Engine.Cell(_, Scene),
-	beside : Engine.Cell(_, Bool),
-	told : Engine.Cell(_, List(Str)),
+Model : {
+	told : List(Str),
+	scene_slots : U64,
 }
-cells = store.cells()
 
-view : () -> Engine.Elem(Engine.StoreRoot(_))
-view = || Ui.vstack(
+Msg : [
+	Ask(Scene),
+	Show(Files.Received),
+	SayBeside,
+	Received(Try(List(Str), Worker.Error(Problem))),
+]
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || ({ told: [], scene_slots: 0 }, Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	Ask(scene) => {
+		asks = plan(scene)
+		var $cmds = []
+		for slot in (asks.len()).until(model.scene_slots) {
+			$cmds = $cmds.append(Tea.cancel("scene-${slot.to_str()}"))
+		}
+		({ told: [], scene_slots: asks.len() }, Tea.batch($cmds.concat(asks.map_with_index(|ask, slot| Tea.latest("scene-${slot.to_str()}", ask, |answer| Received(answer))))))
+	}
+	Show({ files, .. }) => match files {
+		[file, ..] => {
+			asks = plan(Showing(file))
+			var $cmds = []
+			for slot in (asks.len()).until(model.scene_slots) {
+				$cmds = $cmds.append(Tea.cancel("scene-${slot.to_str()}"))
+			}
+			({ told: [], scene_slots: asks.len() }, Tea.batch($cmds.concat(asks.map_with_index(|ask, slot| Tea.latest("scene-${slot.to_str()}", ask, |answer| Received(answer))))))
+		}
+		[] => (model, Tea.none())
+	}
+	SayBeside => (model, Tea.latest("beside", say.ask("In between"), |answer| Received(answer)))
+	Received(result) => (
+		{
+			..model,
+			told: match result {
+				Ok(lines) => lines
+				Err(problem) => [Str.inspect(problem)]
+			},
+		},
+		Tea.none(),
+	)
+}
+
+view : Model -> Tea.View(Msg)
+view = |model| Ui.vstack(
 	{ padding: All(16), align: Fill },
 	[
-		Ui.button("Say", { on_press: ask_for(Saying) }),
-		Ui.file_button(
-			"Show",
-			{
-				on_files: Engine.handle(
-					|{ files, .. }| match files {
-						[file, ..] => [cells.scene.set(Showing(file)), cells.told.set([])]
-						[] => []
-					},
-				),
-			},
-		),
-		Ui.button("Ends", { on_press: ask_for(Ending) }),
-		Ui.button("Lines", { on_press: ask_for(Listing("printf 'one\\n\\nlast'")) }),
-		Ui.button("Not text", { on_press: ask_for(Listing("printf 'one\\n\\377\\n'")) }),
-		Ui.button("Talk", { on_press: ask_for(Talking) }),
-		Ui.button("Kill", { on_press: ask_for(Killing) }),
-		Ui.button("Refused", { on_press: ask_for(Refused) }),
-		Ui.button("Hold", { on_press: ask_for(Held) }),
-		Ui.button("Say first, behind an endless job", { on_press: ask_for(Computing) }),
-		Ui.button("Say beside them", { on_press: Engine.handle(|_| [cells.beside.set(Bool.True)]) }),
-		Ui.button("In a preparation", { on_press: ask_for(Preparing) }),
-		Ui.button("Cancel", { on_press: ask_for(Nothing) }),
-		Ui.text(cells.told.signal().map(|lines| Str.join_with(lines, "\n")), {}),
-		Engine.watch_latest(cells.scene.signal(), plan, Engine.react(received)),
-		Engine.watch_latest(cells.beside.signal(), |beside| if (beside) [say.ask("In between")] else [], Engine.react(received)),
+		Ui.button("Say", { on_press: Ask(Saying) }),
+		Ui.file_button("Show", { on_files: |received| Show(received) }),
+		Ui.button("Ends", { on_press: Ask(Ending) }),
+		Ui.button("Lines", { on_press: Ask(Listing("printf 'one\\n\\nlast'")) }),
+		Ui.button("Not text", { on_press: Ask(Listing("printf 'one\\n\\377\\n'")) }),
+		Ui.button("Talk", { on_press: Ask(Talking) }),
+		Ui.button("Kill", { on_press: Ask(Killing) }),
+		Ui.button("Refused", { on_press: Ask(Refused) }),
+		Ui.button("Hold", { on_press: Ask(Held) }),
+		Ui.button("Say first, behind an endless job", { on_press: Ask(Computing) }),
+		Ui.button("Say beside them", { on_press: SayBeside }),
+		Ui.button("In a preparation", { on_press: Ask(Preparing) }),
+		Ui.button("Cancel", { on_press: Ask(Nothing) }),
+		Ui.text(Str.join_with(model.told, "\n"), {}),
 	],
 )
 
-ask_for = |scene| Engine.handle(|_| [cells.scene.set(scene), cells.told.set([])])
-
-plan : Scene -> List(Engine.Ask(List(Str), Worker.Error(Problem)))
+plan : Scene -> List(Effect.Ask(List(Str), Worker.Error(Problem)))
 plan = |scene| match scene {
 	Nothing => []
 	Saying => [say.ask("$HOME; \"it's\" *")]
@@ -266,13 +286,3 @@ plan = |scene| match scene {
 	Computing => [endless.ask({}), said_first.ask({})]
 	Preparing => [ask_prepared.ask({ init: Value({}), input: {} })]
 }
-
-received : _, Try(List(Str), Worker.Error(Problem)) -> List(Engine.Write(_))
-received = |_, result| [
-	cells.told.set(
-		match result {
-			Ok(lines) => lines
-			Err(problem) => [Str.inspect(problem)]
-		},
-	),
-]

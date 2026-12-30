@@ -1,16 +1,17 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
+import pf.Signals
+import pf.App
 import pf.Grants
-import pf.Ui
+import pf.SignalsUi as Ui
 
 grants = Grants.none
 
 ## Two window declarations cannot claim the same saved frame.
-main : Engine.Program(_)
-main = Engine.program(
-	|| Engine.each(
-		Engine.const(Engine.Rows.by_position(["First", "Second"])),
+main : App.Program(_)
+main = Signals.program(
+	|| Signals.each(
+		Signals.const(Signals.Rows.by_position(["First", "Second"])),
 		|row| Ui.window({ frame: Remember("main") }, Ui.text(row.item(), {})),
 	),
 )

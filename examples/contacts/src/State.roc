@@ -3,12 +3,12 @@ import logic.Cards
 import logic.Contact
 import logic.Desk
 import pf.App
-import pf.Engine exposing [File, Signal, Table]
-import pf.Files
+import pf.Files exposing [File]
 import pf.Print
 import pf.RowSet
+import pf.Signals exposing [Signal, Table]
+import pf.SignalsUi as Ui
 import pf.Sqlite
-import pf.Ui
 import Shelf
 
 ## What the window shows and what the person typed, in one store. Editor
@@ -65,32 +65,32 @@ State := [Contacts].{
 
 	## Keep what the person sees and types in one app store. `desk` has the rows of
 	## the book, the questions and the edits that wait, and the open database.
-	store = Engine.store(
+	store = Signals.store(
 		State.Contacts,
 		{
-			desk: Engine.cell(Desk.opening(RowSet.none())),
-			book: Engine.cell(1.U64),
-			companies: Engine.cell([]),
-			order: Engine.cell(Unsorted),
-			directory_open: Engine.cell(Bool.True),
-			cards: Engine.cell(Cards.empty),
-			drafts: Engine.table(Table.empty({})),
-			focusing: Engine.outbox_cell({}),
-			picking: Engine.outbox_cell({}),
-			panel_open: Engine.cell(Bool.False),
-			importing: Engine.outbox_cell({}),
-			read: Engine.cell(Idle),
-			unsure: Engine.cell(Known),
-			saving: Engine.outbox_cell({}),
-			left_out: Engine.cell({ contacts: 0, photos: 0 }),
-			drops: Engine.cell({ last: 0, places: [] }),
-			dropping: Engine.outbox_cell({}),
-			papers: Engine.cell([]),
-			printing: Engine.cell(NotYet),
-			leaving: Engine.cell(Dismissed),
-			quitting: Engine.outbox_cell({}),
-			notice: Engine.cell(""),
-		}.Engine.Cells,
+			desk: Signals.cell(Desk.opening(RowSet.none())),
+			book: Signals.cell(1.U64),
+			companies: Signals.cell([]),
+			order: Signals.cell(Unsorted),
+			directory_open: Signals.cell(Bool.True),
+			cards: Signals.cell(Cards.empty),
+			drafts: Signals.table(Table.empty({})),
+			focusing: Signals.outbox_cell({}),
+			picking: Signals.outbox_cell({}),
+			panel_open: Signals.cell(Bool.False),
+			importing: Signals.outbox_cell({}),
+			read: Signals.cell(Idle),
+			unsure: Signals.cell(Known),
+			saving: Signals.outbox_cell({}),
+			left_out: Signals.cell({ contacts: 0, photos: 0 }),
+			drops: Signals.cell({ last: 0, places: [] }),
+			dropping: Signals.outbox_cell({}),
+			papers: Signals.cell([]),
+			printing: Signals.cell(NotYet),
+			leaving: Signals.cell(Dismissed),
+			quitting: Signals.outbox_cell({}),
+			notice: Signals.cell(""),
+		}.Signals.Cells,
 	)
 
 	# TODO(open-top-level)
@@ -99,38 +99,38 @@ State := [Contacts].{
 	## type open, and Roc then builds the whole store again at each reference
 	## to `cells` instead of once at compile time.
 	cells : {
-		desk : Engine.Cell(_, People),
-		book : Engine.Cell(_, U64),
-		companies : Engine.Cell(_, List(Book.Company)),
-		order : Engine.Cell(_, Ui.ColumnSort),
-		directory_open : Engine.Cell(_, Bool),
-		cards : Engine.Cell(_, Cards),
-		drafts : Engine.Cell(_, Table(Str, Form)),
-		focusing : Engine.OutboxCell(_, Str),
-		picking : Engine.OutboxCell(_, {}),
-		panel_open : Engine.Cell(_, Bool),
-		importing : Engine.OutboxCell(_, Import),
-		read : Engine.Cell(_, Ui.Progress),
-		unsure : Engine.Cell(_, Outcome),
-		saving : Engine.OutboxCell(_, File),
-		left_out : Engine.Cell(_, Desk.LeftOut),
-		drops : Engine.Cell(_, Drops),
-		dropping : Engine.OutboxCell(_, Dropped),
-		papers : Engine.Cell(_, List({ number : U64, paper : Paper })),
-		printing : Engine.Cell(_, Printing),
-		leaving : Engine.Cell(_, Ui.AlertPresentation),
-		quitting : Engine.OutboxCell(_, Engine.Command),
-		notice : Engine.Cell(_, Str),
+		desk : Signals.Cell(_, People),
+		book : Signals.Cell(_, U64),
+		companies : Signals.Cell(_, List(Book.Company)),
+		order : Signals.Cell(_, Ui.ColumnSort),
+		directory_open : Signals.Cell(_, Bool),
+		cards : Signals.Cell(_, Cards),
+		drafts : Signals.Cell(_, Table(Str, Form)),
+		focusing : Signals.OutboxCell(_, Str),
+		picking : Signals.OutboxCell(_, {}),
+		panel_open : Signals.Cell(_, Bool),
+		importing : Signals.OutboxCell(_, Import),
+		read : Signals.Cell(_, Ui.Progress),
+		unsure : Signals.Cell(_, Outcome),
+		saving : Signals.OutboxCell(_, File),
+		left_out : Signals.Cell(_, Desk.LeftOut),
+		drops : Signals.Cell(_, Drops),
+		dropping : Signals.OutboxCell(_, Dropped),
+		papers : Signals.Cell(_, List({ number : U64, paper : Paper })),
+		printing : Signals.Cell(_, Printing),
+		leaving : Signals.Cell(_, Ui.AlertPresentation),
+		quitting : Signals.OutboxCell(_, Signals.Command),
+		notice : Signals.Cell(_, Str),
 	}
 	cells = State.store.cells()
 
 	## Change what the desk asks for or keeps.
-	at_desk : (People -> People) -> List(Engine.Write(_))
+	at_desk : (People -> People) -> List(Signals.Write(_))
 	at_desk = |change| [State.cells.desk.update(change)]
 
 	## Put a document behind those that wait for the print panel. The number tells two
 	## prints of the same thing apart.
-	print : Paper -> Engine.Write(_)
+	print : Paper -> Signals.Write(_)
 	print = |paper| State.cells.papers.update(|waiting| waiting.append({ number: waiting.last().map_ok(|{ number, .. }| number + 1) ?? 0, paper }))
 
 	## The papers that Stop leaves, because their pages are on the way to the printer.
@@ -142,7 +142,7 @@ State := [Contacts].{
 
 	## What the last answer said about the book.
 	shown : () -> Signal(ctx, Desk.Shown(File))
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
+		where [ctx.store : () -> Signals.Reach(ctx, _)]
 	shown = || State.cells.desk.signal().map(|desk| desk.shown())
 
 	## The open cards with text that nobody saved.
@@ -150,7 +150,7 @@ State := [Contacts].{
 	changed_cards = |drafts| drafts.fold([], |names, name, card| if (State.is_changed(card)) names.append(name) else names)
 
 	has_changes : () -> Signal(ctx, Bool)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
+		where [ctx.store : () -> Signals.Reach(ctx, _)]
 	has_changes = || State.cells.drafts.signal().map(|drafts| !State.changed_cards(drafts).is_empty())
 
 	## Whether edits wait that no job is going to save by itself.
@@ -159,10 +159,10 @@ State := [Contacts].{
 
 	## Make an edit. When no job can save it the directory opens in the same turn and
 	## says so, because the card that closes can be the last window.
-	edit : People, (People -> People) -> List(Engine.Write(_))
+	edit : People, (People -> People) -> List(Signals.Write(_))
 	edit = |before, change| State.at_desk(change).concat(if (State.has_failed(change(before))) [State.cells.directory_open.set(Bool.True)] else [])
 
-	leave : Engine.Command -> List(Engine.Write(_))
+	leave : Signals.Command -> List(Signals.Write(_))
 	leave = |command| [State.cells.leaving.set(Dismissed), State.cells.quitting.post(command)]
 
 	## The app's own choice of who is selected.

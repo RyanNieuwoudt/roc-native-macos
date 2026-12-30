@@ -168,11 +168,11 @@ xref:ui.adoc#ui-looks[Looks] for the available colours.
 A surface with `pacing: Ambient` follows Reduce Motion without code of yours. For other motion, ask for the setting:
 
 [specs="examples/media-player/tests/specs/reduced-motion.scm"]
-Declare `media: SystemFacts.queries` when you call `Engine.program_store`.
-In the store initializer, set the initial value of a cell from
-`SystemFacts.at_boot(boot) ?? SystemFacts.usual`. Put an `Engine.watch`
-in a part of the view that stays mounted. Return `SystemFacts.changes()`
-from its plan. For each `Ok(change)` update the cell with
+Declare `media: SystemFacts.queries` when you call `Tea.program_boot`
+(or `Signals.program_store`). In `init`, set the initial value on `Model` from
+`SystemFacts.at_boot(boot) ?? SystemFacts.usual`. Subscribe to
+`SystemFacts.changes()` with `Tea.sub` at the root (or `Signals.watch` in a
+Signals app). For each `Ok(change)` update the stored value with
 `|facts| facts.apply(change)`. This preserves the other settings even
 when one changes between launch and subscription.
 

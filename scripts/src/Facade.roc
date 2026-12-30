@@ -1,10 +1,10 @@
-## Generate the Engine and Layout facades from the pinned engine and the
+## Generate the Signals and Layout facades from the pinned engine and the
 ## platform modules that implement macOS services.
 Facade := [].{
 
 	## The package modules the platform re-exposes, in `exposes` order.
 	modules : List(Str)
-	modules = ["Engine", "Layout"]
+	modules = ["Signals", "Layout"]
 
 	## A re-export source and its selection. Upstream members keep their
 	## names. Local modules explicitly list their public members and any aliases.
@@ -12,21 +12,21 @@ Facade := [].{
 
 	sources : Str -> List(Source)
 	sources = |name| {
-		upstream = |excluded| { module_name: name, import_as: "Upstream", upstream: True, selection: Except(excluded) }
-		if name == "Engine" {
+		upstream = |module_name, excluded| { module_name, import_as: "Upstream", upstream: True, selection: Except(excluded) }
+		if name == "Signals" {
 			[
 				# The platform program carries boot declarations and worker registrations.
-				# The host tells of no element's scroll or visibility, and of a size only through `Ui.surface`.
-				upstream(["Program", "ProgramBuilder", "ProgramProps", "program", "program_store", "program_startup", "program_startup_store", "mounts", "on_scroll", "on_size", "on_seen", "SeenProps"]),
-				local("HostEffects", "HostEffects", ["Method", "Cache", "Credentials", "HttpProps", "UploadProps", "UploadMethod", "HttpFailure", "Response", "WorkFault", "http", "upload", "timer", "interval", "storage_get", "session_get", "storage_set", "storage_remove", "environment", "EnvironmentError", "media_changes", "object_url", "Digested", "sha256"]),
-				{ module_name: "Boot", import_as: "HostBoot", upstream: False, selection: Only([("Facts", "Boot"), ("ProgramProps", "ProgramProps"), ("Zone", "Zone"), ("utc", "utc"), ("boot_storage", "boot_storage"), ("boot_session", "boot_session"), ("boot_env", "boot_env"), ("boot_media", "boot_media"), ("boot_url", "boot_url")]) },
-				local("ProgramCore", "ProgramCore", ["Program", "program", "program_boot", "program_store", "program_startup", "program_startup_store", "mounts"]),
-				local("FileInternal", "FileInternal", ["File", "Builder", "FileError", "ReadProps"]),
-				local("GivenInternal", "GivenInternal", ["Received", "FilesHandler", "on_files"]),
+				# Services and effects live on platform modules; Signals re-exports Effect and SignalsEffects conveniences.
+				# The host tells of no element's scroll or visibility, and of a size only through `Look.surface`.
+				upstream("Engine", ["Program", "ProgramBuilder", "ProgramProps", "program", "program_store", "program_startup", "program_startup_store", "mounts", "on_scroll", "on_size", "on_seen", "SeenProps", "Ask", "Command", "ServiceCommand", "command", "again", "Milliseconds", "on_cleanup", "watch", "keep_current", "watch_changes", "watch_latest", "resource", "gather", "on_post", "on_post_by"]),
+				local("Effect", "Effect", ["Ask", "Command", "ServiceCommand", "command", "again"]),
+				local("SignalsEffects", "SignalsEffects", ["on_cleanup", "watch", "keep_current", "watch_changes", "watch_latest", "resource", "gather", "on_post", "on_post_by"]),
+				local("ProgramCore", "ProgramCore", ["program", "program_boot", "program_store", "program_startup", "program_startup_store"]),
+				local("GivenInternal", "GivenInternal", ["FilesHandler", "on_files"]),
 				local("WorkerRuntime", "WorkerRuntime", ["Registration"]),
 			]
 		} else {
-			[upstream(["Scroll", "Seen"])]
+			[upstream(name, ["Scroll", "Seen"])]
 		}
 	}
 

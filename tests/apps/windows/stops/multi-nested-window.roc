@@ -1,18 +1,19 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
+import pf.Signals
+import pf.App
 import pf.Grants
-import pf.Ui
+import pf.SignalsUi as Ui
 
 grants = Grants.none
 
 ## A window cannot own another window as its content.
-main : Engine.Program(_)
-main = Engine.program(
+main : App.Program(_)
+main = Signals.program(
 	|| Ui.windows([
 		Ui.window(
-			{ close: Handle(Engine.handle(|_| [])) },
-			Ui.window({ close: Handle(Engine.handle(|_| [])) }, Ui.text("Nested", {})),
+			{ close: Handle(Signals.handle(|_| [])) },
+			Ui.window({ close: Handle(Signals.handle(|_| [])) }, Ui.text("Nested", {})),
 		),
 	]),
 )

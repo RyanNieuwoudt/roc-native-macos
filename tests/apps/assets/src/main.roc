@@ -1,16 +1,17 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine exposing [Elem, File, In, Root, State]
+import pf.App
 import pf.Grants
-import pf.Ui
+import pf.Signals exposing [Elem, In, Root, State]
+import pf.SignalsUi as Ui
 
 grants = Grants.use([Grants.files])
 
 ## Use `Ui.asset_image` to show a file bundled in `assets/`. The picker
 ## switches between the PNG used for the app icon and a vector PDF, and `Ui.file_image`
 ## with a file that the person gives.
-main : Engine.Program
-main = Engine.program(|| Engine.state("icon.png", view))
+main : App.Program(_)
+main = Signals.program(|| Signals.state("icon.png", view))
 
 view : State(In(Root, Str), Str) -> Elem(In(Root, Str))
 view = |shown|
@@ -19,7 +20,7 @@ view = |shown|
 		[
 			Ui.box(
 				{ fill: Adaptive({ light: 0xE8EDF6, dark: 0x263246 }), radius: 18, padding: All(20) },
-				Engine.when(
+				Signals.when(
 					shown.signal().map(|file| file == "file"),
 					given,
 					|| Ui.asset_image_s(
@@ -39,7 +40,7 @@ view = |shown|
 			Ui.text("Version 1.0", { style: Callout, color: SecondaryLabel }),
 			Ui.segmented(
 				shown.signal(),
-				{ label: "Image format", choices: Engine.const([{ key: "icon.png", label: "Bitmap" }, { key: "mark.pdf", label: "Vector" }, { key: "file", label: "File" }]), on_change: shown.set_value(|_, file| file) },
+				{ label: "Image format", choices: Signals.const([{ key: "icon.png", label: "Bitmap" }, { key: "mark.pdf", label: "Vector" }, { key: "file", label: "File" }]), on_change: shown.set_value(|_, file| file) },
 			),
 			Ui.hstack(
 				{ spacing: 6 },
@@ -53,7 +54,7 @@ view = |shown|
 
 ## The picture in the file twice, and what came of it. The small one has the width of its picture.
 given : () -> Elem(In(Root, Str))
-given = || Engine.state(
+given = || Signals.state(
 	{ file: NoFile, said: "Nothing chosen" },
 	|st| {
 		file = st.signal().map(|now| now.file)
@@ -61,9 +62,9 @@ given = || Engine.state(
 			{ spacing: 6, align: Center },
 			[
 				# tag::given-picture[]
-				Ui.file_image(file, { description: Engine.const(Described("The given picture")), width: Fixed(144), height: Fixed(116), on_fail: Handled(st.set_value(|now, why| { ..now, said: Str.inspect(why) })) }),
+				Ui.file_image(file, { description: Signals.const(Described("The given picture")), width: Fixed(144), height: Fixed(116), on_fail: Handled(st.set_value(|now, why| { ..now, said: Str.inspect(why) })) }),
 				# end::given-picture[]
-				Ui.file_image(file, { description: Engine.const(Decorative), height: Fixed(32) }),
+				Ui.file_image(file, { description: Signals.const(Decorative), height: Fixed(32) }),
 				Ui.file_button("Choose Picture…", { on_files: st.set_value(|_, { files, .. }| { file: files.first().map_ok(|chosen| Show(chosen)) ?? NoFile, said: "Chosen" }), filters: [Image] }),
 				Ui.text(st.signal().map(|now| now.said), {}),
 			],

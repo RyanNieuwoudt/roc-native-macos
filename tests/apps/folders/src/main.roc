@@ -1,64 +1,19 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine exposing [Elem, Signal]
 import pf.Files
 import pf.Grants
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Worker
 
 grants = Grants.use([Grants.workers, Grants.files])
 
 ## Choose or drop a folder, list it, and try a path in it. The last text of the window is
 ## the latest answer. A folder that a job opened takes the place of the one before.
-main : Engine.Program(_)
-main = Engine.program_store({}, |_boot| store.sending([choosing]), |_boot| view()).with_workers([list.registration(), open.registration(), hold.registration()])
-
-## What the user asked for last. The serial makes each press distinct.
-Asked : [Idle, Listing(U64, Files.Folder, Bool), Opening(U64, Order), Holding(U64, Files.Folder)]
+main : Tea.Program(Model, Msg)
+main = Tea.program({ init, update, view }).with_workers([list.registration(), open.registration(), hold.registration()])
 
 Order : { folder : Files.Folder, path : Str, wanted : [AFile, AFolder] }
-
-store = Engine.store(
-	Folders,
-	{
-		path: Engine.cell(""),
-		folder: Engine.cell(Nothing),
-		asked: Engine.cell(Idle),
-		serial: Engine.cell(0.U64),
-		choices: Engine.outbox_cell({}),
-		lines: Engine.cell([]),
-		answer: Engine.cell("Nothing asked"),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-cells : {
-	path : Engine.Cell(_, Str),
-	folder : Engine.Cell(_, [Nothing, Held(Files.Folder)]),
-	asked : Engine.Cell(_, Asked),
-	serial : Engine.Cell(_, U64),
-	choices : Engine.OutboxCell(_, {}),
-	lines : Engine.Cell(_, List(Str)),
-	answer : Engine.Cell(_, Str),
-}
-cells = store.cells()
-
-# tag::pick-folder[]
-choosing : Engine.StoreSender(_)
-choosing = cells.choices.sent_by(
-	Engine.on_post(
-		|{}| [Files.pick_folder()],
-		Engine.react(
-			|_, answer| match answer {
-				Ok(PickedFolder(folder)) => [cells.folder.set(Held(folder)), cells.answer.set("Chose ${folder.name()}")]
-				Ok(Canceled) => [cells.answer.set("Canceled")]
-				Err(why) => [cells.answer.set("No folder: ${Str.inspect(why)}")]
-			},
-		),
-	),
-)
-
-# end::pick-folder[]
 
 # tag::list-folder[]
 ## Each update has the lines of one piece.
@@ -127,93 +82,101 @@ hold = Worker.task({
 	},
 })
 
-view : () -> Elem(Engine.StoreRoot(_))
-view = || {
-	asked = cells.asked.signal()
+Model : {
+	path : Str,
+	folder : [Nothing, Held(Files.Folder)],
+	asked : [Idle, Listing(Files.Folder, Bool), Opening(Order), Holding(Files.Folder)],
+	lines : List(Str),
+	answer : Str,
+}
+
+Action : [ListDir(Bool), OpenFile, OpenFolder, Hold]
+
+Msg : [
+	ChooseFolder,
+	FolderChosen(Try(Files.PickFolderResult, Files.PickFolderError)),
+	Given(Files.Received),
+	SetPath(Str),
+	Ask(Action),
+	Listed(Try(Worker.Frame(List(Str)), Worker.StreamError(Files.ListError))),
+	Opened(Try([Text(Str), Inside(Files.Folder)], Worker.Error([Unopened(Files.OpenError), Unread]))),
+	HeldResult(Try(Str, Worker.Error(Worker.Never))),
+]
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || ({ path: "", folder: Nothing, asked: Idle, lines: [], answer: "Nothing asked" }, Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	# tag::pick-folder[]
+	ChooseFolder => (model, Tea.send(Files.pick_folder(), |answer| FolderChosen(answer)))
+	FolderChosen(Ok(PickedFolder(folder))) => ({ ..model, folder: Held(folder), answer: "Chose ${folder.name()}" }, Tea.none())
+	FolderChosen(Ok(Canceled)) => ({ ..model, answer: "Canceled" }, Tea.none())
+	FolderChosen(Err(why)) => ({ ..model, answer: "No folder: ${Str.inspect(why)}" }, Tea.none())
+	# end::pick-folder[]
+	# tag::given-folders[]
+	## The first folder is the one to list, and the answer names all that came.
+	Given({ files, folders, refused }) => {
+		names = files.map(|file| file.name()).concat(folders.map(|folder| "${folder.name()}/"))
+		next_folder = match folders.first() {
+			Ok(folder) => Held(folder)
+			Err(_) => model.folder
+		}
+		({ ..model, folder: next_folder, answer: "Got ${if (names.is_empty()) "nothing" else Str.join_with(names, ", ")}, ${refused.to_str()} refused" }, Tea.none())
+	}
+	# end::given-folders[]
+	SetPath(path) => ({ ..model, path }, Tea.none())
+	Ask(action) => match model.folder {
+		Nothing => (model, Tea.none())
+		Held(folder) => {
+			(asked, cmd) = match action {
+				ListDir(all) => (Listing(folder, all), Tea.latest("ask", list.ask({ folder, all }), |frame| Listed(frame)))
+				OpenFile => {
+					order = { folder, path: model.path, wanted: AFile }
+					(Opening(order), Tea.latest("ask", open.ask(order), |answer| Opened(answer)))
+				}
+				OpenFolder => {
+					order = { folder, path: model.path, wanted: AFolder }
+					(Opening(order), Tea.latest("ask", open.ask(order), |answer| Opened(answer)))
+				}
+				Hold => (Holding(folder), Tea.latest("ask", hold.ask(folder), |answer| HeldResult(answer)))
+			}
+			({ ..model, asked, lines: [] }, cmd)
+		}
+	}
+	Listed(Ok(Updates(pieces))) => ({ ..model, lines: pieces.fold(model.lines, |all, piece| all.concat(piece)) }, Tea.none())
+	Listed(Ok(Ended)) => ({ ..model, answer: "Listed" }, Tea.none())
+	Listed(Err(why)) => ({ ..model, answer: "Not listed: ${Str.inspect(why)}" }, Tea.none())
+	Opened(Ok(Text(text))) => ({ ..model, answer: text }, Tea.none())
+	Opened(Ok(Inside(folder))) => ({ ..model, folder: Held(folder), answer: "Now in ${Str.inspect(folder)}" }, Tea.none())
+	Opened(Err(Failed(Unopened(why)))) => ({ ..model, answer: "Not opened: ${Str.inspect(why)}" }, Tea.none())
+	Opened(Err(why)) => ({ ..model, answer: "Lost: ${Str.inspect(why)}" }, Tea.none())
+	HeldResult(answer) => ({ ..model, answer: answer ?? "Lost" }, Tea.none())
+}
+
+view : Model -> Tea.View(Msg)
+view = |model|
 	Ui.vstack(
 		{ spacing: 10, align: Fill, padding: All(12), width: AtLeast(420) },
 		[
-			Ui.button("Choose Folder…", { on_press: Engine.does([cells.choices.post({})]) }),
+			Ui.button("Choose Folder…", { on_press: ChooseFolder }),
 			# tag::drop-folders[]
-			Ui.drop_zone({ on_drop: Engine.handle(given), folders: Take }, Ui.text("Drop files or folders", {})),
-			Ui.paste_files({ on_files: Engine.handle(given), folders: Take }),
+			Ui.drop_zone({ on_drop: |received| Given(received), folders: Take }, Ui.text("Drop files or folders", {})),
+			Ui.paste_files({ on_files: |received| Given(received), folders: Take }),
 			# end::drop-folders[]
-			Ui.drop_zone({ on_drop: Engine.handle(given) }, Ui.text("Drop files", {})),
-			Ui.text_field(cells.path.signal(), { label: "Path", on_input: Engine.handle(|text| [cells.path.set(text)]) }),
+			Ui.drop_zone({ on_drop: |received| Given(received) }, Ui.text("Drop files", {})),
+			Ui.text_field(model.path, { label: "Path", on_input: |text| SetPath(text) }),
 			Ui.hstack(
 				{},
 				[
-					button("List", |n, folder, _| Listing(n, folder, False)),
-					button("List All", |n, folder, _| Listing(n, folder, True)),
-					button("Open File", |n, folder, path| Opening(n, { folder, path, wanted: AFile })),
-					button("Open Folder", |n, folder, path| Opening(n, { folder, path, wanted: AFolder })),
-					button("Hold", |n, folder, _| Holding(n, folder)),
+					Ui.button("List", { on_press: Ask(ListDir(False)) }),
+					Ui.button("List All", { on_press: Ask(ListDir(True)) }),
+					Ui.button("Open File", { on_press: Ask(OpenFile) }),
+					Ui.button("Open Folder", { on_press: Ask(OpenFolder) }),
+					Ui.button("Hold", { on_press: Ask(Hold) }),
 				],
 			),
-			Engine.each(cells.lines.signal().map(Engine.Rows.by_position), |row| Ui.text(row.item(), {})),
-			Ui.text(cells.answer.signal(), {}),
-			Engine.watch_latest(
-				asked,
-				|now| match now {
-					Listing(_, folder, all) => [list.ask({ folder, all })]
-					_ => []
-				},
-				Engine.react(
-					|_, frame| match frame {
-						Ok(Updates(pieces)) => [cells.lines.update(|lines| pieces.fold(lines, |all, piece| all.concat(piece)))]
-						Ok(Ended) => [cells.answer.set("Listed")]
-						Err(why) => [cells.answer.set("Not listed: ${Str.inspect(why)}")]
-					},
-				),
-			),
-			Engine.watch_latest(
-				asked,
-				|now| match now {
-					Opening(_, order) => [open.ask(order)]
-					_ => []
-				},
-				Engine.react(
-					|_, answer| match answer {
-						Ok(Text(text)) => [cells.answer.set(text)]
-						Ok(Inside(folder)) => [cells.folder.set(Held(folder)), cells.answer.set("Now in ${Str.inspect(folder)}")]
-						Err(Failed(Unopened(why))) => [cells.answer.set("Not opened: ${Str.inspect(why)}")]
-						Err(why) => [cells.answer.set("Lost: ${Str.inspect(why)}")]
-					},
-				),
-			),
-			Engine.watch_latest(
-				asked,
-				|now| match now {
-					Holding(_, folder) => [hold.ask(folder)]
-					_ => []
-				},
-				Engine.react(|_, answer| [cells.answer.set(answer ?? "Lost")]),
-			),
+			Ui.vstack({}, model.lines.map(|line| Ui.text(line, {}))),
+			Ui.text(model.answer, {}),
 		],
 	)
-}
-
-# tag::given-folders[]
-## The first folder is the one to list, and the answer names all that came.
-given : Engine.Received -> List(Engine.Write(_))
-given = |{ files, folders, refused }| {
-	names = files.map(|file| file.name()).concat(folders.map(|folder| "${folder.name()}/"))
-	held = folders.first().map_ok(|folder| [cells.folder.set(Held(folder))]) ?? []
-	held.append(cells.answer.set("Got ${if (names.is_empty()) "nothing" else Str.join_with(names, ", ")}, ${refused.to_str()} refused"))
-}
-
-# end::given-folders[]
-
-button : Str, (U64, Files.Folder, Str -> Asked) -> Elem(Engine.StoreRoot(_))
-button = |title, order| Ui.button(
-	Engine.const(title),
-	{
-		on_press: Engine.handle_by(
-			{ folder: cells.folder.signal(), path: cells.path.signal(), serial: cells.serial.signal() }.Signal,
-			|{ folder, path, serial }, _| match folder {
-				Held(held) => [cells.lines.set([]), cells.serial.set(serial + 1), cells.asked.set(order(serial + 1, held, path))]
-				Nothing => []
-			},
-		),
-	},
-)

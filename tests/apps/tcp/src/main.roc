@@ -1,9 +1,10 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
+import pf.Effect
 import pf.Grants
 import pf.Tcp
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Worker
 import "../tests/fixtures/root.pem" as root : List(U8)
 
@@ -14,9 +15,9 @@ grants = Grants.use([Grants.workers, Grants.tcp({ endpoints: [Exact("127.0.0.1",
 
 ## Jobs that talk to the server of the checks (tests/tool/tcp_server.zig). The
 ## first line that they send says what it does.
-main : Engine.Program(_)
+main : Tea.Program(Model, Msg)
 main =
-	Engine.program_store({}, |_boot| store, |_boot| view())
+	Tea.program({ init, update, view })
 		.with_workers([
 			ask.registration(),
 			refused.registration(),
@@ -234,47 +235,55 @@ ask_prepared = prepared.task({ name: "roc-native-macos.fixture/tcp/prepared/ask"
 
 Scene : [Nothing, Asking, Refused, Greeting, Pieces, Lines, Counted(Str), Cut, Held, Encrypted, Distrusted, Preparing]
 
-store = Engine.store(
-	Connections,
-	{
-		scene: Engine.cell(Nothing),
-		told: Engine.cell([]),
-	}.Engine.Cells,
-)
+Model : List(Str)
 
-# TODO(open-top-level)
-cells : {
-	scene : Engine.Cell(_, Scene),
-	told : Engine.Cell(_, List(Str)),
+Msg : [
+	Ask(Scene),
+	Received(Try(List(Str), Worker.Error(Problem))),
+]
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || ([], Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |_model, msg| match msg {
+	Ask(scene) => match plan(scene) {
+		[] => ([], Tea.cancel("scene"))
+		[request] => ([], Tea.latest("scene", request, |answer| Received(answer)))
+		_ => ([], Tea.cancel("scene"))
+	}
+	Received(result) => (
+		match result {
+			Ok(lines) => lines
+			Err(problem) => [Str.inspect(problem)]
+		},
+		Tea.none(),
+	)
 }
-cells = store.cells()
 
-view : () -> Engine.Elem(Engine.StoreRoot(_))
-view = || Ui.vstack(
+view : Model -> Tea.View(Msg)
+view = |told| Ui.vstack(
 	{ padding: All(16), align: Fill },
 	[
-		Ui.button("Ask", { on_press: ask_for(Asking) }),
-		Ui.button("Refused", { on_press: ask_for(Refused) }),
-		Ui.button("Greeting", { on_press: ask_for(Greeting) }),
-		Ui.button("Pieces", { on_press: ask_for(Pieces) }),
-		Ui.button("Lines", { on_press: ask_for(Lines) }),
-		Ui.button("Many lines", { on_press: ask_for(Counted("lines 1000 40 700")) }),
-		Ui.button("A long line", { on_press: ask_for(Counted("lines 1 1048576 1000")) }),
-		Ui.button("A line without its end", { on_press: ask_for(Counted("unended 2 4 100")) }),
-		Ui.button("Cut", { on_press: ask_for(Cut) }),
-		Ui.button("Over TLS", { on_press: ask_for(Encrypted) }),
-		Ui.button("Not trusted", { on_press: ask_for(Distrusted) }),
-		Ui.button("Hold", { on_press: ask_for(Held) }),
-		Ui.button("In a preparation", { on_press: ask_for(Preparing) }),
-		Ui.button("Cancel", { on_press: ask_for(Nothing) }),
-		Ui.text(cells.told.signal().map(|lines| Str.join_with(lines, "\n")), {}),
-		Engine.watch_latest(cells.scene.signal(), plan, Engine.react(received)),
+		Ui.button("Ask", { on_press: Ask(Asking) }),
+		Ui.button("Refused", { on_press: Ask(Refused) }),
+		Ui.button("Greeting", { on_press: Ask(Greeting) }),
+		Ui.button("Pieces", { on_press: Ask(Pieces) }),
+		Ui.button("Lines", { on_press: Ask(Lines) }),
+		Ui.button("Many lines", { on_press: Ask(Counted("lines 1000 40 700")) }),
+		Ui.button("A long line", { on_press: Ask(Counted("lines 1 1048576 1000")) }),
+		Ui.button("A line without its end", { on_press: Ask(Counted("unended 2 4 100")) }),
+		Ui.button("Cut", { on_press: Ask(Cut) }),
+		Ui.button("Over TLS", { on_press: Ask(Encrypted) }),
+		Ui.button("Not trusted", { on_press: Ask(Distrusted) }),
+		Ui.button("Hold", { on_press: Ask(Held) }),
+		Ui.button("In a preparation", { on_press: Ask(Preparing) }),
+		Ui.button("Cancel", { on_press: Ask(Nothing) }),
+		Ui.text(Str.join_with(told, "\n"), {}),
 	],
 )
 
-ask_for = |scene| Engine.handle(|_| [cells.scene.set(scene), cells.told.set([])])
-
-plan : Scene -> List(Engine.Ask(List(Str), Worker.Error(Problem)))
+plan : Scene -> List(Effect.Ask(List(Str), Worker.Error(Problem)))
 plan = |scene| match scene {
 	Nothing => []
 	Asking => [ask.ask("How are you?")]
@@ -289,13 +298,3 @@ plan = |scene| match scene {
 	Distrusted => [distrusted.ask({})]
 	Preparing => [ask_prepared.ask({ init: Value({}), input: {} })]
 }
-
-received : Scene, Try(List(Str), Worker.Error(Problem)) -> List(Engine.Write(_))
-received = |_, result| [
-	cells.told.set(
-		match result {
-			Ok(lines) => lines
-			Err(problem) => [Str.inspect(problem)]
-		},
-	),
-]

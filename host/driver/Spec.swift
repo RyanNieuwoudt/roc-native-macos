@@ -1998,7 +1998,7 @@ extension Host {
             // The title of a button says little about a text that is missing.
             var titles: [String] = []
             walkSpecTree(scope) { n in
-                guard n.name != nil, n.name != "ui-secure-field", n.lazy == nil,
+                guard n.name != nil, n.name != "ui-secure-field", n.lazy == nil, !waitsForSight(n),
                       !isMultiWindow || window(of: n) != nil else { return }
                 let t = n.name == "ui-text-field" ? (n.view as? NSTextField)?.stringValue ?? "" : specTextContent(n)
                 let leaf = !n.children.contains { $0.name != nil && isInSpecTree($0) && specTextContent($0) == t }

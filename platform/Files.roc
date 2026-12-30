@@ -1,8 +1,8 @@
+import Effect
 import FileInternal
 import FolderInternal
 import GivenInternal
 import Effects
-import Engine
 import Hosted
 import WaitHost
 
@@ -19,6 +19,32 @@ import WaitHost
 ## effects, but not into a fuzz target, which depends on the engine as a
 ## package: a target fuzzes such an app's pure parts instead.
 Files := [].{
+
+	## An immutable handle to a file given to the app, or a byte range of one.
+	File : FileInternal.File
+
+	## A file a task's job is writing (`Files.build!`).
+	Builder : FileInternal.Builder
+
+	## File operation errors, taken as values by the app or worker task.
+	FileError : FileInternal.FileError
+
+	## Caps the bytes a read accepts, independent of the host ceiling.
+	ReadProps : FileInternal.ReadProps
+
+	## What the user gave in one pick, drop or paste.
+	Received : GivenInternal.Received
+
+	## One file's digest result. `index` is its place in the list that was asked for.
+	Digested : FileInternal.Digested
+
+	## Ask for the 32-byte SHA-256 digest of every file or range, without copying
+	## one into the UI heap.
+	sha256 : List(FileInternal.File) -> Effect.Ask(List(Digested), [Refused])
+	sha256 = FileInternal.sha256
+
+	## A native file URL for the whole file. A byte range has no URL of its own.
+	object_url = FileInternal.File.object_url
 
 	## How a builder starts: the new file's `name`, its media `mime` type
 	## (`Auto`: the type of the file it starts from, or none), and what it
@@ -39,7 +65,7 @@ Files := [].{
 	## `Files.build!({ name, start_from: From(previous) })` gives a new file
 	## that is the previous one followed by what this job appends, and the
 	## previous file is unchanged whatever happens to this job.
-	build! : BuildProps => Engine.Builder
+	build! : BuildProps => FileInternal.Builder
 	build! = |props| FileInternal.open_builder!(Effects.job, props)
 
 	## Why the host could not store a file. `KeyTooLong`: a key is at most
@@ -65,19 +91,19 @@ Files := [].{
 	## is still copying then ends and answers `Ok`, as it was stored and
 	## replaced. Quitting waits for all of them. Disposal drops the answer
 	## and not the copy.
-	store : Str, FileInternal.File -> Engine.Ask({}, StoreError)
+	store : Str, FileInternal.File -> Effect.Ask({}, StoreError)
 	store = FileInternal.store
 
 	## The file stored under a key. Its name is the key, and its media type
 	## comes from the key's extension. It stays readable while the app holds
 	## it, also after another file replaces it. It waits for the stores and
 	## removals of the key that were asked before it.
-	stored : Str -> Engine.Ask(FileInternal.File, StoredError)
+	stored : Str -> Effect.Ask(FileInternal.File, StoredError)
 	stored = FileInternal.stored
 
 	## Remove the file stored under a key. It answers `Ok` when nothing is
 	## stored there.
-	remove : Str -> Engine.Ask({}, RemoveError)
+	remove : Str -> Effect.Ask({}, RemoveError)
 	remove = FileInternal.remove
 
 	## Why the host could not remember a file. `KeyTooLong`: as in `StoreError`. `NotSaved`: a
@@ -107,7 +133,7 @@ Files := [].{
 	##
 	## The newest `remember` or `forget` of a key wins. When the answer is `Ok`, it is on the
 	## disk. Quitting waits for it, and disposal drops only the answer.
-	remember : Str, FileInternal.File -> Engine.Ask({}, RememberError)
+	remember : Str, FileInternal.File -> Effect.Ask({}, RememberError)
 	remember = FileInternal.remember
 
 	## Open the file remembered under a key, as it is now. A file that was renamed or moved on its
@@ -116,12 +142,12 @@ Files := [].{
 	## The host never connects a disk or a server for it. But macOS can ask the person whether the app may use a
 	## folder such as Documents. So ask for a file when the person wants it, and not for each one
 	## as the app starts.
-	remembered : Str -> Engine.Ask(FileInternal.File, RememberedError)
+	remembered : Str -> Effect.Ask(FileInternal.File, RememberedError)
 	remembered = FileInternal.remembered
 
 	## Forget the file remembered under a key. The person's file stays. It answers `Ok` when
 	## nothing is remembered there.
-	forget : Str -> Engine.Ask({}, ForgetError)
+	forget : Str -> Effect.Ask({}, ForgetError)
 	forget = FileInternal.forget
 
 	## Why the host could not open an asset. `TooManyHandles`: as in `StoredError`.
@@ -139,7 +165,7 @@ Files := [].{
 	##
 	## The person has no such file, so `Workspace` and `Clipboard.copy_files` answer
 	## `NotSaved`, as for a stored file. `save_file` gives them a copy.
-	asset : Str -> Engine.Ask(FileInternal.File, AssetError)
+	asset : Str -> Effect.Ask(FileInternal.File, AssetError)
 	asset = FileInternal.asset
 
 	## The ending of a file's name without its dot: 1 to 31 lowercase ASCII
@@ -177,7 +203,7 @@ Files := [].{
 	## Disposal closes a panel that is still open, and files that the user has
 	## chosen are then not delivered. So ask from a sender of the store
 	## (`Engine.on_post`), which stays, and not from a view that can go.
-	pick_files : PickFilesProps -> Engine.Ask(PickFilesResult, PickFilesError)
+	pick_files : PickFilesProps -> Effect.Ask(PickFilesResult, PickFilesError)
 	pick_files = GivenInternal.pick_files
 
 	## A folder that the user chose, or one inside it. Its methods are `name`,
@@ -209,7 +235,7 @@ Files := [].{
 	## Ask the user for a folder. Everything about `pick_files` holds here too.
 	## Listing the folder needs `Grants.workers` beside `Grants.files`, because
 	## only a worker task's job can do it.
-	pick_folder : () -> Engine.Ask(PickFolderResult, PickFolderError)
+	pick_folder : () -> Effect.Ask(PickFolderResult, PickFolderError)
 	pick_folder = FolderInternal.pick_folder
 
 	## `suggested_name` is what the panel proposes. The user can change it.
@@ -239,7 +265,7 @@ Files := [].{
 	##
 	## Disposal closes a panel that is still open. Once the user has chosen
 	## a place, the copy is finished, and quitting waits for it.
-	save_file : FileInternal.File, SaveFileProps -> Engine.Ask(SaveResult, SaveError)
+	save_file : FileInternal.File, SaveFileProps -> Effect.Ask(SaveResult, SaveError)
 	save_file = FileInternal.save_file
 
 	## Where somebody dropped what the user dragged out of the app
@@ -262,7 +288,7 @@ Files := [].{
 	##
 	## Quitting waits from the drop until the copy is written. A job that makes
 	## the file for it needs `on_quit: Finish`.
-	finish_drop : DropPlace, Try(FileInternal.File, [NoFile]) -> Engine.Ask({}, FinishDropError)
+	finish_drop : DropPlace, Try(FileInternal.File, [NoFile]) -> Effect.Ask({}, FinishDropError)
 	finish_drop = FileInternal.finish_drop
 
 	## Why Quick Look shows no file. `FileGone`: nothing is at the file's place any more.
@@ -282,7 +308,7 @@ Files := [].{
 	##
 	## The app has one panel. A request from another place takes it, and the first
 	## answers `Closed`.
-	quick_look : FileInternal.File -> Engine.Ask([Closed], QuickLookError)
+	quick_look : FileInternal.File -> Effect.Ask([Closed], QuickLookError)
 	quick_look = FileInternal.quick_look
 
 	## As `store`, in a worker job, and not in a preparation. The job waits

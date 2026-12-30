@@ -1,34 +1,39 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
 import pf.Clipboard
-import pf.Engine exposing [Elem, File]
-import pf.Files
+import pf.Files exposing [File]
 import pf.Grants
 import pf.Print
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Worker
 import pf.Workspace
 
 ## A job builds a file here, but the app may not ask where to save it, copy, print, or open anything.
 grants = Grants.use([Grants.workers])
 
-main : Engine.Program(_)
-main = Engine.program_store({}, |_| store, |_| view()).with_workers([build.registration()])
+Model : Str
+
+Msg : [
+	Save,
+	Copy,
+	PrintDoc,
+	OpenUrl,
+	Built(Try(File, Worker.Error([Full]))),
+	Saved(Try(Files.SaveResult, Files.SaveError)),
+	Copied(Try({}, Clipboard.CopyError)),
+	Printed(Try(Print.Answer, Print.ShowError)),
+	Opened(Try({}, [NotGranted, InvalidUrl, NotOpened, Refused])),
+]
+
+main : Tea.Program(Model, Msg)
+main = Tea.program({
+	init: || ("Nothing asked", Tea.none()),
+	update,
+	view,
+}).with_workers([build.registration()])
 
 expect Grants.check(grants) == Ok({})
-
-store = Engine.store(Probe, { wanted: Engine.cell(0.U64), copying: Engine.cell(0.U64), printing: Engine.cell(0.U64), opening: Engine.cell(0.U64), answer: Engine.cell("Nothing asked"), built: Engine.cell(NoFile) }.Engine.Cells)
-
-# TODO(open-top-level)
-cells : {
-	wanted : Engine.Cell(_, U64),
-	copying : Engine.Cell(_, U64),
-	printing : Engine.Cell(_, U64),
-	opening : Engine.Cell(_, U64),
-	answer : Engine.Cell(_, Str),
-	built : Engine.Cell(_, [NoFile, Built(File)]),
-}
-cells = store.cells()
 
 build : Worker.Task(U64, File, [Full])
 build = Worker.task({ name: "roc-native-macos.tests/grants/build", run!: build! })
@@ -40,53 +45,30 @@ build! = |n| {
 	Ok(out.finish!())
 }
 
-view : () -> Elem(Engine.StoreRoot(_))
-view = || Ui.vstack(
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	Save => (model, Tea.send(build.ask(1), |answer| Built(answer)))
+	Copy => (model, Tea.send(Clipboard.copy_text("1"), |answer| Copied(answer)))
+	PrintDoc => (model, Tea.send(Print.show(Print.of([Text("1")]), { title: "Probe" }), |answer| Printed(answer)))
+	OpenUrl => (model, Tea.send(Workspace.open_url("https://example.com/"), |answer| Opened(answer)))
+	Built(Ok(file)) => (model, Tea.send(Files.save_file(file, { suggested_name: file.name() }), |answer| Saved(answer)))
+	Built(Err(error)) => ("Not built: ${Str.inspect(error)}", Tea.none())
+	Saved(Ok(_)) => ("Saved or canceled", Tea.none())
+	Saved(Err(why)) => ("Not saved: ${Str.inspect(why)}", Tea.none())
+	Copied(answer) => ("Copy: ${Str.inspect(answer)}", Tea.none())
+	Printed(answer) => ("Print: ${Str.inspect(answer)}", Tea.none())
+	Opened(answer) => ("Open: ${Str.inspect(answer)}", Tea.none())
+}
+
+view : Model -> Tea.View(Msg)
+view = |answer| Ui.vstack(
 	{},
 	[
 		Ui.text("Grant probe", {}),
-		Ui.button("Save", { on_press: Engine.does([cells.wanted.set(1)]) }),
-		Ui.button("Copy", { on_press: Engine.does([cells.copying.set(1)]) }),
-		Ui.button("Print", { on_press: Engine.does([cells.printing.set(1)]) }),
-		Ui.button("Open", { on_press: Engine.does([cells.opening.set(1)]) }),
-		Ui.text(cells.answer.signal(), {}),
-		Engine.watch_changes(
-			cells.opening.signal(),
-			|_| [Workspace.open_url("https://example.com/")],
-			Engine.react(|_, answer| [cells.answer.set("Open: ${Str.inspect(answer)}")]),
-		),
-		Engine.watch_changes(
-			cells.printing.signal(),
-			|n| [Print.show(Print.of([Text(n.to_str())]), { title: "Probe" })],
-			Engine.react(|_, answer| [cells.answer.set("Print: ${Str.inspect(answer)}")]),
-		),
-		Engine.watch_changes(
-			cells.copying.signal(),
-			|n| [Clipboard.copy_text(n.to_str())],
-			Engine.react(|_, answer| [cells.answer.set("Copy: ${Str.inspect(answer)}")]),
-		),
-		Engine.watch_changes(
-			cells.wanted.signal(),
-			|n| [build.ask(n)],
-			Engine.react(
-				|_, answer| match answer {
-					Ok(file) => [cells.built.set(Built(file))]
-					Err(error) => [cells.answer.set("Not built: ${Str.inspect(error)}")]
-				},
-			),
-		),
-		Engine.watch_changes(
-			cells.built.signal(),
-			|built| match built {
-				Built(file) => [Files.save_file(file, { suggested_name: file.name() })]
-				NoFile => []
-			},
-			Engine.react(
-				|_, answer| match answer {
-					Ok(_) => [cells.answer.set("Saved or canceled")]
-					Err(why) => [cells.answer.set("Not saved: ${Str.inspect(why)}")]
-				},
-			),
-		),
+		Ui.button("Save", { on_press: Save }),
+		Ui.button("Copy", { on_press: Copy }),
+		Ui.button("Print", { on_press: PrintDoc }),
+		Ui.button("Open", { on_press: OpenUrl }),
+		Ui.text(answer, {}),
 	],
 )

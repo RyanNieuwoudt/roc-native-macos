@@ -1,10 +1,11 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
+import pf.Signals
+import pf.App
 import pf.Grants
 
 grants = Grants.none
 
 ## A raw ui-window must reject an unknown background word.
-main : Engine.Program(_)
-main = Engine.program(|| Engine.element("ui-window", [Engine.attr("background", "blur")], []))
+main : App.Program(_)
+main = Signals.program(|| Signals.element("ui-window", [Signals.attr("background", "blur")], []))

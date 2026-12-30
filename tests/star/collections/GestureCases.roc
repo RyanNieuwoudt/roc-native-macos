@@ -1,9 +1,10 @@
-import pf.Engine
+import pf.Signals
 import pf.ListWords
+import pf.Program
 import pf.ProgramCore
 import pf.RowSet
 import pf.ServiceWire
-import pf.Ui
+import pf.SignalsUi as Ui
 import "gesture-cases.tsv" as text : Str
 
 ## The fixed cases of what a gesture selects, for the two that decide it: the
@@ -27,7 +28,7 @@ GestureCases := [].{
 
 	## A session made of numbers. The engine says what each act selects, and
 	## `RowSet` must select the same, with the lines of `page` on the page.
-	agree! : { events : List({ kind : U8, a : U64, b : U64 }), page : Engine.Window } => List(Str)
+	agree! : { events : List({ kind : U8, a : U64, b : U64 }), page : Signals.Window } => List(Str)
 	agree! = |{ events, page }| {
 		lines = [Row(0), Row(1), Heading, Row(3), Row(4), Row(5), Row(6), Row(7), Heading, Heading, Row(10), Row(11)]
 		acts = events.map_with_index(act_from)
@@ -73,7 +74,7 @@ act_from = |{ kind, a, b }, _| {
 	}
 }
 
-Act : [Gesture(Engine.Gesture), App(List(U64)), Take(List(U64)), Lines(List(RowSet.Line)), Opens(List(U64))]
+Act : [Gesture(Signals.Gesture), App(List(U64)), Take(List(U64)), Lines(List(RowSet.Line)), Opens(List(U64))]
 
 Case : { name : Str, runs : [InBoth, InEngine, InRowSet], lines : List(RowSet.Line), steps : List({ act : Act, does : Str, leaves : List(U64) }) }
 
@@ -173,7 +174,7 @@ in_row_set! = |one| {
 	$wrong
 }
 
-played! : Case, Engine.Window, Bool => List(Str)
+played! : Case, Signals.Window, Bool => List(Str)
 played! = |one, page, late| {
 	who = "RowSet, with ${page.count.to_str()} lines from ${page.start.to_str()}${if (late) " and one answer for all" else ""},"
 	var $set = RowSet.none()
@@ -253,32 +254,32 @@ decided! = |set, questions| if !set.is_waiting() {
 
 Line : { place : U64, heading : Bool }
 
-store = Engine.store(
+store = Signals.store(
 	GestureCases,
-	{ rows: Engine.selectable_table({ rows: Engine.Table.empty({}), selectable: |_, row| !row.heading }), said: Engine.cell(""), opened: Engine.cell({ times: 0.U64, row: 0.U64 }) }.Engine.Cells,
+	{ rows: Signals.selectable_table({ rows: Signals.Table.empty({}), selectable: |_, row| !row.heading }), said: Signals.cell(""), opened: Signals.cell({ times: 0.U64, row: 0.U64 }) }.Signals.Cells,
 )
 
 # TODO(open-top-level)
-cells : { rows : Engine.SelectableTable(_, U64, Line), said : Engine.Cell(_, Str), opened : Engine.Cell(_, { times : U64, row : U64 }) }
+cells : { rows : Signals.SelectableTable(_, U64, Line), said : Signals.Cell(_, Str), opened : Signals.Cell(_, { times : U64, row : U64 }) }
 cells = store.cells()
 
-plan : {} -> Engine.QueryPlan(U64, Line, U64)
+plan : {} -> Signals.QueryPlan(U64, Line, U64)
 plan = |_| { keep: |_, _| Bool.True, sort: |_, { place, .. }| place }
 
-view : () -> Engine.Elem(Engine.StoreRoot(_))
-view = || Engine.element(
+view : () -> Signals.Elem(Signals.StoreRoot(_))
+view = || Signals.element(
 	"main",
 	[
-		Engine.on("read", Engine.handle_shown(cells.rows, { query: Engine.const({}), plan }, |keys, _| [cells.said.set("says ${Str.join_with(sorted(List.from_iter(keys)).map(U64.to_str), " ")}.")])),
-		Engine.on("app", Engine.handle(|words| [cells.rows.selection.select(numbers(words))])),
-		Engine.on("take", Engine.handle(|words| [cells.rows.selection.remove(numbers(words))])),
-		Engine.on("lines", Engine.handle(|words| [cells.rows.rows.set(table_of(lines_of(words)))])),
+		Signals.on("read", Signals.handle_shown(cells.rows, { query: Signals.const({}), plan }, |keys, _| [cells.said.set("says ${Str.join_with(sorted(List.from_iter(keys)).map(U64.to_str), " ")}.")])),
+		Signals.on("app", Signals.handle(|words| [cells.rows.selection.select(numbers(words))])),
+		Signals.on("take", Signals.handle(|words| [cells.rows.selection.remove(numbers(words))])),
+		Signals.on("lines", Signals.handle(|words| [cells.rows.rows.set(table_of(lines_of(words)))])),
 	],
 	[
 		Ui.table_list(
 			{ label: "Rows" },
-			SelectMany({ table: cells.rows, on_activate: Handled(Engine.handle(|row| [cells.opened.update(|{ times, .. }| { times: times + 1, row })])) }),
-			{ query: Engine.const({}), plan },
+			SelectMany({ table: cells.rows, on_activate: Handled(Signals.handle(|row| [cells.opened.update(|{ times, .. }| { times: times + 1, row })])) }),
+			{ query: Signals.const({}), plan },
 			|_, _| Ui.table_row({}, []),
 		),
 		Ui.text(cells.said.signal(), {}),
@@ -288,8 +289,8 @@ view = || Engine.element(
 )
 
 ## A heading has a key that no row of a case has.
-table_of : List(RowSet.Line) -> Engine.Table(U64, Line)
-table_of = |lines| Engine.Table.from_list(
+table_of : List(RowSet.Line) -> Signals.Table(U64, Line)
+table_of = |lines| Signals.Table.from_list(
 	lines.map_with_index(
 		|line, place| match line {
 			Row(row) => { key: row, row: { place, heading: Bool.False } }
@@ -330,7 +331,7 @@ in_engine = |one| {
 ## What a `table_list` of these lines has selected and opened after each act.
 engine_run : List(RowSet.Line), List(Act) -> List({ chosen : List(U64), opened : List(U64) })
 engine_run = |lines, acts| {
-	driver = ProgramCore.driver(ProgramCore.program_store({}, |_| store, |_| view()))
+	driver = Program.driver(ProgramCore.program_store({}, |_| store, |_| view()))
 	(mounted, drawn, _) = (driver.init)([])
 	to = |name| handler_of(drawn, name)
 	(gestures, choice, take, set, read) = (to("gesture"), to("app"), to("take"), to("lines"), to("read"))

@@ -603,7 +603,7 @@ engine_checkout! = || {
 	Facade.checkout({ dir, head, changes })
 }
 
-## Regenerate the engine facades, `platform/{Engine,Layout}.roc`,
+## Regenerate the engine facades, `platform/{Signals,Layout}.roc`,
 ## from the engine package `platform/main.roc` names (`scripts/src/Facade.roc`),
 ## or check that the committed ones are current. The package is downloaded
 ## once into `build/engine-package`; `roc` verifies the same URL's hash

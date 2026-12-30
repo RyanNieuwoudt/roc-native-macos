@@ -7,7 +7,7 @@ app [target] {
 import engine.EngineHost
 import engine.WireCodec
 import pf.Boot
-import pf.Engine
+import engine.Engine
 import pf.FileInternal
 import pf.FileWire
 import pf.HandleWire

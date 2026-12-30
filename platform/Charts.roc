@@ -1,12 +1,15 @@
-import Engine exposing [Elem, Signal]
 import Format
-import Ui
+import Layout
+import Look
+import Signals exposing [Elem, Signal]
+import SignalsUi as Ui
+import TeaUi
 
 ## Draw an app's own numbers as a chart, with axes and names. VoiceOver reads
 ## a name and a value for each bar and each sample.
 ##
 ## A chart is a plain value. Make it with [bars] or [lines] where the numbers change, and show it with
-## [view], which draws it on a `Ui.surface`, follows its size and answers the pointer.
+## [signals_view], which draws it on a `Ui.surface`, follows its size and answers the pointer.
 Charts := [].{
 
 	## Numbers with a name, one for each category. The `Usual` colours are the system's, in a
@@ -16,7 +19,7 @@ Charts := [].{
 	Series := {
 		name : Str,
 		values : List(F64),
-		colors : [Usual, Same(Ui.Color), Each(List(Ui.Color))] ?? Usual,
+		colors : [Usual, Same(Look.Color), Each(List(Look.Color))] ?? Usual,
 	}.{
 		is_eq : _
 	}
@@ -31,7 +34,7 @@ Charts := [].{
 	Line := {
 		name : Str,
 		samples : List(Sample),
-		color : [Usual, Same(Ui.Color)] ?? Usual,
+		color : [Usual, Same(Look.Color)] ?? Usual,
 	}.{
 		is_eq : _
 	}
@@ -55,7 +58,7 @@ Charts := [].{
 		TooMany({ values : U64, most : U64 }),
 	]
 
-	## A chart that [view] can show.
+	## A chart that [signals_view] can show.
 	Chart :: [Bars(BarData), Lines(LineData)].{
 		is_eq : _
 	}
@@ -134,19 +137,19 @@ Charts := [].{
 	Props(ctx) := {
 		numbers : Numbers ?? In(Format.en_us),
 		x_numbers : Numbers ?? In(Format.en_us),
-		width : Ui.Length ?? Fill,
-		height : Ui.Length ?? Fixed(200),
-		text_color : Ui.Color ?? SecondaryLabel,
+		width : Look.Length ?? Fill,
+		height : Look.Length ?? Fixed(200),
+		text_color : Look.Color ?? SecondaryLabel,
 	}
 
 	## Show a chart. A new one is drawn on the same view. The bar or the sample nearest to the
 	## pointer says its name and its value.
-	view : Signal(ctx, Chart), Props(ctx) -> Elem(ctx)
-	view = |chart, props| {
+	signals_view : Signal(ctx, Chart), Props(ctx) -> Elem(ctx)
+	signals_view = |chart, props| {
 		numbers = { x: props.x_numbers, y: props.numbers }
-		Engine.state(
+		Signals.state(
 			no_size,
-			|size| Engine.derive(
+			|size| Signals.derive(
 				chart.lift().map2(
 					size.signal(),
 					|shown, now| {
@@ -155,7 +158,7 @@ Charts := [].{
 					},
 				),
 				# The place of the pointer has a state of its own, so a move draws the readout alone.
-				|made| Engine.state(
+				|made| Signals.state(
 					Outside,
 					|pointer| {
 						drawing = made.lift().map(|all| all.drawing)
@@ -173,11 +176,51 @@ Charts := [].{
 									on_hover: Handled(pointer.set_value(|_, now| now)),
 								},
 							),
-							Engine.when(pointed.map(|marks| !marks.is_empty()), || Ui.surface(pointed, { description: Decorative, width: Fill, height: Fill }), Ui.empty),
+							Signals.when(pointed.map(|marks| !marks.is_empty()), || Ui.surface(pointed, { description: Decorative, width: Fill, height: Fill }), Ui.empty),
 						)
 					},
 				),
 			),
+		)
+	}
+
+	## Props for [tea_view]: the surface's last observed `size` and `hover`
+	## position from the model, plus messages to store updates to them.
+	TeaProps(msg) := {
+		size : Layout.Size,
+		hover : Look.SurfaceHover,
+		on_size : Layout.Size -> msg,
+		on_hover : Look.SurfaceHover -> msg,
+		numbers : Numbers ?? In(Format.en_us),
+		x_numbers : Numbers ?? In(Format.en_us),
+		width : Look.Length ?? Fill,
+		height : Look.Length ?? Fixed(200),
+		text_color : Look.Color ?? SecondaryLabel,
+	}
+
+	## Show a chart in a TEA app. A new one is drawn on the same view. The bar
+	## or the sample nearest to the pointer says its name and its value.
+	tea_view : Chart, TeaProps(msg) -> TeaUi.View(msg)
+	tea_view = |chart, props| {
+		numbers = { x: props.x_numbers, y: props.numbers }
+		room = room_of(props.size)
+		drawing = draw(chart, room, numbers)
+		pointed = readout(chart, drawing.plot, props.hover, room, numbers)
+		marks = if (props.text_color == SecondaryLabel) drawing.marks else drawing.marks.map(|mark| colored(mark, props.text_color))
+		TeaUi.overlay(
+			{ horizontal: Fill, vertical: Fill, padding: All(0), width: props.width, height: props.height },
+			TeaUi.surface(
+				marks,
+				{
+					description: Described({ label: label_of(chart), details: drawing.details }),
+					regions: drawing.regions,
+					width: props.width,
+					height: props.height,
+					on_size: Handled(props.on_size),
+					on_hover: Handled(props.on_hover),
+				},
+			),
+			if (pointed.is_empty()) TeaUi.empty() else TeaUi.surface(pointed, { description: Decorative, width: Fill, height: Fill }),
 		)
 	}
 }
@@ -414,7 +457,7 @@ expect line_texts(0.004, 4) == ["0.000", "0.001", "0.002", "0.003", "0.004"]
 
 # --- The drawing ---
 
-Drawing : { marks : List(Ui.Mark), regions : List(Ui.Region), details : [NoDetails, Details(Str)], plot : [NoPlot, Plot(Plot)] }
+Drawing : { marks : List(Look.Mark), regions : List(Look.Region), details : [NoDetails, Details(Str)], plot : [NoPlot, Plot(Plot)] }
 
 nothing : Drawing
 nothing = { marks: [], regions: [], details: NoDetails, plot: NoPlot }
@@ -442,7 +485,7 @@ text_size = 11
 room_for : Str -> F64
 room_for = |text| text.to_utf8().fold(0, |room, byte| room + (if (byte >= 224) 12 else if (byte < 128 or byte >= 192) 7 else 0))
 
-colored : Ui.Mark, Ui.Color -> Ui.Mark
+colored : Look.Mark, Look.Color -> Look.Mark
 colored = |mark, color| match mark {
 	Text(text) => Text({ ..text, color })
 	other => other
@@ -450,7 +493,7 @@ colored = |mark, color| match mark {
 
 ## A text in the look of all names and numbers of a chart. The host cuts it to its room, and
 ## this first to what could have some, because each byte counts for a drawing.
-written : Ui.SceneText -> Ui.Mark
+written : Look.SceneText -> Look.Mark
 written = |text| {
 	room = match text.max_width {
 		AtMost(width) => floor_index(width) * 4
@@ -488,7 +531,7 @@ widest = |texts| texts.fold(0, |most, text| most.max(room_for(text)))
 
 ## What charts have in common: the lines of the axis with their numbers, the legend, and the room
 ## that is left. `above` and `below` are the heights that the chart itself needs there.
-Frame : { grid : List(Ui.Mark), numbers : List(Ui.Mark), legend : List(Ui.Mark), plot : Plot }
+Frame : { grid : List(Look.Mark), numbers : List(Look.Mark), legend : List(Look.Mark), plot : Plot }
 
 frame : { series : List(Named), above : F64, below : F64, x : (F64, F64), low : F64, high : F64, numbers : Charts.Numbers }, Room -> Try(Frame, [NoRoom])
 frame = |{ series, above, below, x, low, high, numbers }, { width, height }| {
@@ -551,7 +594,7 @@ draw_bars = |data, room, numbers| {
 	}
 }
 
-Bar : { key : Str, name : Str, value : F64, color : Ui.Color, area : Ui.Area }
+Bar : { key : Str, name : Str, value : F64, color : Look.Color, area : Look.Area }
 
 ## How the bars of a category stand, in points.
 Group : { step : F64, thick : F64, gap : F64, width : F64 }
@@ -588,7 +631,7 @@ bar_at = |data, plot, i, s| {
 }
 
 ## The corners at the end that shows the value are round, and the foot is square.
-bar_shape : Ui.Area, F64 -> Ui.Shape
+bar_shape : Look.Area, F64 -> Look.Shape
 bar_shape = |area, value| {
 	r = (4.F64).min(area.height).min(area.width / 2)
 	if r < 2 {
@@ -610,7 +653,7 @@ bar_shape = |area, value| {
 
 ## The names below a chart. Where they don't all fit, every second, third or later one is shown,
 ## and none that the edge of the chart would cut. One with room for `most` may be cut.
-names_below : List(Str), { left : F64, step : F64, width : F64, y : F64, most : F64 } -> List(Ui.Mark)
+names_below : List(Str), { left : F64, step : F64, width : F64, y : F64, most : F64 } -> List(Look.Mark)
 names_below = |names, { left, step, width, y, most }| {
 	every = 1 + floor_index((widest(names) + 6).min(most) / step - 0.001)
 	room = step * every.to_f64() - 6
@@ -627,10 +670,10 @@ names_below = |names, { left, step, width, y, most }| {
 	).join()
 }
 
-Named : { name : Str, color : [Many, Color(Ui.Color)] }
+Named : { name : Str, color : [Many, Color(Look.Color)] }
 
 ## A square of its colour and a name for each series, when there is more than one.
-legend : List(Named), { left : F64, right : F64 } -> List(Ui.Mark)
+legend : List(Named), { left : F64, right : F64 } -> List(Look.Mark)
 legend = |series, { left, right }| {
 	if series.len() < 2 {
 		return []
@@ -688,17 +731,17 @@ range_of = |values| match values {
 	[first, ..] => values.fold({ low: first, high: first }, |{ low, high }, value| { low: low.min(value), high: high.max(value) })
 }
 
-line_color : Charts.Line, U64 -> Ui.Color
+line_color : Charts.Line, U64 -> Look.Color
 line_color = |line, index| match line.color {
 	Usual => usual_color(index)
 	Same(color) => color
 }
 
-title : Str, (Str -> Ui.SceneText) -> List(Ui.Mark)
+title : Str, (Str -> Look.SceneText) -> List(Look.Mark)
 title = |text, at| if (text.is_empty()) [] else [written(at(text))]
 
 ## A line, or a dot where one sample is all there is.
-line_mark : List(Ui.Point), Ui.Color -> List(Ui.Mark)
+line_mark : List(Look.Point), Look.Color -> List(Look.Mark)
 line_mark = |points, color| match points {
 	[] => []
 	[{ x, y }] => [Fill(Oval({ x: x - 3, y: y - 3, width: 6, height: 6 }), color)]
@@ -706,7 +749,7 @@ line_mark = |points, color| match points {
 }
 
 ## The numbers below the lines, at whole steps, with about 80 points for each.
-places_below : Plot, F64, Charts.Numbers -> List(Ui.Mark)
+places_below : Plot, F64, Charts.Numbers -> List(Look.Mark)
 places_below = |plot, width, numbers| {
 	(from, to) = plot.x
 	scale = axis({ low: from, high: to }, floor_index((plot.right - plot.left) / 80).max(2).min(24))
@@ -717,7 +760,7 @@ places_below = |plot, width, numbers| {
 }
 
 ## A part for VoiceOver around each sample.
-samples_in : Charts.LineData, (Charts.Sample -> Ui.Point), { x : Charts.Numbers, y : Charts.Numbers } -> List(Ui.Region)
+samples_in : Charts.LineData, (Charts.Sample -> Look.Point), { x : Charts.Numbers, y : Charts.Numbers } -> List(Look.Region)
 samples_in = |data, point, numbers| {
 	write_x = value_text(numbers.x)
 	write_y = value_text(numbers.y)
@@ -813,7 +856,7 @@ keep = |kept, held| match held {
 
 ## The bar or the sample that is nearest to the pointer, marked, with its name and its value in a
 ## box above it. Its cost doesn't depend on how much the chart shows.
-readout : Charts.Chart, [NoPlot, Plot(Plot)], Ui.SurfaceHover, Room, { x : Charts.Numbers, y : Charts.Numbers } -> List(Ui.Mark)
+readout : Charts.Chart, [NoPlot, Plot(Plot)], Look.SurfaceHover, Room, { x : Charts.Numbers, y : Charts.Numbers } -> List(Look.Mark)
 readout = |chart, plot, pointer, room, numbers| match (plot, pointer) {
 	(Plot(on), Over(at)) if at.x >= on.left and at.x <= on.right and at.y >= on.top and at.y <= on.bottom => match chart {
 		Charts.Chart.(Bars(data)) if !data.categories.is_empty() and !data.series.is_empty() => {
@@ -850,7 +893,7 @@ bar_under = |data, plot, x| {
 
 ## Of the samples nearest to this place on each line from left to right, the one that is nearest
 ## in all.
-sample_near : Charts.LineData, Plot, Ui.Point -> Try((U64, Charts.Sample), [Nothing])
+sample_near : Charts.LineData, Plot, Look.Point -> Try((U64, Charts.Sample), [Nothing])
 sample_near = |data, plot, at| {
 	(from, to) = plot.x
 	x = from + (at.x - plot.left) / (plot.right - plot.left) * (to - from)
@@ -891,14 +934,14 @@ first_from = |samples, x| {
 }
 
 ## A box over this place, or under it where there is no room above, and always inside the chart.
-box : Ui.Point, { name : Str, value : Str }, Room -> List(Ui.Mark)
+box : Look.Point, { name : Str, value : Str }, Room -> List(Look.Mark)
 box = |at, { name, value }, room| {
 	width = (room_for(name).max(room_for(value)) + 20).min(room.width - 2)
 	height = 38
 	x = floor((at.x - width / 2).min(room.width - width - 1).max(1)) + 0.5
 	y = floor(if (at.y - height - 8 >= 0) at.y - height - 8 else (at.y + 16).min(room.height - height - 1)) + 0.5
 	shape = round_rect({ x, y, width, height })
-	line = |text, down, look| Text(Ui.SceneText.{ text: cut(text, most_bytes), at: { x: x + 8, y: y + down }, color: look.color, weight: look.weight, size: text_size, digits: Monospaced, anchor: Left, max_width: AtMost(width - 16) })
+	line = |text, down, look| Text(Look.SceneText.{ text: cut(text, most_bytes), at: { x: x + 8, y: y + down }, color: look.color, weight: look.weight, size: text_size, digits: Monospaced, anchor: Left, max_width: AtMost(width - 16) })
 	[
 		Fill(shape, ControlBackground),
 		Stroke(shape, { color: Separator, width: Value(1) }),
@@ -907,7 +950,7 @@ box = |at, { name, value }, room| {
 	]
 }
 
-round_rect : Ui.Area -> Ui.Shape
+round_rect : Look.Area -> Look.Shape
 round_rect = |{ x, y, width, height }| {
 	(right, bottom, r) = (x + width, y + height, 5)
 	Path([
@@ -928,7 +971,7 @@ round_rect = |{ x, y, width, height }| {
 
 ## The system's own colours, which follow a dark window and Increase Contrast. Pairs that look
 ## alike to some people, such as red and green or blue and purple, are not neighbours.
-usual_color : U64 -> Ui.Color
+usual_color : U64 -> Look.Color
 usual_color = |index| match index {
 	0 => Blue
 	1 => Orange

@@ -147,32 +147,37 @@ or subscription without an error result stops the app on refusal.
 [#effects]
 == Effects
 
-Effects are asks issued by a watch site (`Engine.watch, Engine.watch_latest`,
-`Engine.watch_changes`) and answered as a turn. Use `watch_latest` for
-anything that starts and stops, such as an interval: plain `watch` never
-cancels what it issued.
+Platform services produce `Effect.Ask` requests and `Effect.Command` values
+shared by both frontends. In TEA, send them with `Tea.send` / `Tea.exec` and
+subscribe with `Tea.sub`. In Signals, issue them from a watch site
+(`Signals.watch, Signals.watch_latest, Signals.watch_changes`) or an outbox
+(`Signals.on_post`), or wrap a command with `Signals.command`. Use
+`watch_latest` (in Signals) or `Tea.latest` (in TEA) for anything that starts
+and stops, such as an interval: plain `watch` never cancels what it issued.
 
-HTTP:: Requires xref:services.adoc#grants[`Grants.http`]. `Engine.http({ url, timeout, cache, ... })` through `URLSession`, with
+HTTP:: Requires xref:services.adoc#grants[`Grants.http`]. `Http.http({ url, timeout, cache, ... })` through `URLSession`, with
 timeouts, cancellation and transfer progress
-(`Engine.react(...).with_progress(...)`). The answer has the status, the headers and a file with
-the body. `Engine.upload(file, { url, method, ... })` sends a file. See <<http-requests>>, and xref:connections.adoc#fetch-web-api[Fetch from a web API] for a
+(`Tea.send_with_progress` or `Signals.react(...).with_progress(...)`). The answer has the status, the headers and a file with
+the body. `Http.upload(file, { url, method, ... })` sends a file. See <<http-requests>>, and xref:connections.adoc#fetch-web-api[Fetch from a web API] for a
 complete example.
 
-Timers:: `Engine.timer(ms)` asks for a single tick after a `U32` delay
-and accepts zero. `Engine.interval(47)` keeps sending ticks until cancelled.
+Timers:: `Clock.timer(ms)` asks for a single tick after a `U32` delay
+and accepts zero. `Clock.interval(47)` keeps sending ticks until cancelled.
 An interval period or an HTTP timeout such as `Ms(2000)` uses
-`Engine.Milliseconds`. A zero literal fails to compile. For a computed
-`U32`, match `Engine.Milliseconds.from_u32(ms)` on `Ok(period)` and
+`Clock.Milliseconds`. A zero literal fails to compile. For a computed
+`U32`, match `Clock.Milliseconds.from_u32(ms)` on `Ok(period)` and
 `Err(Zero)`. Keep timer and interval delays at or below 2,147,483,647 ms.
 
 Local storage:: Declare the keys to read at boot in
-`Engine.program_store({ storage_keys: ["theme"] }, ...)`, then read
-`Engine.boot_storage(boot, "theme")`. An effect plan writes with
-`Engine.command(Engine.storage_set(Local, { key: "theme", value: text }))`
-and removes the value with `Engine.command(Engine.storage_remove(Local, "theme"))`.
-Use `Engine.storage_get("theme")` to ask for the current value. An absent
-key answers `Err(Missing)`. A bare program and an app bundle use separate
-`UserDefaults` domains.
+`Tea.program_boot({ storage_keys: ["theme"] }, ...)` or
+`Signals.program_store({ storage_keys: ["theme"] }, ...)`, then read
+`App.boot_storage(boot, "theme")`. Write with
+`Storage.local_set({ key: "theme", value: text })` (or
+`Storage.set(Local, { key: "theme", value: text })`) and remove with
+`Storage.local_remove("theme")` (or `Storage.remove(Local, "theme")`), via
+`Tea.exec` or `Signals.command`. Use `Storage.local_get("theme")` to ask for
+the current value. An absent key answers `Err(Missing)`. A bare program and
+an app bundle use separate `UserDefaults` domains.
 
 Stored files:: `Files.store(key, file)` stores a copy of a file for later
 launches, `Files.stored(key)` answers with it as a `File`, and
@@ -230,8 +235,9 @@ deleted while it runs. A name that leads to no file is a mistake in the app and 
 See xref:files.adoc#ship-data[Ship data with an app].
 
 Session storage:: Declare `session_keys` at boot, read with
-`Engine.session_get(key)` and pass `Session` to `storage_set` and
-`storage_remove`. These values last until the process exits.
+`Storage.session_get(key)` and pass `Session` to `Storage.set` and
+`Storage.remove` (or call `Storage.session_set` and `Storage.session_remove`).
+These values last until the process exits.
 
 Files:: `Ui.file_button`, `Ui.drop_zone` and `Ui.paste_files` require xref:services.adoc#grants[`Grants.files`].
 What an app does with a `File` that it holds needs no grant. A file the user gives the app
@@ -255,13 +261,13 @@ as it was then. It still reads after the file is renamed, moved, put in
 the Trash or replaced by a new one. If the file is changed in place, a read
 answers `Err(Unreadable)`, so an answer never mixes two versions. Ask the
 user for the file again to read it as it is now. The app keeps each file
-open, so a disk cannot be ejected while the app holds one of its files. `Engine.sha256(files)` streams the digests of
+open, so a disk cannot be ejected while the app holds one of its files. `Files.sha256(files)` streams the digests of
 many files in one request (xref:files.adoc#work-with-files[an example]), each up to 256 MiB (`TooLarge`
 past that). On a file: `slice` narrows it to a range; `object_url` gives a `file://` URL
 of the whole file where it is now (`Unavailable` for a range, or when the
 file was deleted, replaced or changed). A file button opens its panel on
-its own window. `sha256` and `object_url` also work as functions on `Engine`, for
-example `Engine.sha256(file)`. The page can't read what is in a file. Give
+its own window. `sha256` and `object_url` are exposed on `Files`, for
+example `Files.sha256([file])`. The page can't read what is in a file. Give
 the file to a <<workers,worker job>>, which answers with what the window shows.
 `Ui.paste_files` takes the files that the user copied, for example in Finder, and pastes with *Edit > Paste* or
 Command-V. With `pictures: Take` it also takes pictures, each as a `File` named `Pasted picture.png` or
@@ -326,7 +332,7 @@ can't be read are only counted in `refused`, also when there are no others.
 | `Ok(Canceled)` | The user pressed Cancel, or the window under the panel closed.
 | `Err(Unavailable)` | The app has no window for the panel.
 | `Err(NotGranted)` | The app's grants do not list `Grants.files`.
-| `Err(Refused)` | The page has too many requests in flight. A pick that is posted (`Engine.on_post`) waits instead and never gets this.
+| `Err(Refused)` | The page has too many requests in flight. A pick that is posted (`Signals.on_post`) waits instead and never gets this.
 |===
 +
 The panel opens on the window or sheet whose input asked, or on the main window for background
@@ -379,7 +385,7 @@ one of these:
 | `Unreadable` | The file changed or can't be read.
 | `Unavailable` | The disk did not accept the file, or no window is left for the panel.
 | `NotGranted` | The app's grants do not list `Grants.files`. No panel opens.
-| `Refused` | The page has too many requests in flight. A save that is posted (`Engine.on_post`) waits instead and never gets this.
+| `Refused` | The page has too many requests in flight. A save that is posted (`Signals.on_post`) waits instead and never gets this.
 |===
 +
 A save replaces the file at that place in one step. If it fails, or the app is
@@ -398,7 +404,7 @@ Showing a file:: Requires xref:services.adoc#grants[`Grants.files`]. `Files.quic
 Quick Look panel of macOS, as Space does in Finder. It is the file that is there now, as for
 <<workspace,`Workspace.open_file`>>. Files that a job built or the app stored are shown too, and a slice stands for its whole file. The request
 stays open while the panel does, and answers `Ok(Closed)` when the person closes it or the window that asked goes.
-Cancel it to close the panel. When the same turn asks for another file, as `Engine.watch_latest` does, the panel stays
+Cancel it to close the panel. When the same turn asks for another file, as `Signals.watch_latest` does, the panel stays
 and shows that one. The app has one panel, so a request from another place takes it, and
 the first answers `Ok(Closed)`. Quitting and reloading don't wait for it. Otherwise it answers one of these:
 +
@@ -430,7 +436,7 @@ one of these:
 | `Unreadable` | The file changed or can't be read.
 | `Unavailable` | A file with that name is there already, or the disk did not accept the file.
 | `NotGranted` | The app's grants do not list `Grants.files`.
-| `Refused` | The page has too many requests in flight. A request that is posted (`Engine.on_post`) waits instead and never gets this.
+| `Refused` | The page has too many requests in flight. A request that is posted (`Signals.on_post`) waits instead and never gets this.
 |===
 +
 It never replaces a file, and a failed copy leaves nothing behind. A page holds at most 256 places. Quitting waits from
@@ -447,17 +453,17 @@ Workers:: See xref:services.adoc#workers[Workers] below.
 
 Audio:: See xref:services.adoc#audio[Audio] below.
 
-Environment:: `Engine.environment({})` samples the declared
+Environment:: `App.environment({})` samples the declared
 xref:services.adoc#boot-facts[environment facts] again, including storage
-and the clock. `Engine.media_changes(query)` requires a query listed in
+and the clock. `App.media_changes(query)` requires a query listed in
 the program's `media` declaration. Read the initial match from
-`Engine.boot_media`, then subscribe to changes.
+`App.boot_media`, then subscribe to changes.
 
 [specs="tests/apps/http/tests/specs/body-file.scm, tests/apps/http/tests/specs/denied.scm, tests/apps/http/tests/specs/closed-port.scm"]
 [#http-requests]
 === HTTP requests
 
-`Engine.http` answers `Ok(response)` for every status, also 404 and 500. `response.body` is a `File`, so
+`Http.http` answers `Ok(response)` for every status, also 404 and 500. `response.body` is a `Files.File`, so
 a long body costs the page nothing. Read it in a worker job, with `contents_utf8!` for text or `chunks`
 for one that you don't want to hold whole. The file is named after the last part of the address, and its
 media type is the one in `content-type`. The names of the headers are in lower case.
@@ -465,7 +471,7 @@ media type is the one in `content-type`. The names of the headers are in lower c
 The body is on the disk of the Mac until the app lets go of the file, or ends. Only the person who runs the app can
 read it there. To keep it, store it with `Files.store`.
 
-`timeout: Ms(n)` ends a request that has no whole answer after `n` ms (`Timeout`), and can be as long as `Engine.Milliseconds`
+`timeout: Ms(n)` ends a request that has no whole answer after `n` ms (`Timeout`), and can be as long as `Clock.Milliseconds`
 allows. With `Unlimited`, the default, a request ends when nothing has moved for 10 minutes, also with `Timeout`.
 
 `max_bytes` is the longest body that the app takes, 16 MiB unless you say otherwise. A longer one
@@ -475,14 +481,14 @@ An answer that names its length and ends before it is `ConnectionLost`. macOS do
 when a compressed answer is cut off, or when an HTTP/1.1 server that sends its answer in chunks ends without the last one.
 If a short file would do harm, compare it with a length or a digest that the server gives.
 
-`Engine.upload(file, { url, method, headers, timeout, credentials, max_bytes })` sends the file, or the part of it that `slice` made, as
+`Http.upload(file, { url, method, headers, timeout, credentials, max_bytes })` sends the file, or the part of it that `slice` made, as
 the body of the request. Only `url` is required. `method` is `POST` unless you say otherwise, and can't be `GET` or `HEAD`.
 `Content-Type` is the media type of the file, or `application/octet-stream` for one without, unless `headers`
 has its own. The host copies the file before it connects, so the server gets all of the file as it was then, and
 `Content-Length` says how long it is. For a whole file on the startup disk the copy takes no room and hardly any time. A
 part made with `slice`, or a file on another disk, needs its full length free on the startup disk, and the time of
 the copy counts for `timeout`. Meanwhile a site with `with_progress` has a report of 0 bytes sent.
-The answer and the failures are those of `Engine.http`, and `max_bytes` is for the answer.
+The answer and the failures are those of `Http.http`, and `max_bytes` is for the answer.
 xref:connections.adoc#upload-file[Upload a file] shows how to use it.
 
 [cols="1,3",options="header"]
@@ -505,7 +511,7 @@ has a line break or a NUL, or it belongs to the connection: `Connection`, `Conte
 | `TooLarge` | The body is longer than `max_bytes`.
 | `DiskFull` | The disk has no room for the body, or for the copy of a file to send.
 | `TooManyHandles` | The app holds as many files as it can.
-| `FileUnreadable` | Only from `Engine.upload`. The file has gone or changed since the app got it, so nothing was sent.
+| `FileUnreadable` | Only from `Http.upload`. The file has gone or changed since the app got it, so nothing was sent.
 | `Timeout` | The request's `timeout` passed, or nothing moved for 10 minutes and it had none.
 | `Refused` | Too many requests are in flight.
 | `Unavailable({ domain, code })` | Another failure, as macOS names it. Code -1022 of `NSURLErrorDomain` is
@@ -547,7 +553,7 @@ Each answers `Ok({})` once the copy is on the clipboard, or one of these:
 | `NotSaved` | files | A job built one, `Files.stored` or `Files.asset` gave it, or it is a pasted picture or a promised file, so the person has no such file. Save it with `Files.save_file`, and copy the file in its answer.
 | `Replaced` | all | Something else was copied, here or in another app, while this one waited for a request slot or its file was read. The clipboard keeps that.
 | `Unavailable` | all | macOS did not take the copy. The clipboard can be empty now.
-| `Refused` | all | The page has too many requests in flight. A copy that is posted (`Engine.on_post`) waits instead and never gets this.
+| `Refused` | all | The page has too many requests in flight. A copy that is posted (`Signals.on_post`) waits instead and never gets this.
 |===
 
 After any error but `Unavailable`, the clipboard has what it had. A text that need not wait for a request slot is on the
@@ -611,7 +617,7 @@ twice, the first one counts.
 | `Unavailable` | `post`, a tag of `change` | macOS did not take it.
 | `Invalid` | `post`, a tag of `change` | Its tag, its title or a text of a button is empty, or two buttons have the same `id`.
 | `NotRemoved` | `remove`, a tag of `change` | macOS still held it after two seconds. It can go later. A new one with this tag was not posted, and one that you post later can still go with it.
-| `Refused` | all | The page has too many requests in flight. One that is posted (`Engine.on_post`) waits instead and never gets this.
+| `Refused` | all | The page has too many requests in flight. One that is posted (`Signals.on_post`) waits instead and never gets this.
 |===
 
 The limit of 64 is the platform's own. Apple's pages name no number for the Mac. After each change with a time, the host
@@ -647,7 +653,7 @@ See xref:desktop.adoc#remind-the-person[Remind the person of something].
 | `FileGone` | file, Finder | Nothing is at the file's place any more. Finder answers this only when it can show none of the files.
 | `NotSaved` | file, Finder | A job built the file, `Files.stored` or `Files.asset` gave it, or it is a pasted picture or a promised file, so the person has no such file. Save it with `Files.save_file`, and use the file in its answer. Finder answers this only when it is true of every file.
 | `NotOpened` | URL, file | macOS found no app for it, or could not open it. It may have told the person already.
-| `Refused` | all | The page has too many requests in flight. One that is posted (`Engine.on_post`) waits instead and never gets this.
+| `Refused` | all | The page has too many requests in flight. One that is posted (`Signals.on_post`) waits instead and never gets this.
 |===
 
 The file that opens is the one that is there now, with what other apps have changed since the app received it. So a
@@ -703,7 +709,7 @@ Then the panel opens. It answers when macOS has all the pages or the person has 
 | `TooLarge` | The document has more text than `Print.of` takes.
 | `NotPrinted` | macOS could not print it, or the document of a job could not be read.
 | `Unavailable` | The app has no window for the panel.
-| `Refused` | The page has too many requests in flight. One that is posted (`Engine.on_post`) waits instead and never gets this.
+| `Refused` | The page has too many requests in flight. One that is posted (`Signals.on_post`) waits instead and never gets this.
 |===
 
 The app hears when the person has pressed Print, if the reaction of the site has
@@ -732,7 +738,7 @@ See xref:desktop.adoc#print-a-document[Print a document].
 [#app-events]
 == Files, links and clicks from outside
 
-`App.events : () -> Engine.Ask(App.Event, [Refused])` subscribes to what macOS asks the app to
+`App.events : () -> Effect.Ask(App.Event, [Refused])` subscribes to what macOS asks the app to
 open. It needs no grant.
 
 [cols="1,2",options="header"]
@@ -740,7 +746,7 @@ open. It needs no grant.
 | Event | Meaning
 
 | `UrlOpened(Str)` | A link with a scheme from `url_schemes` in `macos.json`. Its text can come from any website or app.
-| `FilesOpened(Engine.Received)` | Files, as a drop gives them. `refused` counts folders, files that cannot be read or that there was no room for, and every file if the app lacks `Grants.files`.
+| `FilesOpened(Files.Received)` | Files, as a drop gives them. `refused` counts folders, files that cannot be read or that there was no room for, and every file if the app lacks `Grants.files`.
 | `NotificationClicked({ tag : Str, button : [Body, Button(Str)] })` | The person clicked a notification, which is `Body`, or pressed the button of it with this `id`. It can come from an earlier run or version of the app, so what the tag names can be gone.
 | `Reopened` | The person clicked the app's icon in the Dock, or opened the app again from Finder, while every window was xref:ui.adoc#hidden-window[hidden]. If a window is on the screen or in the Dock, macOS brings that one forward and this doesn't come.
 |===
@@ -766,15 +772,15 @@ See xref:desktop.adoc#open-files-and-links-from-finder[Open files and links from
 [#app-termination]
 == App termination
 
-Use `Engine.command` to send an `App` command in an effect plan.
+Use `Tea.exec` (in TEA) or `Signals.command` (in Signals) to send an `App` command.
 
 [cols="1,2",options="header"]
 |===
 | Command | Behavior
 
-| `App.quit : () -> Engine.Command` | Requests Quit as Command-Q does. An edited window with a close handler holds it, and so does an active leave guard.
-| `App.continue_quit : () -> Engine.Command` | Lets Quit go on, or begins one. It passes the leave guard until this quit ends, and asks the next edited window. In the turn of what the user does in a window, it is their answer for this window.
-| `App.cancel_quit : () -> Engine.Command` | Cancels held termination, for example when the user chooses Cancel or a save fails, and an `App.continue_quit` that still waits for a save or a file. With neither, it has no effect.
+| `App.quit : () -> Effect.Command` | Requests Quit as Command-Q does. An edited window with a close handler holds it, and so does an active leave guard.
+| `App.continue_quit : () -> Effect.Command` | Lets Quit go on, or begins one. It passes the leave guard until this quit ends, and asks the next edited window. In the turn of what the user does in a window, it is their answer for this window.
+| `App.cancel_quit : () -> Effect.Command` | Cancels held termination, for example when the user chooses Cancel or a save fails, and an `App.continue_quit` that still waits for a save or a file. With neither, it has no effect.
 |===
 
 The commands run after the current engine batch. A close handler can
@@ -851,33 +857,35 @@ Send `App.cancel_quit` when the user chooses Cancel or presses Escape, because t
 Requires xref:services.adoc#grants[`Grants.audio`].
 
 `Audio` plays one local audio file natively, with a transport, a 10-band
-EQ and opt-in measurements. Send commands from an effect plan and
-subscribe to the native service from watch sites. Each subscription
-delivers `Ok(value)` or an `Audio.AudioError` in `Err`. A playback failure
-such as a corrupt file is an event delivered as `Ok(Failed(...))`.
+EQ and opt-in measurements. `Audio.send : Audio.Command -> Effect.Command`
+works in both frontends: pass it to `Tea.exec(Audio.send(cmd))` in TEA or
+`Signals.command(Audio.send(cmd))` in Signals. Subscribe to `Audio.events()`,
+`Audio.status(...)` and `Audio.analysis(...)` with `Tea.sub` or `Signals.watch`.
+Each subscription delivers `Ok(value)` or an `Audio.AudioError` in `Err`.
+A playback failure such as a corrupt file is an event delivered as `Ok(Failed(...))`.
 
 [source,roc]
 ----
 import pf.Audio
-import pf.Engine
+import pf.Signals
 
-main = Engine.program_store({}, |_| store.sending(senders), |_| view())
+main = Signals.program_store({}, |_| store.sending(senders), |_| view())
 
 ## A press posts commands, in order, to an outbox of the store…
-play = Engine.does([cells.commands.post(Play)])
-load = Engine.handle_by(cells.track.signal(), |track, { files, .. }|
+play = Signals.does([cells.commands.post(Play)])
+load = Signals.handle_by(cells.track.signal(), |track, { files, .. }|
     match files.first() {
         Ok(file) => [cells.track.set(track + 1), cells.commands.post(Load({ track: track + 1, file }))]
         Err(_) => []
     })
 
 ## …and the store sends them.
-senders = [cells.commands.sent_by(Engine.on_post(|command| [Audio.send(command)], Engine.ignore({})))]
+senders = [cells.commands.sent_by(Signals.on_post(|command| [Signals.command(Audio.send(command))], Signals.ignore({})))]
 
 ## What happened, where playback stands, and (while checked) measurements.
-Engine.watch(Engine.const({}), |_| [Audio.events()], Engine.react(|_, answer| …))
-Engine.watch(Engine.const({}), |_| [Audio.status({ every_ms: 200 })], Engine.react(|_, answer| …))
-Engine.watch_latest(cells.measuring.signal(), |on| if (on) [Audio.analysis({ every_ms: 100 })] else [], Engine.react(|_, answer| …))
+Signals.watch(Signals.const({}), |_| [Audio.events()], Signals.react(|_, answer| …))
+Signals.watch(Signals.const({}), |_| [Audio.status({ every_ms: 200 })], Signals.react(|_, answer| …))
+Signals.watch_latest(cells.measuring.signal(), |on| if (on) [Audio.analysis({ every_ms: 100 })] else [], Signals.react(|_, answer| …))
 ----
 
 See `examples/media-player/src/Media.roc` for a complete session. It sends the
@@ -982,7 +990,7 @@ of their own, while the window goes on answering. The API is this platform's
 
 [source,roc]
 ----
-import pf.Engine
+import pf.Signals
 import pf.Files
 import pf.Worker
 
@@ -991,10 +999,10 @@ count : Worker.Task(Str, U64, Worker.Never)
 count = Worker.task({ name: "example.org/words/count", run!: |text| Ok(text.split_on(" ").len()) })
 
 ## Register every task once, on the program.
-main = Engine.program_store({}, |_| store, |_| view()).with_workers([count.registration()])
+main = Signals.program_store({}, |_| store, |_| view()).with_workers([count.registration()])
 
 ## Ask for a job from a watch site; the answer is a result like any other.
-Engine.watch_latest(cells.text.signal(), |text| [count.ask(text)], Engine.react(|_, res| [cells.words.set(res ?? 0)]))
+Signals.watch_latest(cells.text.signal(), |text| [count.ask(text)], Signals.react(|_, res| [cells.words.set(res ?? 0)]))
 ----
 
 * A task's input, output and error cross as bytes the compiler derives from
@@ -1011,7 +1019,7 @@ Engine.watch_latest(cells.text.signal(), |text| [count.ask(text)], Engine.react(
 * `Worker.resource`, `Worker.resource_when` and `Worker.gather` follow a
   task's answers for an input, or for one job per shard; `watch_latest` and
   `ask` work as for any effect. A new input stops the job for the old one.
-* `timeout: Ms(n)` stops a job that has not answered in `n` ms (`Timeout`), and can be as long as `Engine.Milliseconds`
+* `timeout: Ms(n)` stops a job that has not answered in `n` ms (`Timeout`), and can be as long as `Clock.Milliseconds`
   allows. With `Unlimited`, the default, a job runs until it answers or is stopped.
   `on_cancel: Stop`, the default, stops a cancelled job's worker;
   `on_cancel: Finish` lets the job complete and drops its answer, keeping
@@ -1040,7 +1048,7 @@ Engine.watch_latest(cells.text.signal(), |text| [count.ask(text)], Engine.react(
 `Finish` protects only a job that waits or runs. After a save that failed, nothing holds
 the quit. So keep the changes, and derive what would be lost as one signal. Give it to
 the window's `edited` prop and to its close handler, which hold Quit. Give what no window shows to
-`Engine.guard_leave`. If no window has a close handler, neither protects anything: Quit ends the app at once. Write a spec in
+`Signals.guard_leave` (or `Tea.guard_leave`). If no window has a close handler, neither protects anything: Quit ends the app at once. Write a spec in
 which a save fails and the person then quits. To-Do does all of this in
 xref:lists.adoc#save-each-change[its list of tasks].
 * `Worker.preparation` and its `task`s share an expensive first step: a
@@ -1098,7 +1106,7 @@ A file's digest:: `file.sha256!()` gives the 32-byte SHA-256 digest of a file or
 The host reads it a piece at a time, so the job never holds the file's bytes. It answers
 `Err(Unreadable)` for a file that was changed in place. Use it when a job
 opens the files itself or needs the digest for something else. For files that the page
-holds, ask `Engine.sha256`, which needs no job. `file.sha256_with_progress!({ before, total })` gives the
+holds, ask `Files.sha256`, which needs no job. `file.sha256_with_progress!({ before, total })` gives the
 same digest, and says after each MiB how far the job is, as <<report-progress,`Worker.report_progress!`>> does. It adds
 the bytes that it has read to `before`, so one bar can follow a job with many files and still move
 inside a large one.
@@ -1280,10 +1288,10 @@ ticks = Worker.stream({
 	),
 })
 
-Engine.watch_latest(
+Signals.watch_latest(
 	cells.wanted.signal(),
 	|wanted| [ticks.ask(wanted)],
-	Engine.react(
+	Signals.react(
 		|_, answer| match answer {
 			Ok(Updates(new)) => [cells.ticks.update(|all| all.concat(new))]
 			Ok(Ended) => [cells.state.set("Done")]
@@ -1819,8 +1827,9 @@ row. What it changed is undone.
 [#boot-facts]
 == The environment at launch
 
-`Engine.program_boot` passes an `Engine.Boot` to the view. With
-`Engine.program_store`, the store initializer receives it. At launch,
+`Tea.program_boot` and `Signals.program_boot` pass an `App.Boot` to the
+initializer or view. With `Signals.program_store`, the store initializer
+receives it. At launch,
 the location is `/` and online and visible are true. The host samples the
 clock, a random seed, preferred languages, the user's region, the current time zone and its
 transitions, and the declared media queries. A link or a file that started the app is not
@@ -1830,7 +1839,7 @@ among them. It comes from xref:services.adoc#app-events[`App.events`].
 === The user's region
 
 `boot.region` is a `Format.Region`: how the user's Mac writes dates, times and numbers, also with
-what the user changed in System Settings, such as a clock of 24 hours. `Engine.environment({})`
+what the user changed in System Settings, such as a clock of 24 hours. `App.environment({})`
 reads it again. The functions of `Format` are pure, so a view, a job and an `expect` can call them.
 
 [cols="2,3,2",options="header"]
@@ -1879,10 +1888,10 @@ unknown query stops the app at launch and lists the supported queries.
 |===
 
 The four accessibility switches are under System Settings → Accessibility
-→ Display. `Engine.boot_media(boot, query)` reads one match. Subscribe
-with `Engine.media_changes(query)` to receive changes, including a change
+→ Display. `App.boot_media(boot, query)` reads one match. Subscribe
+with `App.media_changes(query)` to receive changes, including a change
 between launch and subscription. Several changes in one turn can produce
-a single answer with the latest match. `Engine.environment({})` samples
+a single answer with the latest match. `App.environment({})` samples
 the current matches again.
 
 In a spec every query starts false unless setup sets it. Use
@@ -1891,12 +1900,12 @@ independently. See xref:accessibility.adoc#follow-system-settings[Follow the use
 
 === Environment variables
 
-`Engine.ProgramProps.env_vars` lists the names the host reads at boot.
+`App.ProgramProps.env_vars` lists the names the host reads at boot.
 It defaults to an empty list. Declare at most 64 distinct names, each
 1 to 256 UTF-8 bytes. Names cannot contain `=` or NUL or start with
 `ROC_`. Matching is exact and case-sensitive.
 
-`Engine.boot_env(boot, name)` returns `Ok(value)` for a declared name
+`App.boot_env(boot, name)` returns `Ok(value)` for a declared name
 with a valid UTF-8 value up to 32,768 bytes, including `Ok("")` when set
 to an empty string. It returns `Err(Missing)` for an undeclared name
 or a value that is unset, oversized or invalid UTF-8. These values are
@@ -1933,7 +1942,7 @@ the same record from a function that returns `Ok(Matches)`,
 
 `SystemFacts.usual` has the first value in each row. It matches a spec
 without `initial-media`. `SystemFacts.changes()` returns five subscriptions
-for one `Engine.watch`. Each answer is `Err(Refused)` or a
+for one `Signals.watch` (or `Tea.sub`). Each answer is `Err(Refused)` or a
 `SystemFacts.Change` in `Ok`. Its tag is `Scheme`, `Contrast`, `Motion`,
 `Transparency` or `Colors` and it carries the new value.
 `SystemFacts.apply(facts, change)` replaces that field alone.

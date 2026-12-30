@@ -1,6 +1,5 @@
 import engine.EngineHost
 import CmdHost
-import Engine
 import FileInternal
 import ServiceWire
 
@@ -78,7 +77,7 @@ Cmd := [].{
 	## A program to run. Building one starts nothing.
 	Command :: {
 		program : Str,
-		arguments : List([Text(Str), Whole(Engine.File)]),
+		arguments : List([Text(Str), Whole(FileInternal.File)]),
 		folder : [Root, Folder(Str)],
 		environment : List({ name : Str, value : Str }),
 		errors : [Unset, Pipe, Discard, MergeStdout],
@@ -90,7 +89,7 @@ Cmd := [].{
 		args = |command, texts| { ..command, arguments: command.arguments.concat(texts.map(|text| Text(text))) }
 
 		## Add the path of a file that a person picked or dropped.
-		arg_file : Command, Engine.File -> Command
+		arg_file : Command, FileInternal.File -> Command
 		arg_file = |command, file| { ..command, arguments: command.arguments.append(Whole(file)) }
 
 		## The folder that the program starts in, as an absolute path. It is `/`

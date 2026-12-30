@@ -1,5 +1,6 @@
 import engine.Engine
 import engine.EngineHost
+import Effect
 import FileInternal
 import HandleWire
 import ServiceWire
@@ -292,7 +293,11 @@ WorkerRuntime := [].{
 	## Frame a worker request, carrying any codec or file-count refusal to admission.
 	## Its job can say how far it has come (`Worker.report_progress!`).
 	request : RequestProps -> Engine.Request
-	request = |props| framed(props, { kind: WorkerRuntime.service_kind, before: [], delivery: OneShotWithProgress })
+	request = |props| EngineHost.service_request(WorkerRuntime.request_data(props))
+
+	## Unwrapped worker request data for `Effect.ask`.
+	request_data : RequestProps -> Effect.RequestData
+	request_data = |props| framed_data(props, { kind: WorkerRuntime.service_kind, before: [], delivery: OneShotWithProgress })
 
 	## Validate the task name against the program catalogue before publishing a request.
 	check : List(Str), U16, List(U8) -> Try({}, CheckError)
@@ -317,6 +322,10 @@ WorkerRuntime := [].{
 		Err(_) => crash "contract: Worker.result was given a result that is not from a worker request"
 	}
 
+	## Strictly interpret a worker answer from a platform [Effect.Outcome].
+	outcome_service : EngineHost.ServiceOutcome -> Outcome
+	outcome_service = outcome_of
+
 	# -- Kept inputs ----------------------------------------------------------
 
 	## The request kind that gives the host a preparation's input to keep, the tag
@@ -337,13 +346,17 @@ WorkerRuntime := [].{
 	## Frame a request to keep an encoded input and its files:
 	## `most:u32 input:u32+bytes n:u32 record*n`.
 	keep_request : { input : List(U8), handles : List(Held), refusal : Refusal } -> Engine.Request
-	keep_request = |{ input, handles, refusal }| {
+	keep_request = |props| EngineHost.service_request(WorkerRuntime.keep_request_data(props))
+
+	## Unwrapped keep request data for `Effect.ask`.
+	keep_request_data : { input : List(U8), handles : List(Held), refusal : Refusal } -> Effect.RequestData
+	keep_request_data = |{ input, handles, refusal }| {
 		local_refusal = local_refusal_of(refusal, handles)
 		is_sent = local_refusal == None
 		payload = put_records(put_u32(put_u32([], WorkerRuntime.kept_limits.inputs.to_u32_wrap()), input.len().to_u32_wrap()).concat(input), handles)
 		policy : EngineHost.ServicePolicy
 		policy = { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: OneShot, exclusive: 0 }
-		EngineHost.service_request({ kind: WorkerRuntime.keep_kind, payload: if (is_sent) payload else [], handles: if (is_sent) handles.map(|h| h.handle) else [], policy, local_refusal })
+		{ kind: WorkerRuntime.keep_kind, payload: if (is_sent) payload else [], handles: if (is_sent) handles.map(|h| h.handle) else [], policy, local_refusal }
 	}
 
 	## Strictly interpret the answer to a `keep_request`.
@@ -352,6 +365,10 @@ WorkerRuntime := [].{
 		Ok(service) => keep_outcome_of(service)
 		Err(_) => crash "contract: a preparation's keep was given a result that is not from its request"
 	}
+
+	## Strictly interpret the answer to a keep request from a platform [Effect.Outcome].
+	keep_outcome_service : EngineHost.ServiceOutcome -> Try(EngineHost.HostHandle, KeepError)
+	keep_outcome_service = keep_outcome_of
 
 	# -- Streaming tasks ------------------------------------------------------
 
@@ -371,7 +388,11 @@ WorkerRuntime := [].{
 
 	## Frame a streaming request. Each answer reaches the site until the last one.
 	stream_request : RequestProps -> Engine.Request
-	stream_request = |props| framed(props, { kind: WorkerRuntime.stream_kind, before: [0], delivery: Subscription })
+	stream_request = |props| EngineHost.service_request(WorkerRuntime.stream_request_data(props))
+
+	## Unwrapped streaming request data for `Effect.ask`.
+	stream_request_data : RequestProps -> Effect.RequestData
+	stream_request_data = |props| framed_data(props, { kind: WorkerRuntime.stream_kind, before: [0], delivery: Subscription })
 
 	## What a stream's site gets at once: the bytes of each update that came since
 	## the last answer, oldest first, or how the job ended.
@@ -402,6 +423,10 @@ WorkerRuntime := [].{
 		Err(_) => crash "contract: StreamTask.result was given a result that is not from a streaming request"
 	}
 
+	## Strictly interpret one answer of a streaming request from a platform [Effect.Outcome].
+	stream_outcome_service : EngineHost.ServiceOutcome -> StreamOutcome
+	stream_outcome_service = stream_outcome_of
+
 	## Inside the job: take one item of the stream at a time and give the page
 	## its bytes, from `encode`. The next item is taken once the host has these.
 	## It ends at the first `Err`, or at an update that `encode` refuses.
@@ -427,8 +452,8 @@ WorkerRuntime := [].{
 	}
 }
 
-framed : WorkerRuntime.RequestProps, { kind : U16, before : List(U8), delivery : [OneShotWithProgress, Subscription] } -> Engine.Request
-framed = |props, { kind, before, delivery }| {
+framed_data : WorkerRuntime.RequestProps, { kind : U16, before : List(U8), delivery : [OneShotWithProgress, Subscription] } -> Effect.RequestData
+framed_data = |props, { kind, before, delivery }| {
 	kept = match props.prepared {
 		FromKept({ kept: handle, .. }) => [handle]
 		_ => []
@@ -443,7 +468,7 @@ framed = |props, { kind, before, delivery }| {
 	}
 	policy : EngineHost.ServicePolicy
 	policy = { dispose: if (props.on_dispose == Keep or props.on_quit == Finish) Keep else Cancel, supersede: Cancel, keep_current: Allow, delivery: if (delivery == Subscription) Subscription else OneShotWithProgress, exclusive: 0 }
-	EngineHost.service_request({ kind, payload, handles: if (is_sent) kept.concat(props.handles.map(|h| h.handle)) else [], policy, local_refusal })
+	{ kind, payload, handles: if (is_sent) kept.concat(props.handles.map(|h| h.handle)) else [], policy, local_refusal }
 }
 
 local_refusal_of : WorkerRuntime.Refusal, List(WorkerRuntime.Held) -> [None, Refused(List(U8))]

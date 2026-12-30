@@ -7,14 +7,17 @@ import logic.Bands
 import logic.Palette
 import logic.Runs
 import logic.View
-import pf.Engine exposing [Elem, Signal]
+import pf.App
+import pf.Clock
 import pf.Grants
+import pf.Storage
 import pf.System
-import pf.Ui
-import pf.Worker
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Wire
+import pf.Worker
 
-## The page asks workers to draw. See render_site for what stops an old view, and
+## The page asks workers to draw. See ask_cmds for what stops an old view, and
 ## paint for what keeps a sharp band from a coarser one.
 grants = Grants.use([Grants.workers])
 
@@ -76,23 +79,27 @@ timed! = |work!| {
 # tag::band-register[]
 ## Register the task once in the program. Every stream uses that same
 ## registration, with its own share of the picture as input.
-main : Engine.Program(_)
+main : Tea.Program(Model, Msg)
 main =
-	Engine.program_store(
+	Tea.program_boot(
 		{ storage_keys: [storage_key] },
-		start,
-		|_boot| Ui.window(
-			{
-				title: Engine.const(Title("Mandelbrot")),
-				# tag::picture-appearance[]
-				# A dark surround keeps the plot's contrast steady. Leave out
-				# scheme to follow the system. Only the picture goes under the title.
-				appearance: Engine.const({ scheme: Dark, title_bar: OverContent }),
-				# end::picture-appearance[]
-				on_state_change: Handle(Engine.handle(|reported| [cells.presented.set(reported)])),
-			},
-			page(),
-		),
+		{
+			init,
+			update,
+			view: |model| Ui.window(
+				{
+					title: Title("Mandelbrot"),
+					# tag::picture-appearance[]
+					# A dark surround keeps the plot's contrast steady. Leave out
+					# scheme to follow the system. Only the picture goes under the title.
+					appearance: { scheme: Dark, title_bar: OverContent },
+					# end::picture-appearance[]
+					on_state_change: Handle(|s| WindowStateChanged(s)),
+				},
+				page(model),
+			),
+			subscriptions: |_| Tea.no_sub(),
+		},
 	)
 		.with_workers([draw.registration()])
 
@@ -127,42 +134,40 @@ storage_key = "mandelbrot-view"
 
 ## Every choice of the page is here. The picture stores its bands by index, so the
 ## order in which they arrive is irrelevant.
-store = Engine.store(
-	Mandelbrot,
-	{
-		view: Engine.cell(View.home),
-		asked: Engine.cell(View.home),
-		place: Engine.cell("Home"),
-		serial: Engine.cell(0.U64),
-		picture: Engine.cell(first_picture(View.home)),
-		backdrop: Engine.cell(first_picture(around(View.home))),
-		progress: Engine.cell(just_asked),
-		presented: Engine.cell(Normal),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-## Both the controls and worker reactions use these same cells.
-## Give every cell its type here. An empty list, outbox or tag leaves the
-## type open, and Roc then builds the whole store again at each reference
-## to `cells` instead of once at compile time.
-cells : {
-	view : Engine.Cell(_, View),
+Model : {
+	view : View,
 
 	## What the workers draw. A gesture moves `view` ahead of it.
-	asked : Engine.Cell(_, View),
-	place : Engine.Cell(_, Str),
-	serial : Engine.Cell(_, U64),
-	picture : Engine.Cell(_, Picture),
-	backdrop : Engine.Cell(_, Picture),
-	progress : Engine.Cell(_, Progress),
-	presented : Engine.Cell(_, Ui.WindowState),
+	asked : View,
+	place : Str,
+	serial : U64,
+	picture : Picture,
+	layer_scenes : List(Ui.Scene),
+	backdrop : Picture,
+	backdrop_scene : Ui.Scene,
+	progress : Progress,
+	presented : Ui.WindowState,
 }
-cells = store.cells()
+
+## Events handled by `update`.
+Msg : [
+	WindowStateChanged(Ui.WindowState),
+	Zoomed(F64),
+	HomePressed,
+	Panned(F64, F64),
+	DetailChanged(Str),
+	PlaceChosen(Str),
+	KeyPressed(Ui.Key),
+	PointerChanged(Ui.SurfacePointer),
+	Scrolled(Ui.SurfaceScroll),
+	Pinched(Ui.SurfaceZoom),
+	RestElapsed(Try(I64, [Refused, Unavailable])),
+	BandReceived(View, Try(Worker.Frame(Drawn), Worker.StreamError(Worker.Never))),
+	BackdropReceived(View, Try(Worker.Frame(Drawn), Worker.StreamError(Worker.Never))),
+]
 
 ## What a band shows, and the view it is a part of. Two drawings of a band with the same
-## view and cell are the same, so unchanged layers skip serializing their marks when
-## another band arrives.
+## view and cell are the same.
 Drawing := { view : View, cell : U32, marks : List(Ui.Mark) }.{
 	is_eq : Drawing, Drawing -> Bool
 	is_eq = |a, b| a.cell == b.cell and a.view == b.view
@@ -208,6 +213,12 @@ area = |view, picture| {
 blank : List(Drawing)
 blank = List.repeat(blank_drawing, band_count.to_u64())
 
+empty_scene : Ui.Scene
+empty_scene = Ui.scene([])
+
+blank_layer_scenes : List(Ui.Scene)
+blank_layer_scenes = List.repeat(empty_scene, layer_count.to_u64())
+
 ## `drawn` counts the pieces on screen and `open` the streams that still send. `spent`
 ## is the time that workers took for the pieces.
 Progress : { drawn : U32, open : U32, spent : U64, failed : Bool }
@@ -217,59 +228,102 @@ just_asked = { drawn: 0, open: stream_count, spent: 0, failed: Bool.False }
 
 ## A saved view has the same plot dimensions as Home. Its place is
 ## recovered from the coordinates, so a custom zoom can still be saved.
-start : Engine.Boot -> Engine.Store(_, _)
-start = |boot| {
-	saved = View.decode(Engine.boot_storage(boot, storage_key) ?? "") ?? View.home
+init : App.Boot -> (Model, Tea.Cmd(Msg))
+init = |boot| {
+	saved = View.decode(App.boot_storage(boot, storage_key) ?? "") ?? View.home
 	view = if (saved.width == View.home.width and saved.height == View.home.height) saved else View.home
-	store
-		.with_initial(cells.view, view)
-		.with_initial(cells.asked, view)
-		.with_initial(cells.picture, first_picture(view))
-		.with_initial(cells.backdrop, first_picture(around(view)))
-		.with_initial(cells.place, place_of(view))
+	model = {
+		view,
+		asked: view,
+		place: place_of(view),
+		serial: 0,
+		picture: first_picture(view),
+		layer_scenes: blank_layer_scenes,
+		backdrop: first_picture(around(view)),
+		backdrop_scene: empty_scene,
+		progress: just_asked,
+		presented: Normal,
+	}
+	(model, ask_cmds(view))
 }
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg|
+	match msg {
+		WindowStateChanged(reported) => ({ ..model, presented: reported }, Tea.none())
+		Zoomed(factor) => apply(model, zoom(model.view, factor))
+		HomePressed => apply(model, Ok(View.home))
+		Panned(dx_frac, dy_frac) => apply(model, Ok(View.pan_by(model.view, { dx_frac, dy_frac })))
+		DetailChanged(choice) => apply(model, Ok({ ..model.view, limit: U32.from_str(choice) ?? model.view.limit }))
+		PlaceChosen(name) => apply(model, places.find_first(|place| place.name == name).map_ok(|place| place.view).map_err(|_| InvalidInput))
+		KeyPressed(key) => keys(model, key)
+		PointerChanged(pointer) => drag(model, pointer)
+		Scrolled(scrolled) => scroll(model, scrolled)
+		Pinched(pinched) => magnify(model, pinched)
+		# tag::gesture-rest[]
+		# A gesture moves the view many times a second. Ask for new bands only when the view
+		# has rested, because each new request stops the drawing that is under way.
+		RestElapsed(Ok(_)) if model.view != model.asked => ask(model, model.view)
+		RestElapsed(_) => (model, Tea.none())
+		# end::gesture-rest[]
+		BandReceived(view, answer) => received(model, view, answer)
+		BackdropReceived(view, answer) => match answer {
+			Ok(Updates(pieces)) => {
+				backdrop = show(model.backdrop, around(view), pieces)
+				backdrop_scene = sync_backdrop_scene(model.backdrop, backdrop, model.backdrop_scene)
+				({ ..model, backdrop, backdrop_scene }, Tea.none())
+			}
+			_ => (model, Tea.none())
+		}
+	}
 
 # tag::band-watch[]
+# tag::band-plan[]
 ## A new view stops the streams of the one before and starts its own. What they
 ## had sent never reaches `received` then, so nothing has to check for it.
-render_site : () -> Elem(Engine.StoreRoot(_))
-render_site = || Engine.watch_latest(cells.asked.signal(), plan, Engine.react(received))
-
-## The backdrop has a stream of its own, so the picture never waits for it.
-backdrop_site : () -> Elem(Engine.StoreRoot(_))
-backdrop_site = || Engine.watch_latest(
-	cells.asked.signal(),
-	|view| [draw.ask({ view: View.data(around(view)), first: 0, every: 1, cells: [backdrop_cell] })],
-	Engine.react(
-		|view, answer| match answer {
-			Ok(Updates(pieces)) => [cells.backdrop.update(|backdrop| show(backdrop, around(view), pieces))]
-			_ => []
-		},
-	),
-)
-
-# end::band-watch[]
-
-# tag::gesture-rest[]
-## A gesture moves the view many times a second. Ask for new bands only when the view
-## has rested, because each new request stops the drawing that is under way.
-rest_site : () -> Elem(Engine.StoreRoot(_))
-rest_site = || {
-	moved = { view: cells.view.signal(), asked: cells.asked.signal() }.Signal
-	Engine.watch_latest(
-		moved,
-		|now| if (now.view == now.asked) [] else [Engine.timer(150)],
-		Engine.react_by(cells.serial.signal(), |serial, now, _| ask(now.view, serial)),
-	)
-}
-
-# end::gesture-rest[]
-
-# tag::band-plan[]
 ## The first stream draws the whole preview, which takes a moment. Then each layer
 ## has a stream that sharpens its bands: all of them in one pass, then in the next.
-plan : View -> List(Engine.Ask(Worker.Frame(Drawn), Worker.StreamError(Worker.Never)))
-plan = |view| shares(View.data(view)).map(|share| draw.ask(share))
+## The backdrop has a stream of its own, so the picture never waits for it.
+detail_choices : List(Ui.Choice)
+detail_choices = Ui.choices(View.details.map(|limit| limit.to_str()))
+
+place_choices : List(Ui.Choice)
+place_choices = Ui.choices(places.map(|place| place.name))
+
+plot_shortcuts : List(Ui.Chord)
+plot_shortcuts = [
+	Ui.plain_key("="),
+	Ui.plain_key("+"),
+	Ui.plain_key("-"),
+	Ui.plain_key("ArrowLeft"),
+	Ui.plain_key("ArrowRight"),
+	Ui.plain_key("ArrowUp"),
+	Ui.plain_key("ArrowDown"),
+]
+
+layer_keys : List(Str)
+layer_keys = ["layer-0", "layer-1", "layer-2", "layer-3", "layer-4"]
+
+ask_cmds : View -> Tea.Cmd(Msg)
+ask_cmds = |view| {
+	data = View.data(view)
+	layer_cmd = |layer| Tea.latest(
+		layer_keys.get(layer.to_u64()) ?? "",
+		draw.ask({ view: data, first: layer, every: layer_count, cells: sharper }),
+		|answer| BandReceived(view, answer),
+	)
+	Tea.batch([
+		Tea.latest("preview", draw.ask({ view: data, first: 0, every: 1, cells: [preview] }), |answer| BandReceived(view, answer)),
+		layer_cmd(0),
+		layer_cmd(1),
+		layer_cmd(2),
+		layer_cmd(3),
+		layer_cmd(4),
+		Tea.latest("backdrop", draw.ask({ view: View.data(around(view)), first: 0, every: 1, cells: [backdrop_cell] }), |answer| BackdropReceived(view, answer)),
+		Tea.exec(Storage.local_set({ key: storage_key, value: View.encode(view) })),
+		Tea.cancel("rest"),
+	])
+}
 
 shares : View.Data -> List(Share)
 shares = |view|
@@ -282,17 +336,22 @@ stream_count : U32
 stream_count = 1 + layer_count
 
 # end::band-plan[]
+# end::band-watch[]
 
 # tag::band-answer[]
 ## An answer has all pieces that came since the last one, so many of them cost one
 ## turn and one write of the table.
-received : View, Try(Worker.Frame(Drawn), Worker.StreamError(Worker.Never)) -> List(Engine.Write(_))
-received = |view, answer| {
-	progress = cells.progress.update(|before| advance(before, answer))
-	match answer {
-		Ok(Updates(pieces)) => [cells.picture.update(|picture| show(picture, view, pieces)), progress]
-		_ => [progress]
+received : Model, View, Try(Worker.Frame(Drawn), Worker.StreamError(Worker.Never)) -> (Model, Tea.Cmd(Msg))
+received = |model, view, answer| {
+	progress = advance(model.progress, answer)
+	(picture, layer_scenes) = match answer {
+		Ok(Updates(pieces)) => {
+			next = show(model.picture, view, pieces)
+			(next, sync_layer_scenes(model.picture, next, model.layer_scenes))
+		}
+		_ => (model.picture, model.layer_scenes)
 	}
+	({ ..model, picture, layer_scenes, progress }, Tea.none())
 }
 
 ## A stream ends once, with `Ended` or an error. The picture is done when all have
@@ -336,21 +395,34 @@ paint = |bands, view, pieces|
 
 ## The picture moves with the view until the first bands of the new view are there.
 ## What came for another view is of no use.
-redraw : View, U64 -> List(Engine.Write(_))
-redraw = |view, serial| move(view).concat(ask(view, serial))
+redraw : Model, View -> (Model, Tea.Cmd(Msg))
+redraw = |model, view| ask({ ..model, view, place: place_of(view) }, view)
 
-## Show another part of the picture that is there.
-move : View -> List(Engine.Write(_))
-move = |view| [cells.view.set(view), cells.place.set(place_of(view))]
+## Show another part of the picture that is there, and ask for new bands once
+## the view has rested.
+move : Model, View -> (Model, Tea.Cmd(Msg))
+move = |model, view| {
+	next = { ..model, view, place: place_of(view) }
+	cmd = if view == model.asked {
+		Tea.cancel("rest")
+	} else {
+		Tea.latest("rest", Clock.timer(150), |r| RestElapsed(r))
+	}
+	(next, cmd)
+}
 
-ask : View, U64 -> List(Engine.Write(_))
-ask = |view, serial| [
-	cells.asked.set(view),
-	cells.serial.set(serial + 1),
-	cells.picture.update(|picture| { ..picture, coming: blank }),
-	cells.backdrop.update(|backdrop| { ..backdrop, coming: blank }),
-	cells.progress.set(just_asked),
-]
+ask : Model, View -> (Model, Tea.Cmd(Msg))
+ask = |model, view| {
+	next = {
+		..model,
+		asked: view,
+		serial: model.serial + 1,
+		picture: { ..model.picture, coming: blank },
+		backdrop: { ..model.backdrop, coming: blank },
+		progress: just_asked,
+	}
+	(next, ask_cmds(view))
+}
 
 ## A sample fills a square of `cell` points in the full image. Overdraw a
 ## quarter point at each rectangle's trailing edges so Core Graphics cannot
@@ -401,51 +473,55 @@ zoom : View, F64 -> Try(View, [TooDeep, InvalidInput])
 zoom = |view, factor| View.zoom_at(view, { factor, nx: 0, ny: 0 })
 
 ## Only a changed, representable view starts another render.
-apply : View, U64, Try(View, [TooDeep, InvalidInput]) -> List(Engine.Write(_))
-apply = |current, serial, result|
+apply : Model, Try(View, [TooDeep, InvalidInput]) -> (Model, Tea.Cmd(Msg))
+apply = |model, result|
 	match result {
-		Ok(view) if view != current => redraw(view, serial)
-		_ => []
+		Ok(view) if view != model.view => redraw(model, view)
+		_ => (model, Tea.none())
 	}
 
 # tag::gestures[]
 ## The gestures move the picture that is there. `area` says which part of it the
 ## person sees, in the units that the surface reports.
-Hand : { view : View, area : Ui.Area, serial : U64 }
+seen_area : Model -> Ui.Area
+seen_area = |model| area(model.view, model.picture.view)
 
 ## A click is one change, so it asks for its bands at once. A drag goes on.
-drag : Hand, Ui.SurfacePointer -> List(Engine.Write(_))
-drag = |shown, pointer|
+drag : Model, Ui.SurfacePointer -> (Model, Tea.Cmd(Msg))
+drag = |model, pointer|
 	match pointer {
-		Drag({ by, .. }) => slide(shown, by)
+		Drag({ by, .. }) => slide(model, by)
 		Release({ at, after: Click }) => {
-			{ nx, ny } = fraction(shown.area, at)
-			apply(shown.view, shown.serial, Ok(View.pan_by(shown.view, { dx_frac: nx, dy_frac: ny })))
+			{ nx, ny } = fraction(seen_area(model), at)
+			apply(model, Ok(View.pan_by(model.view, { dx_frac: nx, dy_frac: ny })))
 		}
-		_ => []
+		_ => (model, Tea.none())
 	}
 
 ## Fingers on a trackpad drag the picture. A wheel with notches can't do that well, so it
 ## zooms.
-scroll : Hand, Ui.SurfaceScroll -> List(Engine.Write(_))
-scroll = |shown, { by, at, unit }|
+scroll : Model, Ui.SurfaceScroll -> (Model, Tea.Cmd(Msg))
+scroll = |model, { by, at, unit }|
 	match unit {
-		Points => slide(shown, by)
-		Lines => magnify(shown, { factor: (1.1.F64).pow(by.y), at })
+		Points => slide(model, by)
+		Lines => magnify(model, { factor: (1.1.F64).pow(by.y), at })
 	}
 
 ## The place under the pointer stays there. A pinch outwards stops at the widest view.
-magnify : Hand, Ui.SurfaceZoom -> List(Engine.Write(_))
-magnify = |{ view, area: seen, .. }, { factor, at }| {
-	{ nx, ny } = fraction(seen, at)
-	match View.zoom_at(view, { factor: factor.max(view.span / View.max_span), nx, ny }) {
-		Ok(next) => move(next)
-		Err(_) => []
+magnify : Model, Ui.SurfaceZoom -> (Model, Tea.Cmd(Msg))
+magnify = |model, { factor, at }| {
+	{ nx, ny } = fraction(seen_area(model), at)
+	match View.zoom_at(model.view, { factor: factor.max(model.view.span / View.max_span), nx, ny }) {
+		Ok(next) => move(model, next)
+		Err(_) => (model, Tea.none())
 	}
 }
 
-slide : Hand, Ui.Point -> List(Engine.Write(_))
-slide = |{ view, area: seen, .. }, by| move(View.pan_by(view, { dx_frac: -by.x / seen.width, dy_frac: -by.y / seen.height }))
+slide : Model, Ui.Point -> (Model, Tea.Cmd(Msg))
+slide = |model, by| {
+	seen = seen_area(model)
+	move(model, View.pan_by(model.view, { dx_frac: -by.x / seen.width, dy_frac: -by.y / seen.height }))
+}
 
 ## A place as a fraction of what the person sees, from its centre.
 fraction : Ui.Area, Ui.Point -> { nx : F64, ny : F64 }
@@ -454,38 +530,37 @@ fraction = |seen, at| { nx: (at.x - seen.x) / seen.width - 0.5, ny: (at.y - seen
 # end::gestures[]
 
 ## Pan by an eighth of the view or zoom as the controls do.
-keys : View, U64, Engine.Key -> List(Engine.Write(_))
-keys = |view, serial, key| {
+keys : Model, Ui.Key -> (Model, Tea.Cmd(Msg))
+keys = |model, key| {
 	chord = key.heard
 	if chord == Ui.plain_key("-") {
-		apply(view, serial, zoom(view, 0.5))
+		apply(model, zoom(model.view, 0.5))
 	} else if chord == Ui.plain_key("=") or chord == Ui.plain_key("+") {
-		apply(view, serial, zoom(view, 2))
+		apply(model, zoom(model.view, 2))
 	} else {
 		dx_frac = if (chord == Ui.plain_key("ArrowLeft")) -0.125 else if (chord == Ui.plain_key("ArrowRight")) 0.125 else 0
 		dy_frac = if (chord == Ui.plain_key("ArrowUp")) -0.125 else if (chord == Ui.plain_key("ArrowDown")) 0.125 else 0
-		apply(view, serial, Ok(View.pan_by(view, { dx_frac, dy_frac })))
+		apply(model, Ok(View.pan_by(model.view, { dx_frac, dy_frac })))
 	}
 }
 
 # tag::gesture-commands[]
 ## The menu bar pans and zooms as well, so every view is in reach of the keyboard and VoiceOver.
-menus : () -> Elem(Engine.StoreRoot(_))
-menus = || {
-	at = { view: cells.view.signal(), serial: cells.serial.signal() }.Signal
-	command = |title, key, change| Ui.menu_action({
+menus : Model -> Ui.View(Msg)
+menus = |model| {
+	command = |title, key, enabled, msg| Ui.menu_action({
 		title,
 		key,
-		enabled: cells.view.signal().map(|view| change(view).is_ok()),
-		on_run: Engine.handle_by(at, |now, _| apply(now.view, now.serial, change(now.view))),
+		enabled,
+		on_run: msg,
 	})
-	pan = |title, dx_frac, dy_frac| command(title, NoKey, |view| Ok(View.pan_by(view, { dx_frac, dy_frac })))
+	pan = |title, dx_frac, dy_frac| command(title, NoKey, Bool.True, Panned(dx_frac, dy_frac))
 	Ui.menu_bar(
 		{
 			view: [
-				command("Zoom In", Key(Ui.command_key("=")), |view| zoom(view, 2)),
-				command("Zoom Out", Key(Ui.command_key("-")), |view| zoom(view, 0.5)),
-				command("Home", Key(Ui.command_key("0")), |_| Ok(View.home)),
+				command("Zoom In", Key(Ui.command_key("=")), zoom(model.view, 2).is_ok(), Zoomed(2)),
+				command("Zoom Out", Key(Ui.command_key("-")), zoom(model.view, 0.5).is_ok(), Zoomed(0.5)),
+				command("Home", Key(Ui.command_key("0")), Bool.True, HomePressed),
 				Ui.menu_separator(),
 				pan("Pan Left", -0.125, 0),
 				pan("Pan Right", 0.125, 0),
@@ -499,100 +574,92 @@ menus = || {
 
 # end::gesture-commands[]
 
-# TODO(omitted-signals)
 ## The controls and progress text remain usable while the pool draws.
-page : () -> Elem(Engine.StoreRoot(_))
-page = || {
-	view = cells.view.signal()
-	at = { view, serial: cells.serial.signal() }.Signal
-	progress = cells.progress.signal()
-	working = progress.map(|now| now.open > 0)
-	has_blank = cells.picture.signal().map2(cells.asked.signal(), |picture, asked| picture.view != asked or !is_whole(picture.bands))
+page : Model -> Ui.View(Msg)
+page = |model| {
+	working = model.progress.open > 0
+	has_blank = model.picture.view != model.asked or !is_whole(model.picture.bands)
+	too_deep = match zoom(model.view, 2) {
+		Err(TooDeep) => Bool.True
+		_ => Bool.False
+	}
 	Ui.vstack(
 		{ align: Fill, spacing: 10, padding: Each({ bottom: 12 }), width: AtLeast(640), height: Fill },
 		[
-			menus(),
-			plot(),
+			menus(model),
+			plot(model),
 			# A zoomed window still needs controls. Only a full-screen Space hides the strip.
-			Engine.when(
-				cells.presented.signal().map(|reported| reported != FullScreen),
-				|| Ui.hstack(
+			if model.presented != FullScreen {
+				Ui.hstack(
 					{ spacing: 8, padding: Axes({ horizontal: 12, vertical: 0 }) },
 					[
-						Ui.button("Zoom In", { enabled: view.map(|v| zoom(v, 2).is_ok()), on_press: Engine.handle_by(at, |a, _| apply(a.view, a.serial, zoom(a.view, 2))) }),
-						Ui.button("Zoom Out", { enabled: view.map(|v| zoom(v, 0.5).is_ok()), on_press: Engine.handle_by(at, |a, _| apply(a.view, a.serial, zoom(a.view, 0.5))) }),
+						Ui.button("Zoom In", { enabled: zoom(model.view, 2).is_ok(), on_press: Zoomed(2) }),
+						Ui.button("Zoom Out", { enabled: zoom(model.view, 0.5).is_ok(), on_press: Zoomed(0.5) }),
 						Ui.spacer(),
 						Ui.text("Detail", { color: SecondaryLabel }),
 						Ui.segmented(
-							view.map(|v| v.limit.to_str()),
+							model.view.limit.to_str(),
 							{
 								label: "Iteration limit",
-								choices: Engine.const(Ui.choices(View.details.map(|limit| limit.to_str()))),
-								on_change: Engine.handle_by(at, |a, choice| apply(a.view, a.serial, Ok({ ..a.view, limit: U32.from_str(choice) ?? a.view.limit }))),
-								enabled: Engine.const(Bool.True),
+								choices: detail_choices,
+								on_change: |c| DetailChanged(c),
+								enabled: Bool.True,
 							},
 						),
 						Ui.text("Places", { color: SecondaryLabel }),
 						Ui.dropdown(
-							cells.place.signal(),
+							model.place,
 							{
 								label: "Saved location",
-								choices: Engine.const(Ui.choices(places.map(|place| place.name))),
-								on_change: Engine.handle_by(at, |a, name| apply(a.view, a.serial, places.find_first(|place| place.name == name).map_ok(|place| place.view).map_err(|_| InvalidInput))),
-								enabled: Engine.const(Bool.True),
+								choices: place_choices,
+								on_change: |n| PlaceChosen(n),
+								enabled: Bool.True,
 								width: Fixed(144),
 							},
 						),
 					],
-				),
-				|| Ui.empty(),
-			),
+				)
+			} else {
+				Ui.empty()
+			},
 			Ui.hstack(
 				{ spacing: 12, padding: Axes({ horizontal: 12, vertical: 0 }) },
 				[
-					Ui.text(view.map(coordinates), { style: Caption1, color: SecondaryLabel, digits: Monospaced, squeeze: Yield }),
+					Ui.text(coordinates(model.view), { style: Caption1, color: SecondaryLabel, digits: Monospaced, squeeze: Yield }),
 					Ui.spacer(),
-					Engine.when(working, || Ui.progress_bar(progress.map(|now| Determinate({ completed: now.drawn.to_u64(), total: piece_count.to_u64() })), { label: "Render progress", width: Fixed(96) }), || Ui.empty()),
+					if working {
+						Ui.progress_bar(Determinate({ completed: model.progress.drawn.to_u64(), total: piece_count.to_u64() }), { label: "Render progress", width: Fixed(96) })
+					} else {
+						Ui.empty()
+					},
 					# Pieces arrive too often to read progress aloud. Speak once per finished picture.
-					Ui.status_text(progress.map2(has_blank, status), { announcement: Quiet, text: { style: Caption1, digits: Monospaced } }),
+					Ui.status_text(status(model.progress, has_blank), { announcement: Quiet, text: { style: Caption1, digits: Monospaced } }),
 				],
 			),
-			Engine.when(
-				view.map(
-					|v| match zoom(v, 2) {
-						Err(TooDeep) => Bool.True
-						_ => Bool.False
-					},
-				),
-				|| Ui.text("This is as far as the numbers go", { color: SecondaryLabel }),
-				|| Ui.empty(),
-			),
-			Ui.shortcut(
-				[Ui.plain_key("="), Ui.plain_key("+"), Ui.plain_key("-"), Ui.plain_key("ArrowLeft"), Ui.plain_key("ArrowRight"), Ui.plain_key("ArrowUp"), Ui.plain_key("ArrowDown")],
-				{ on_key: Engine.handle_by(at, |a, key| keys(a.view, a.serial, key)) },
-			),
-			Engine.watch_changes(cells.asked.signal().map(View.encode), |value| [Engine.command(Engine.storage_set(Local, { key: storage_key, value }))], Engine.ignore({})),
+			if too_deep {
+				Ui.text("This is as far as the numbers go", { color: SecondaryLabel })
+			} else {
+				Ui.empty()
+			},
+			Ui.shortcut_key(plot_shortcuts, { on_key: |k| KeyPressed(k) }),
 			Ui.announce(
-				progress.map2(
-					cells.serial.signal(),
-					|state, serial|
-						if (state.open == 0) { seq: serial + 1, text: status(state, Bool.False) } else { seq: serial, text: "" },
-				),
+				if model.progress.open == 0 {
+					{ seq: model.serial + 1, text: status(model.progress, Bool.False) }
+				} else {
+					{ seq: model.serial, text: "" }
+				},
 			),
-			render_site(),
-			backdrop_site(),
-			rest_site(),
 		],
 	)
 }
 
 ## The viewport is shared by all layers. Interleaving the horizontal
 ## bands spreads a dense part of the picture across multiple surfaces.
-plot : () -> Elem(Engine.StoreRoot(_))
-plot = || {
+plot : Model -> Ui.View(Msg)
+plot = |model| {
 	(0.U32).until(layer_count).fold(
-		backdrop_view(),
-		|under, index| Ui.overlay({ padding: Zero, vertical: Fill, width: Fill, height: FillAtLeast(400) }, under, layer_view(index)),
+		backdrop_view(model),
+		|under, index| Ui.overlay({ padding: Zero, vertical: Fill, width: Fill, height: FillAtLeast(400) }, under, layer_view(model, index)),
 	)
 }
 
@@ -609,52 +676,81 @@ bands_per_layer = 4
 far : Ui.Color
 far = paint_colors.get(Palette.index(1, View.home.limit, Palette.size).to_u64()) ?? Clear
 
-backdrop_view : () -> Elem(Engine.StoreRoot(_))
-backdrop_view = || Engine.derive(
-	cells.backdrop.signal().map(|backdrop| backdrop.bands),
-	|scene| Ui.surface(
-		scene.map(|bands| bands.map(|drawing| drawing.marks).join()),
+backdrop_view : Model -> Ui.View(Msg)
+backdrop_view = |model|
+	Ui.surface_scene(
+		model.backdrop_scene,
 		{
 			description: Decorative,
-			space: cells.backdrop.signal().map2(cells.view.signal(), |backdrop, shown| Fit(area(shown, backdrop.view))),
-			background: Engine.const(far),
+			space: Fit(area(model.view, model.backdrop.view)),
+			background: far,
 			width: Fill,
 			height: Fill,
 		},
-	),
-)
+	)
 
 ## A layer is transparent outside the bands it owns, so all of them can lie on the
 ## backdrop.
-layer_view : U32 -> Elem(Engine.StoreRoot(_))
-layer_view = |index| {
-	# A result redraws only the surface that owns its band, because the
-	# signal compares the drawings before any marks are serialized.
-	drawings : Signal(_, List(Drawing))
-	drawings = cells.picture.signal().map(
-		|picture| (0.U32).until(bands_per_layer).map(|row| picture.bands.get((index + row * layer_count).to_u64()) ?? blank_drawing).collect(),
+layer_view : Model, U32 -> Ui.View(Msg)
+layer_view = |model, index| {
+	scene = model.layer_scenes.get(index.to_u64()) ?? empty_scene
+	top = index == layer_count - 1
+	Ui.surface_scene(
+		scene,
+		{
+			# The layers are one picture, so only the top one has a name.
+			description: if (top) Described({ label: "Mandelbrot set" }) else Decorative,
+			# A new rectangle moves the picture. It sends no marks.
+			space: Fit(area(model.view, model.picture.view)),
+			# The top layer covers the others, so it is the one that the pointer meets.
+			on_pointer: if (top) Handled(|p| PointerChanged(p)) else Ignored,
+			on_scroll: if (top) Handled(|s| Scrolled(s)) else Ignored,
+			on_zoom: if (top) Handled(|z| Pinched(z)) else Ignored,
+			width: Fill,
+			height: Fill,
+		},
 	)
-	view = cells.view.signal()
-	seen = cells.picture.signal().map2(view, |picture, shown| area(shown, picture.view))
-	hand = { view, area: seen, serial: cells.serial.signal() }.Signal
-	Engine.derive(
-		drawings,
-		|scene| Ui.surface(
-			scene.map(|bands| bands.map(|drawing| drawing.marks).join()),
-			{
-				# The layers are one picture, so only the top one has a name.
-				description: if (index == layer_count - 1) Described({ label: Engine.const("Mandelbrot set") }) else Decorative,
-				# A new rectangle moves the picture. It sends no marks.
-				space: seen.map(|part| Fit(part)),
-				# The top layer covers the others, so it is the one that the pointer meets.
-				on_pointer: if (index == layer_count - 1) Handled(Engine.handle_by(hand, drag)) else Ignored,
-				on_scroll: if (index == layer_count - 1) Handled(Engine.handle_by(hand, scroll)) else Ignored,
-				on_zoom: if (index == layer_count - 1) Handled(Engine.handle_by(hand, magnify)) else Ignored,
-				width: Fill,
-				height: Fill,
-			},
-		),
+}
+
+## Re-encode only the layers whose bands changed, so pan/zoom never re-serializes marks.
+sync_layer_scenes : Picture, Picture, List(Ui.Scene) -> List(Ui.Scene)
+sync_layer_scenes = |old, next, scenes| {
+	swapped = old.view != next.view
+	(0.U32).until(layer_count).fold(
+		scenes,
+		|current, index| {
+			changed = swapped or (0.U32).until(bands_per_layer).fold(
+				Bool.False,
+				|hit, row| {
+					at = (index + row * layer_count).to_u64()
+					hit or (old.bands.get(at) ?? blank_drawing) != (next.bands.get(at) ?? blank_drawing)
+				},
+			)
+			if changed {
+				marks_list = (0.U32).until(bands_per_layer).fold(
+					[],
+					|all, row| all.concat((next.bands.get((index + row * layer_count).to_u64()) ?? blank_drawing).marks),
+				)
+				current.set(index.to_u64(), Ui.scene(marks_list)) ?? current
+			} else {
+				current
+			}
+		},
 	)
+}
+
+## Re-encode the backdrop scene only when its bands change.
+sync_backdrop_scene : Picture, Picture, Ui.Scene -> Ui.Scene
+sync_backdrop_scene = |old, next, scene| {
+	changed = old.view != next.view or (0.U32).until(band_count).fold(
+		Bool.False,
+		|hit, i| hit or (old.bands.get(i.to_u64()) ?? blank_drawing) != (next.bands.get(i.to_u64()) ?? blank_drawing),
+	)
+	if changed {
+		Ui.scene(next.bands.fold([], |all, drawing| all.concat(drawing.marks)))
+	} else {
+		scene
+	}
 }
 
 ## Keep the centre precise. Round only the magnification shown to the user.
