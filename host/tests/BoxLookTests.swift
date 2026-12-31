@@ -184,6 +184,29 @@ enum BoxLookTests {
                 try check(box.backdrop == nil, "Dashes around a colour need no view.")
             }
         },
+        Case("BoxLookTests.dashesRedrawWhenResized") {
+            let window = HostSplitTests.makeWindow(deferred: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.setContentSize(NSSize(width: 800, height: 100))
+            let content = try require(window.contentView, "Missing the content.")
+            let box = DrawnSurface()
+            box.frame = NSRect(x: 0, y: 0, width: 600, height: 80)
+            box.radius = 8
+            box.border = .dashed(.red, 4)
+            content.addSubview(box)
+            window.orderFront(nil)
+            window.displayIfNeeded()
+            CATransaction.flush()
+            try check(box.drawnBounds == box.bounds, "The dashed box was not initially drawn at its bounds.")
+            for width in [760, 460, 720] {
+                box.drawnBounds = nil
+                box.setFrameSize(NSSize(width: CGFloat(width), height: 80))
+                window.displayIfNeeded()
+                CATransaction.flush()
+                try check(box.drawnBounds == box.bounds, "The dashed box was not redrawn at width \(width): \(String(describing: box.drawnBounds)).")
+            }
+        },
         Case("BoxLookTests.materialIsAppKits") {
             try with { host, box in
                 set(host, "fill", "material:hud-window")
@@ -218,6 +241,15 @@ enum BoxLookTests {
             }
         },
     ]
+
+    private final class DrawnSurface: Surface {
+        var drawnBounds: NSRect?
+
+        override func draw(_ dirtyRect: NSRect) {
+            drawnBounds = bounds
+            super.draw(dirtyRect)
+        }
+    }
 
     private struct Seen: CustomStringConvertible {
         let red, green, blue: Double
