@@ -1491,6 +1491,7 @@ SignalsUi := [].{
 	## A label with the same style and sizing options as ordinary list text.
 	EditableTextProps(ctx) := {
 		on_commit : HandlerOf(ctx, Str),
+		label : Signal(ctx, Str) ?? Signals.const(""),
 		editing : Signal(ctx, EditingMode) ?? Signals.const(Editable),
 		style : TextStyle ?? Body,
 		color : Signal(ctx, Color) ?? Signals.const(Label),
@@ -1525,6 +1526,7 @@ SignalsUi := [].{
 		Signals.element(
 			"ui-editable-text",
 			[Signals.attr_s("value", value), Signals.on("commit", props.on_commit)]
+				|> add_set_s("label", props.label, "")
 				|> add_set_s("editing", props.editing.map(ListWords.editing_mode_word), Look.usual.editing)
 				|> add_set_s("color", props.color.map(Look.color_word), Look.usual.color)
 				|> add_set("background", Look.color_word(props.background), Look.usual.text_background)
@@ -1556,14 +1558,16 @@ SignalsUi := [].{
 	## A visible label that announces text changes without moving focus.
 	## Its initial text is silent, as are blank and whitespace-only values.
 	status_text : Signal(ctx, Str), StatusTextProps -> Elem(ctx)
-	status_text = |content, props|
+	status_text = |content, props| {
+		label = if (props.label.is_empty()) props.text.label else props.label
 		Signals.element(
 			"ui-status-text",
 			[Signals.attr_s("text", content)]
 				|> add_set("announcement", Look.announcement_word(props.announcement), Look.usual.announcement)
-				|> add_text_look(props.text),
+				|> add_text_look({ ..props.text, label }),
 			[],
 		)
+	}
 
 	## An announcement's sequence number identifies the event. Give repeated
 	## messages fresh numbers, and use empty text to start silently.
@@ -3740,12 +3744,13 @@ add_text_look = |attrs, p|
 		|> add_set("overflow", Look.overflow_word(p.overflow), Look.usual.overflow)
 		|> add_set("text-align", Look.text_align_word(p.align), Look.usual.text_align)
 		|> add_frame({ width: p.width, height: p.height, squeeze: p.squeeze })
+		|> add_set("label", p.label, "")
 
 ## A label with the usual look has no attribute, and every change that the app
 ## asked for is sent.
 expect {
-	varied = SignalsUi.TextProps.{ style: Headline, size: Fixed(16), weight: Bold, digits: Monospaced, color: Red, overflow: Wrap, align: Center, width: Fill, height: Fixed(22), squeeze: Yield }
-	add_text_look([], SignalsUi.TextProps.{}).is_empty() and add_text_look([], varied).len() == 10
+	varied = SignalsUi.TextProps.{ label: "Count", style: Headline, size: Fixed(16), weight: Bold, digits: Monospaced, color: Red, overflow: Wrap, align: Center, width: Fill, height: Fixed(22), squeeze: Yield }
+	add_text_look([], SignalsUi.TextProps.{}).is_empty() and add_text_look([], varied).len() == 11
 }
 
 announce_attrs : Signal(ctx, SignalsUi.AnnouncementEvent) -> List(Signals.Attr(ctx))
@@ -3781,7 +3786,7 @@ asset_image_names : List(Signals.AttrName)
 asset_image_names = ["label", "scaling", "width", "height", "squeeze"]
 
 text_names : List(Signals.AttrName)
-text_names = ["text-style", "font-size", "weight", "design", "color", "overflow", "text-align", "font", "width", "height", "squeeze"]
+text_names = ["text-style", "font-size", "weight", "design", "color", "overflow", "text-align", "font", "width", "height", "squeeze", "label"]
 
 expect [Standard, Solid(TextBackground), Solid(Adaptive({ light: 0xf1e7d0, dark: 0x211a13 }))].map(Look.pane_background_word) == ["standard", "solid:text-background", "solid:adaptive:f1e7d0:211a13"]
 

@@ -1048,6 +1048,7 @@ TeaUi := [].{
 
 	EditableTextProps(msg) := {
 		on_commit : Str -> msg,
+		label : Str ?? "",
 		editing : EditingMode ?? Editable,
 		style : TextStyle ?? Body,
 		color : Color ?? Label,
@@ -1067,6 +1068,7 @@ TeaUi := [].{
 	editable_text : Str, EditableTextProps(msg) -> View(msg)
 	editable_text = |value, props| {
 		appearance = TextProps.{
+			label: props.label,
 			style: props.style,
 			design: props.design,
 			digits: props.digits,
@@ -1099,18 +1101,20 @@ TeaUi := [].{
 
 	## A visible label that announces text changes without moving focus.
 	status_text : Str, StatusTextProps -> View(msg)
-	status_text = |content, props|
+	status_text = |content, props| {
+		label = if (props.label.is_empty()) props.text.label else props.label
 		elem(
 			"ui-status-text",
 			NoKey,
 			[attr("text", content)]
 				|> add_set("announcement", Look.announcement_word(props.announcement), Look.usual.announcement)
-				|> add_text_look(props.text),
+				|> add_text_look({ ..props.text, label }),
 			[],
 			[],
 			Unnamed,
 			[],
 		)
+	}
 
 	## Announces each new event with non-blank text.
 	announce : AnnouncementEvent -> View(msg)
@@ -2845,6 +2849,7 @@ add_text_look = |attrs, p|
 		|> add_set("overflow", Look.overflow_word(p.overflow), Look.usual.overflow)
 		|> add_set("text-align", Look.text_align_word(p.align), Look.usual.text_align)
 		|> add_frame({ width: p.width, height: p.height, squeeze: p.squeeze })
+		|> add_set("label", p.label, "")
 
 horizontal_attrs : { spacing : U32, padding : Look.Insets, align : Look.VerticalAlign, distribution : Look.Distribution, width : Look.Length, height : Look.Length, squeeze : Look.Squeeze, ..others }, List(TeaRuntime.Attr) -> List(TeaRuntime.Attr)
 horizontal_attrs = |props, attrs|

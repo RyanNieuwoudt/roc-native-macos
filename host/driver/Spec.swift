@@ -1900,6 +1900,11 @@ extension Host {
                 shown.append("(\(p.kind) \(Host.quote(p.text)))")
                 continue
             }
+            if p.kind == "text-label" || p.kind == "editable-text-label" {
+                let base = String(p.kind.dropLast("-label".count))
+                shown.append("(\(base) :label \(Host.quote(p.text)))")
+                continue
+            }
             shown.append(p.kind.hasSuffix("#") ? "(\(p.kind.dropLast()) \(p.text))" : p.text.isEmpty ? "(\(p.kind))" : "(\(p.kind) \(Host.quote(p.text)))")
         }
         guard var inner = shown.last else { return "nothing" }
@@ -2000,6 +2005,26 @@ extension Host {
                 let title = kind == "button" ? n.textContent : n.attrs["title"] ?? ""
                 if title == text { nodes.append(n) } else { note(title) }
             }
+        case "editable-text-label":
+            materializeRows(in: lists(in: scope)) { n in
+                guard n.name == "ui-editable-text" else { return false }
+                let label = Host.controlLabel(n.attrs["label"]) ?? ""
+                if label == text { return true }
+                note(label)
+                return false
+            }
+            walkSpecTree(scope) { n in
+                guard n.name == "ui-editable-text" else { return }
+                let label = Host.controlLabel(n.attrs["label"]) ?? ""
+                if label == text { nodes.append(n) } else { note(label) }
+            }
+        case "text-label":
+            walkSpecTree(scope) { n in
+                guard n.name == "ui-text" || n.name == "ui-status-text", !waitsForSight(n),
+                      !isMultiWindow || window(of: n) != nil else { return }
+                let label = Host.controlLabel(n.attrs["label"]) ?? ""
+                if label == text { nodes.append(n) } else { note(label) }
+            }
         case "text":
             // The title of a button says little about a text that is missing.
             var titles: [String] = []
@@ -2067,7 +2092,7 @@ extension Host {
         case "text-field", "text-area", "dropdown", "dropdown#", "segmented", "segmented#", "slider", "slider#",
              "switch", "switch#", "radio-group", "radio-group#", "stepper", "stepper#", "level", "level#",
              "date-picker", "date-picker#", "time-picker", "time-picker#",
-             "color-well", "color-well#", "progress", "progress#", "spinner", "spinner#", "image", "image#", "file-button", "file-button#",
+             "color-well", "color-well#", "progress", "progress#", "spinner", "spinner#", "status-text", "status-text#", "image", "image#", "file-button", "file-button#",
              "drop-zone", "drop-zone#", "list", "list#", "scroll", "scroll#", "link", "link#",
              "disclosure", "disclosure#", "group-box", "group-box#", "split#", "popover", "popover#",
              "secure-field", "secure-field#", "search-field", "search-field#", "combo-box", "combo-box#", "token-field", "token-field#":

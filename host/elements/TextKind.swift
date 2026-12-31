@@ -121,9 +121,10 @@ class Label: NSTextField, LayoutMeasuring {
     /// Whether the label is the title of a control, which VoiceOver reads with the control.
     var isControlTitle = false { didSet { updateAccessibility() } }
 
-    /// VoiceOver gets the cell of a label. It skips a title, and a text that is empty.
+    /// VoiceOver gets the cell of a label. It skips a title, and an unnamed text that is empty.
     func updateAccessibility() {
-        cell?.setAccessibilityElement(!isControlTitle && (stringValue as NSString).length > 0)
+        let hasLabel = !(accessibilityLabel()?.isEmpty ?? true)
+        cell?.setAccessibilityElement(!isControlTitle && ((stringValue as NSString).length > 0 || hasLabel))
     }
 
     private func look(of cell: NSTextFieldCell, width: CGFloat) -> LabelText.Look {
@@ -263,7 +264,7 @@ final class TextKind: ElementHandler, ElementKind {
 
     func isPaintOnly(_ attr: String) -> Bool {
         switch attr {
-        case "color", "enabled": return true
+        case "color", "enabled", "label": return true
         default: return false
         }
     }
@@ -300,6 +301,11 @@ extension Host {
             n.item?.wraps = label.maximumNumberOfLines != 1
         case "text-align":
             label.alignment = Host.textAlignment(value ?? "natural")
+        case "label":
+            let text = Host.controlLabel(value)
+            label.setAccessibilityLabel(text)
+            label.cell?.setAccessibilityLabel(text)
+            (label as? Label)?.updateAccessibility()
         default: return false
         }
         return true

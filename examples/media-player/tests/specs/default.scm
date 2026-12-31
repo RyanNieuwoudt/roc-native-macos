@@ -51,7 +51,7 @@
                               (button "New")
                               (button "Duplicate")
                               (button "Edit")
-                              (static-text :value "0:00 / 2:59")
+                              (static-text "Playback time" :value "0:00 / 2:59")
                               (slider "Position" :value "0 seconds"
                                 (value-indicator :value 0 :enabled #f))
                               (button "Previous" :help "Play previous track")

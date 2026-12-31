@@ -628,6 +628,7 @@ Look := [].{
 	## Text defaults to the system's `Body` style and `Label` colour. It shows
 	## an ellipsis at the end if it exceeds the available width.
 	TextProps := {
+		label : Str ?? "",
 		style : TextStyle ?? Body,
 		size : FontSize ?? Standard,
 		weight : Weight ?? Standard,
@@ -650,6 +651,7 @@ Look := [].{
 
 	## A status text announces changes politely by default and uses ordinary text styling.
 	StatusTextProps := {
+		label : Str ?? "",
 		announcement : Announcement ?? Polite,
 		text : TextProps ?? {},
 	}
@@ -1224,6 +1226,7 @@ Look := [].{
 		Present(length_word(p.width)),
 		Present(length_word(p.height)),
 		Present(squeeze_word(p.squeeze)),
+		if (p.label.is_empty()) Absent else Present(p.label),
 	]
 
 	## What the host takes for an attribute that a view doesn't have. Each is the

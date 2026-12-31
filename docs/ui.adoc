@@ -477,8 +477,8 @@ the table gives a different default. Sizes are in points.
 | `RowProps(ctx)` | `kind : Signal(ctx, RowKind) ?? Signals.const(Item)`, `selected : Signal(ctx, RowSelection)` and `on_select : Handler(ctx)` (both required), `on_activate : [Ignored, Handled(Handler(ctx))] ?? Ignored`, `spacing : U32 ?? 8, padding : Insets ?? Zero, align : VerticalAlign ?? Center`
 | `FontProps(ctx)` | `design : Signal(ctx, Design) ?? Signals.const(Inherited)`
 | `EditingMode` | `[Editable, Locked]`
-| `EditableTextProps(ctx)` | `on_commit : HandlerOf(ctx, Str)` (required), `editing : Signal(ctx, EditingMode) ?? Signals.const(Editable), style : TextStyle ?? Body, color : Signal(ctx, Color) ?? Signals.const(Label), background : Color ?? TextBackground, tint : Tint ?? Standard, substitutions : Substitutions ?? Automatic, design : Design ?? Inherited, digits : Digits ?? Standard, overflow : TextOverflow ?? TruncateTail, align : TextAlign ?? Natural, width : Length ?? Fill, squeeze : Squeeze ?? Standard`
-| `TextProps` | `style : TextStyle ?? Body, size : FontSize ?? Standard, weight : Weight ?? Standard, design : Design ?? Inherited, digits : Digits ?? Standard, font : TextFont ?? SystemFont, color : Color ?? Label, overflow : TextOverflow ?? TruncateTail, align : TextAlign ?? Natural`, frame
+| `EditableTextProps(ctx)` | `on_commit : HandlerOf(ctx, Str)` (required), `label : Signal(ctx, Str) ?? Signals.const(""), editing : Signal(ctx, EditingMode) ?? Signals.const(Editable), style : TextStyle ?? Body, color : Signal(ctx, Color) ?? Signals.const(Label), background : Color ?? TextBackground, tint : Tint ?? Standard, substitutions : Substitutions ?? Automatic, design : Design ?? Inherited, digits : Digits ?? Standard, overflow : TextOverflow ?? TruncateTail, align : TextAlign ?? Natural, width : Length ?? Fill, squeeze : Squeeze ?? Standard`
+| `TextProps` | `label : Str ?? "", style : TextStyle ?? Body, size : FontSize ?? Standard, weight : Weight ?? Standard, design : Design ?? Inherited, digits : Digits ?? Standard, font : TextFont ?? SystemFont, color : Color ?? Label, overflow : TextOverflow ?? TruncateTail, align : TextAlign ?? Natural`, frame
 | `ButtonProps(ctx)` | `on_press : HandlerOf(ctx, Look.Click)` (required), `enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), bezel : Bezel ?? Push, role : ButtonRole ?? Normal, tint : Tint ?? Standard, icon : Icon ?? NoIcon, title_display : TitleDisplay ?? Visible, size : ControlSize ?? Regular`, frame, `focus_name : FocusName(ctx) ?? Unnamed`
 | `LinkProps(ctx)` | `on_press : HandlerOf(ctx, Look.Click)` (required), `enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), tint : Tint ?? Standard, size : ControlSize ?? Regular, width : Length ?? Auto, squeeze : Squeeze ?? Standard, focus_name : FocusName(ctx) ?? Unnamed`
 | `SubmitProps(ctx)` | as `ButtonProps` without `on_press` and `role` (it is always the default button)
@@ -1493,9 +1493,9 @@ the inspector keep theirs. See xref:windows.adoc#animated-background[An animated
 keeps keyboard focus in place and announces changes after its first
 mount. If a batch changes its text repeatedly, the final value is the
 one announced. An empty or whitespace-only final value is silent.
-VoiceOver skips a `Ui.text` or `Ui.status_text` for as long as its text is empty.
+VoiceOver skips an unnamed `Ui.text` or `Ui.status_text` for as long as its text is empty. Setting `label` names a dynamic readout for VoiceOver and specs, and keeps it exposed even while empty. Leave `label` empty on self-describing static text so VoiceOver does not speak it twice.
 
-`StatusTextProps` has two fields. Its `text` field accepts the same
+`StatusTextProps` has three fields. Its optional `label` defaults to `""` and names the readout for VoiceOver and specs. Its `text` field accepts the same
 `TextProps` as `Ui.text` and defaults to `{}`. Its `announcement` field
 takes an `Announcement` value of `Quiet`, `Polite` or `Assertive`.
 `Quiet` keeps the text visible and silent. `Polite` is the default and

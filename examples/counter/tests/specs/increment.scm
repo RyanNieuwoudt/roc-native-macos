@@ -1,17 +1,17 @@
 ; Each click is one engine turn: three up and one down leave 2.
 (test "increment"
   (steps
-    (expect-visible (text "0"))
+    (expect-text (status-text "Count") "0")
     (click (button "Increase"))
     (click (button "Increase"))
     (click (button "Increase"))
     (click (button "Decrease"))
-    (expect-visible (text "2"))
-    (expect-absent (text "0"))
+    (expect-text (status-text "Count") "2")
+    (expect-text (text :label "Count") "2")
     (expect-accessibility (window _ :enabled #f :focused #t
                             (scroll-area :enabled #f
                               (static-text :value "Counter")
-                              (static-text :value "2")
+                              (static-text "Count" :value "2")
                               (button "Decrease" :help "Decrease count")
                               (button "Reset")
                               (button "Increase" :help "Increase count"))))

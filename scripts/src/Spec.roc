@@ -76,7 +76,7 @@ Spec := [].{
 	## parts then B's: B is looked for inside the one thing A finds.
 	Loc : List({ kind : Str, target : LocatorTarget })
 
-	LocatorTarget : [Only, Nth(U64), Named(Str), NamedNth(Str, U64)]
+	LocatorTarget : [Only, Nth(U64), Named(Str), NamedNth(Str, U64), Labeled(Str), LabeledNth(Str, U64)]
 
 	## A view tree a spec expects, written back as canonical text
 	## (`render`), and where it is written.
@@ -1440,7 +1440,7 @@ Spec := [].{
 
 	## The locator kinds.
 	locator_names : List(Str)
-	locator_names = ["button", "menu-button", "status-item", "toolbar-item", "toolbar-search", "link", "checkbox", "disclosure", "group-box", "text", "editable-text", "text-field", "secure-field", "search-field", "combo-box", "token-field", "text-area", "list-row", "outline-row", "tile", "hover-target", "split", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "image", "file-button", "drop-zone", "list", "outline", "tiles", "scroll", "surface", "alert", "sheet", "window", "status-bar", "popover", "color-well", "date-picker", "time-picker", "within"]
+	locator_names = ["button", "menu-button", "status-item", "toolbar-item", "toolbar-search", "link", "checkbox", "disclosure", "group-box", "text", "status-text", "editable-text", "text-field", "secure-field", "search-field", "combo-box", "token-field", "text-area", "list-row", "outline-row", "tile", "hover-target", "split", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "image", "file-button", "drop-zone", "list", "outline", "tiles", "scroll", "surface", "alert", "sheet", "window", "status-bar", "popover", "color-well", "date-picker", "time-picker", "within"]
 }
 
 # ------------------------------------------------------------------ reader
@@ -3141,14 +3141,19 @@ picker_pair = |value| if (value < 10) "0${value.to_str()}" else value.to_str()
 
 locator_target : Str, List(Spec.Sx), Spec.Pos -> Try(Spec.LocatorTarget, Spec.Problem)
 locator_target = |kind, args, pos| {
-	control = ["link", "disclosure", "group-box", "secure-field", "search-field", "combo-box", "token-field", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "image", "file-button", "drop-zone", "list", "outline", "tiles", "scroll", "popover", "color-well", "date-picker", "time-picker"].contains(kind)
+	control = ["link", "disclosure", "group-box", "secure-field", "search-field", "combo-box", "token-field", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "status-text", "image", "file-button", "drop-zone", "list", "outline", "tiles", "scroll", "popover", "color-well", "date-picker", "time-picker"].contains(kind)
 	field = kind == "text-field" or kind == "text-area"
-	labelled = field or ["dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "list", "outline", "tiles", "image", "secure-field", "search-field", "combo-box", "token-field", "popover", "color-well", "date-picker", "time-picker"].contains(kind)
+	labelled = field or ["dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "status-text", "list", "outline", "tiles", "image", "secure-field", "search-field", "combo-box", "token-field", "popover", "color-well", "date-picker", "time-picker"].contains(kind)
 	named_control = labelled or ["file-button", "link", "disclosure", "group-box"].contains(kind)
 	text_nth = ["button", "checkbox", "text", "editable-text", "surface"].contains(kind)
+	by_label = kind == "text" or kind == "editable-text"
 	shape = || locator_shape(kind, control, named_control, labelled, text_nth)
 	match args {
 		[] if control or field or kind == "sheet" or kind == "status-bar" or kind == "toolbar-search" => Ok(Only)
+		[Sym(":label", _), Text(label, p)] if by_label =>
+			if (label.is_empty()) Err({ pos: p, message: "${kind} :label takes non-empty text; use ${shape()}" }) else Ok(Labeled(label))
+		[Sym(":label", _), Text(label, p), arg] if by_label =>
+			if (label.is_empty()) Err({ pos: p, message: "${kind} :label takes non-empty text; use ${shape()}" }) else locator_index(arg, shape).map_ok(|k| LabeledNth(label, k))
 		[Text(text, p)] if named_control =>
 			if (text.is_empty()) Err({ pos: p, message: "${kind} takes non-empty text; omit the text and write (${kind}), or use ${shape()}" }) else Ok(Named(text))
 		[Text(text, _)] if text_nth or kind == "toolbar-item" or kind == "menu-button" or kind == "status-item" or kind == "list-row" or kind == "outline-row" or kind == "tile" or kind == "alert" or kind == "sheet" or kind == "window" =>
@@ -3181,7 +3186,10 @@ locator_shape = |kind, control, named_control, labelled, text_nth|
 	} else if control {
 		"(${kind}) or (${kind} K)"
 	} else if text_nth {
-		"(${kind} \"text\") or (${kind} \"text\" K)"
+		if (kind == "text" or kind == "editable-text")
+			"(${kind} \"text\"), (${kind} \"text\" K), (${kind} :label \"label\") or (${kind} :label \"label\" K)"
+		else
+			"(${kind} \"text\") or (${kind} \"text\" K)"
 	} else {
 		match kind {
 			"list-row" | "outline-row" | "tile" => "(${kind} \"text in the row\") or (${kind} K)"
@@ -3203,6 +3211,8 @@ show_part = |{ kind, target }|
 		Nth(k) => "(${kind} ${k.to_str()})"
 		Named(text) => "(${kind} ${quote(text)})"
 		NamedNth(text, k) => "(${kind} ${quote(text)} ${k.to_str()})"
+		Labeled(label) => "(${kind} :label ${quote(label)})"
+		LabeledNth(label, k) => "(${kind} :label ${quote(label)} ${k.to_str()})"
 	}
 
 frame_name : U64 -> Str
@@ -3884,6 +3894,8 @@ loc_fields = |l| {
 				Named(text) => [kind, text]
 				Nth(k) => ["${kind}#", k.to_str()]
 				NamedNth(text, k) => [kind, text, "nth#", k.to_str()]
+				Labeled(label) => ["${kind}-label", label]
+				LabeledNth(label, k) => ["${kind}-label", label, "nth#", k.to_str()]
 			},
 	)
 	[(fields.len() // 2).to_str()].concat(fields)
@@ -4652,7 +4664,7 @@ count_text = |n| if (n == 0) "none" else if (n == 1) "one" else "${n.to_str()} o
 nearest_text : Spec.Loc, List(Str) -> Str
 nearest_text = |l, candidates| {
 	want = match l.last() {
-		Ok({ target: Named(text), .. }) | Ok({ target: NamedNth(text, _), .. }) => text
+		Ok({ target: Named(text), .. }) | Ok({ target: NamedNth(text, _), .. }) | Ok({ target: Labeled(text), .. }) | Ok({ target: LabeledNth(text, _), .. }) => text
 		_ => ""
 	}
 	near = nearest(want, candidates)
@@ -5547,6 +5559,9 @@ expect {
 expect Spec.parse("(test \"x\" (steps (expect-eq :loudness 3)))").is_err() and Spec.parse("(test \"x\" (steps (click (button \"Remove\" 0))))").is_err()
 
 expect Spec.show_loc([{ kind: "button", target: NamedNth("Remove", 2) }]) == "(button \"Remove\" 2)"
+expect Spec.show_loc([{ kind: "text", target: Labeled("Count") }]) == "(text :label \"Count\")"
+expect Spec.show_loc([{ kind: "editable-text", target: LabeledNth("Title", 2) }]) == "(editable-text :label \"Title\" 2)"
+expect Spec.show_loc([{ kind: "status-text", target: Named("Status") }]) == "(status-text \"Status\")"
 expect Spec.parse("(test \"p\" (steps (expect-probe (surface \"\" 2) 1 2 :a 0)))").map_ok(Spec.lower).map_ok(|text| text.contains("surface\t\tnth#\t2")) == Ok(Bool.True)
 
 ## Links can be found by title or position. A bare locator matches every link.

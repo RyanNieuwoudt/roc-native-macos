@@ -318,11 +318,12 @@ or use position where `K` is supported.
 | `(checkbox "Done")` | the checkbox with that title
 | `(disclosure), (disclosure K), (disclosure "Bands")` | the only or K-th disclosure triangle, or a triangle with that label
 | `(group-box), (group-box K), (group-box "Equalizer")` | the only or K-th group box, or a group box with that title
-| `(text "Ready")` | the innermost element showing exactly that text: a text, a button's title, a text field's value
+| `(text "Ready")`, `(text :label "Count")` | the innermost element showing exactly that text (a text, a button's title, a text field's value), or a `Ui.text` / `Ui.status_text` with that accessibility label. Both accept a trailing position `K`
+| `(status-text [K]), (status-text "Count")` | the only or K-th `Ui.status_text`, or one with that accessibility label
 | `(text-field), (text-field "Search")` | the only text field or the one with that accessibility label
 | `(secure-field), (secure-field "Password"), (secure-field K)` | every secure field, one with that label, or the K-th
 | `(search-field), (search-field "Search contacts"), (search-field K)` | every search field, one with that label, or the K-th
-| `(editable-text "Buy milk"), (editable-text "Buy milk" K)` | the label with that committed value, or its K-th match. During an edit, locate the label by the value supplied by the app
+| `(editable-text "Buy milk")`, `(editable-text :label "Task")` | the label with that committed value or accessibility label (either accepts a trailing position `K`). During an edit, locate by committed value or by `:label`
 | `(token-field), (token-field "Tags"), (token-field K)` | the only token field, one with that label, or the K-th
 | `(combo-box), (combo-box "City"), (combo-box K)` | every editable combo box, one with that label, or the K-th
 | `(text-area), (text-area "Notes")` | the only text area or the one with that accessibility label
