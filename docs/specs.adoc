@@ -316,7 +316,7 @@ or use position where `K` is supported.
 | `(status-bar)` | a mounted status bar. Use `(within (status-bar) (text "12 of 204"))` to find a child.
 | `(link), (link K), (link "Licence")` | the only or K-th link, or a link with that title
 | `(checkbox "Done")` | the checkbox with that title
-| `(disclosure), (disclosure K), (disclosure "Bands")` | the only or K-th disclosure triangle, or a triangle with that label
+| `(disclosure), (disclosure K), (disclosure "Bands")` | the only or K-th disclosure triangle, or a triangle with that label. Inside `within`, scopes to the disclosure's expanded body
 | `(group-box), (group-box K), (group-box "Equalizer")` | the only or K-th group box, or a group box with that title
 | `(text "Ready")`, `(text :label "Count")` | the innermost element showing exactly that text (a text, a button's title, a text field's value), or a `Ui.text` / `Ui.status_text` with that accessibility label. Both accept a trailing position `K`
 | `(status-text [K]), (status-text "Count")` | the only or K-th `Ui.status_text`, or one with that accessibility label
@@ -330,7 +330,8 @@ or use position where `K` is supported.
 | `(outline "Files"), (outline [K])` | the outline with that accessibility label, or the only or K-th outline
 | `(outline-row "Project"), (outline-row 3)` | the visible tree entry containing that text, or the third entry counting from 1 in the scoped outline. Collapsed descendants do not count
 | `(list-row "Ada"), (list-row 3)` | the list row holding an element whose text is exactly that (built to be searched, if the list has not shown it yet), or the k-th row from 1 of the one list
-| `(scroll [K]), (split K)` | the only or K-th scroll area, or the K-th split
+| `(scroll [K]), (scroll "Editor")` | the only or K-th scroll area, or the scroll area with that accessible label
+| `(split [K]), (split "Workspace")` | the only or K-th split, or the split with that accessible label
 | `(hover-target 3)` | the k-th element, from 1 in tree order, that listens for hover
 | `(switch [K]), (switch "Wi-Fi")` | the only or K-th switch, or the switch with that accessible label
 | `(radio-group [K]), (radio-group "Method")` | the only or K-th radio group, or the group with that label
@@ -346,7 +347,7 @@ or use position where `K` is supported.
 | `(spinner [K]), (spinner "Fetch")` | the only or K-th spinner, or the spinner with that label, including an idle spinner
 | `(image), (image K), (image "label")` | the only or K-th SF Symbol, asset image or picture of a file, or any of them with that accessible label
 | `(file-button), (file-button K), (file-button "title")` | the only or K-th file button, or a file button with that title
-| `(drop-zone [K])` | the only or K-th drop zone
+| `(drop-zone [K]), (drop-zone "Audio")` | the only or K-th drop zone, or the drop zone with that accessible label
 | `(tiles [K]), (tiles "Samples")` | the only or K-th tile grid, or the grid with that accessible label
 | `(tile "Elm"), (tile 3)` | a held tile containing that text, or the K-th tile from one. Use `(within (tiles "Samples") (tile 3))` to choose a grid
 | `(list [K]), (list "Contacts")` | the only or K-th list, or the list with that label

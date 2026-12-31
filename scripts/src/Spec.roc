@@ -3141,9 +3141,9 @@ picker_pair = |value| if (value < 10) "0${value.to_str()}" else value.to_str()
 
 locator_target : Str, List(Spec.Sx), Spec.Pos -> Try(Spec.LocatorTarget, Spec.Problem)
 locator_target = |kind, args, pos| {
-	control = ["link", "disclosure", "group-box", "secure-field", "search-field", "combo-box", "token-field", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "status-text", "image", "file-button", "drop-zone", "list", "outline", "tiles", "scroll", "popover", "color-well", "date-picker", "time-picker"].contains(kind)
+	control = ["link", "disclosure", "group-box", "secure-field", "search-field", "combo-box", "token-field", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "status-text", "image", "file-button", "drop-zone", "list", "outline", "tiles", "scroll", "split", "popover", "color-well", "date-picker", "time-picker"].contains(kind)
 	field = kind == "text-field" or kind == "text-area"
-	labelled = field or ["dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "status-text", "list", "outline", "tiles", "image", "secure-field", "search-field", "combo-box", "token-field", "popover", "color-well", "date-picker", "time-picker"].contains(kind)
+	labelled = field or ["dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "status-text", "list", "outline", "tiles", "image", "secure-field", "search-field", "combo-box", "token-field", "popover", "color-well", "date-picker", "time-picker", "split", "scroll", "drop-zone"].contains(kind)
 	named_control = labelled or ["file-button", "link", "disclosure", "group-box"].contains(kind)
 	text_nth = ["button", "checkbox", "text", "editable-text", "surface"].contains(kind)
 	by_label = kind == "text" or kind == "editable-text"
@@ -3159,7 +3159,7 @@ locator_target = |kind, args, pos| {
 		[Text(text, _)] if text_nth or kind == "toolbar-item" or kind == "menu-button" or kind == "status-item" or kind == "list-row" or kind == "outline-row" or kind == "tile" or kind == "alert" or kind == "sheet" or kind == "window" =>
 			Ok(Named(text))
 		[Text(_, p)] if control => Err({ pos: p, message: "${kind} is written ${shape()}" })
-		[arg] if control or kind == "list-row" or kind == "outline-row" or kind == "tile" or kind == "hover-target" or kind == "split" =>
+		[arg] if control or kind == "list-row" or kind == "outline-row" or kind == "tile" or kind == "hover-target" =>
 			locator_index(arg, shape).map_ok(|k| Nth(k))
 		[Text(text, _), arg] if text_nth =>
 			locator_index(arg, shape).map_ok(|k| NamedNth(text, k))
@@ -3193,7 +3193,7 @@ locator_shape = |kind, control, named_control, labelled, text_nth|
 	} else {
 		match kind {
 			"list-row" | "outline-row" | "tile" => "(${kind} \"text in the row\") or (${kind} K)"
-			"hover-target" | "split" => "(${kind} K)"
+			"hover-target" => "(hover-target K)"
 			"alert" => "(alert \"message\")"
 			"sheet" => "(sheet) or (sheet \"label\")"
 			"window" => "(window \"title\")"
@@ -6094,15 +6094,21 @@ expect {
 		and ["(drag (surface \"a\") 1 2 3)", "(drag (surface \"a\") 1 2 3 4 0)", "(wheel (surface \"a\") 1 2 3 4 :pages)", "(pinch (surface \"a\") 1 2 0)"].all(|step| Spec.parse("(test \"bad\" (steps ${step}))").is_err())
 }
 
-## A split has a one-based index and exactly one size or collapse expectation per step.
-expect [
-	"(drag-divider (split) 10)",
-	"(drag-divider (split 0) 10)",
-	"(drag-divider (split 1) 2.5)",
-	"(expect-split (split 1) :collapsed left)",
-	"(expect-split (split 1) :primary -1)",
-	"(expect-split (split 1) :primary 10 :collapsed expanded)",
-].all(|step| Spec.parse("(test \"bad\" (steps ${step}))").is_err())
+## Splits, scroll areas and drop zones accept bare, indexed or named locators, and reject empty labels or bad indices.
+expect {
+	valid = "(test \"containers\" (steps (drag-divider (split) 10) (drag-divider (split \"Main\") -10) (scroll (scroll \"Editor\") 4) (expect-visible (drop-zone \"Audio\"))))"
+	Spec.parse(valid).map_ok(Spec.lower) == Ok("roc-spec 1\n0\ttime\t0\n1\tdrag-divider\t1\tsplit\t\t10\n2\tdrag-divider\t1\tsplit\tMain\t-10\n3\tscroll-at\t1\tscroll\tEditor\t4\n4\tfind\t1\tdrop-zone\tAudio\n")
+		and [
+			"(drag-divider (split \"\") 10)",
+			"(drag-divider (split 0) 10)",
+			"(drag-divider (split 1) 2.5)",
+			"(expect-split (split 1) :collapsed left)",
+			"(expect-split (split 1) :primary -1)",
+			"(expect-split (split 1) :primary 10 :collapsed expanded)",
+			"(expect-visible (scroll \"\"))",
+			"(expect-visible (drop-zone \"\"))",
+		].all(|step| Spec.parse("(test \"bad\" (steps ${step}))").is_err())
+}
 
 ## Focus forms lower their locators, including compound locators, in order.
 expect {

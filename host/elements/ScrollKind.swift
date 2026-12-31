@@ -201,9 +201,14 @@ final class ScrollKind: ElementHandler, ElementKind {
         return box
     }
 
+    func isPaintOnly(_ attr: String) -> Bool { attr == "label" }
+
     func set(_ n: Node, _ name: String, _ value: String?) -> Bool {
         guard let host, let box = n.view as? ScrollBox else { return false }
         switch name {
+        case "label":
+            box.setAccessibilityLabel(Host.controlLabel(value))
+            return true
         case "spacing", "padding": break
         case "axis":
             let word = value ?? "vertical"

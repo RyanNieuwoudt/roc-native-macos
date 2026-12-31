@@ -534,6 +534,7 @@ Look := [].{
 	## fit its content: the scroll area takes the slack. `opening_width` is
 	## the preferred starting width for `Horizontal` and `Both`.
 	ScrollProps := {
+		label : Str ?? "",
 		axis : ScrollAxis ?? Vertical,
 		opening_width : U32 ?? 320,
 		opening_height : U32 ?? 240,
@@ -1213,20 +1214,23 @@ Look := [].{
 		Present(squeeze_word(p.squeeze)),
 	]
 
+	present_unless : Str, Str -> [Absent, Present(Str)]
+	present_unless = |word, usual_word| if (word == usual_word) Absent else Present(word)
+
 	text_values : TextProps -> List([Absent, Present(Str)])
 	text_values = |p| [
-		Present(text_style_word(p.style)),
-		Present(font_size_word(p.size)),
-		Present(weight_word(p.weight)),
-		Present(design_word(p.design, p.digits)),
-		Present(color_word(p.color)),
-		Present(overflow_word(p.overflow)),
-		Present(text_align_word(p.align)),
+		present_unless(text_style_word(p.style), usual.text_style),
+		present_unless(font_size_word(p.size), usual.font_size),
+		present_unless(weight_word(p.weight), usual.weight),
+		present_unless(design_word(p.design, p.digits), usual.design),
+		present_unless(color_word(p.color), usual.color),
+		present_unless(overflow_word(p.overflow), usual.overflow),
+		present_unless(text_align_word(p.align), usual.text_align),
 		font_presence(p.font),
-		Present(length_word(p.width)),
-		Present(length_word(p.height)),
-		Present(squeeze_word(p.squeeze)),
-		if (p.label.is_empty()) Absent else Present(p.label),
+		present_unless(length_word(p.width), usual.length),
+		present_unless(length_word(p.height), usual.length),
+		present_unless(squeeze_word(p.squeeze), usual.squeeze),
+		present_unless(p.label, ""),
 	]
 
 	## What the host takes for an attribute that a view doesn't have. Each is the

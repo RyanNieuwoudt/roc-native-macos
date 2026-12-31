@@ -784,6 +784,17 @@ final class DropZoneView: Surface {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    func applyLabel(_ label: String?) {
+        setAccessibilityLabel(label)
+        if label != nil {
+            setAccessibilityElement(true)
+            setAccessibilityRole(.group)
+        } else if !(menu is LocalMenu) {
+            setAccessibilityElement(false)
+            setAccessibilityRole(nil)
+        }
+    }
+
     /// Over what the app has in the zone, so that its layout stays as it is.
     var progress: DropProgress? {
         didSet {

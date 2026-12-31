@@ -24,7 +24,7 @@ final class FileElementsKind: ElementHandler, ElementKind {
 
     func isPaintOnly(_ attr: String) -> Bool {
         switch attr {
-        case "fill", "border", "radius", "outline": return true
+        case "fill", "border", "radius", "outline", "label": return true
         default: return false
         }
     }
@@ -35,6 +35,10 @@ final class FileElementsKind: ElementHandler, ElementKind {
         if name == "multiple" || name == "filters" || name == "folders" { return true }
         if let button = n.view as? NSButton { return host.applyButton(button, n, name, value) }
         guard let surface = n.view as? DropZoneView else { return false }
+        if name == "label" {
+            surface.applyLabel(Host.controlLabel(value))
+            return true
+        }
         if name == "padding" { host.setPadding(n) }
         if name == "outline" {
             switch value ?? "always" {

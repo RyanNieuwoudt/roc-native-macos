@@ -1496,7 +1496,8 @@ extension Host {
         let (parts, path) = Host.locator(f)
         if asContext, let row = parts.last, row.kind == "list-row#" {
             let scope = locate(Host.allButLast(parts))
-            let boxes = scope.nodes.count == 1 ? lists(in: scope.nodes[0]).compactMap { $0 as? ListBox } : []
+            let target = scope.nodes.count == 1 ? scope.nodes[0].locatorScope : nil
+            let boxes = target.map { lists(in: $0.root, excluding: $0.excluding).compactMap { $0 as? ListBox } } ?? []
             guard boxes.count == 1, let number = Int(row.text), (1...max(1, boxes[0].rowCount)).contains(number) else {
                 return .failed("\(Host.describe(parts)) is not a row of exactly one list", nil)
             }
@@ -1917,6 +1918,7 @@ extension Host {
     /// thing the part before it found.
     func locate(_ parts: [LocPart]) -> Located {
         var scope = root
+        var excluded: Node? = nil
         var result = Located(nodes: [root], candidates: [], want: "")
         for (i, part) in parts.enumerated() {
             if part.kind == "nth#" {
@@ -1924,25 +1926,28 @@ extension Host {
                 guard let k = Int(part.text), k >= 1, k <= result.nodes.count else { return Located(nodes: [], candidates: result.candidates, want: part.text) }
                 result = Located(nodes: [result.nodes[k - 1]], candidates: [], want: part.text)
                 if i < parts.count - 1 {
-                    let found = result.nodes[0]
-                    scope = found.popoverLocatorScope
+                    let next = result.nodes[0].locatorScope
+                    scope = next.root
+                    excluded = next.excluding
                 }
                 continue
             }
             if i < parts.count - 1, parts[i + 1].kind == "nth#" {
-                result = locate(part.kind, part.text, in: scope)
+                result = locate(part.kind, part.text, in: scope, excluding: excluded)
                 continue
             }
-            result = locate(part.kind, part.text, in: scope)
+            result = locate(part.kind, part.text, in: scope, excluding: excluded)
             if i < parts.count - 1 {
                 guard result.nodes.count == 1 else { return result }
-                scope = result.nodes[0].popoverLocatorScope
+                let next = result.nodes[0].locatorScope
+                scope = next.root
+                excluded = next.excluding
             }
         }
         return result
     }
 
-    func locate(_ kind: String, _ text: String, in scope: Node) -> Located {
+    func locate(_ kind: String, _ text: String, in scope: Node, excluding: Node? = nil) -> Located {
         var nodes: [Node] = []
         var candidates: [String] = []
         func note(_ s: String) { if !s.isEmpty, candidates.count < 200, !candidates.contains(s) { candidates.append(s) } }
@@ -1965,19 +1970,19 @@ extension Host {
                 if kind == "sheet-only" || text == label { nodes.append(entry.node) }
             }
         case "alert":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name == "ui-alert" else { return }
                 if n.alertMessage == text { nodes.append(n) } else { note(n.alertMessage) }
             }
         case "editable-text":
-            materializeRows(in: lists(in: scope)) { n in
+            materializeRows(in: lists(in: scope, excluding: excluding)) { n in
                 guard n.name == "ui-editable-text" else { return false }
                 let value = n.attrs["value"] ?? ""
                 if value.utf8.elementsEqual(text.utf8) { return true }
                 note(value)
                 return false
             }
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name == "ui-editable-text" else { return }
                 let value = n.attrs["value"] ?? ""
                 if value.utf8.elementsEqual(text.utf8) { nodes.append(n) } else { note(value) }
@@ -1989,37 +1994,37 @@ extension Host {
                 if name == text { nodes.append(item.node) } else { note(name) }
             }
         case "toolbar-item":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard ToolbarDelegate.isCommand(n), let toolbar = window(of: n)?.toolbar,
                       toolbar.isShown, let item = toolbar.item(n) else { return }
                 if item.label == text { nodes.append(n) } else { note(item.label) }
             }
         case "toolbar-search":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 if n.name == ToolbarDelegate.searchName, window(of: n)?.toolbar.isShown == true { nodes.append(n) }
             }
         case "button", "checkbox", "menu-button":
             let name = "ui-\(kind)"
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name == name || (scope.name == "ui-alert" && n.name == "ui-alert-button" && kind == "button") else { return }
                 let title = kind == "button" ? n.textContent : n.attrs["title"] ?? ""
                 if title == text { nodes.append(n) } else { note(title) }
             }
         case "editable-text-label":
-            materializeRows(in: lists(in: scope)) { n in
+            materializeRows(in: lists(in: scope, excluding: excluding)) { n in
                 guard n.name == "ui-editable-text" else { return false }
                 let label = Host.controlLabel(n.attrs["label"]) ?? ""
                 if label == text { return true }
                 note(label)
                 return false
             }
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name == "ui-editable-text" else { return }
                 let label = Host.controlLabel(n.attrs["label"]) ?? ""
                 if label == text { nodes.append(n) } else { note(label) }
             }
         case "text-label":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name == "ui-text" || n.name == "ui-status-text", !waitsForSight(n),
                       !isMultiWindow || window(of: n) != nil else { return }
                 let label = Host.controlLabel(n.attrs["label"]) ?? ""
@@ -2028,7 +2033,7 @@ extension Host {
         case "text":
             // The title of a button says little about a text that is missing.
             var titles: [String] = []
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name != nil, n.name != "ui-secure-field", n.lazy == nil, !waitsForSight(n),
                       !isMultiWindow || window(of: n) != nil else { return }
                 let t = n.name == "ui-text-field" ? (n.view as? NSTextField)?.stringValue ?? "" : specTextContent(n)
@@ -2038,7 +2043,7 @@ extension Host {
             }
             if candidates.isEmpty { titles.forEach(note) }
         case "outline", "outline#", "tiles", "tiles#":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 let view: NSView? = kind.hasPrefix("tiles") ? (n.view as? TilesBox)?.collection : (n.view as? OutlineBox)?.table
                 guard let view else { return }
                 let label = view.accessibilityLabel() ?? ""
@@ -2049,7 +2054,7 @@ extension Host {
                 else { nodes = [] }
             }
         case "outline-row#", "tile#":
-            let boxes = lists(in: scope).filter { kind == "tile#" ? $0 is TilesBox : $0 is OutlineBox }
+            let boxes = lists(in: scope, excluding: excluding).filter { kind == "tile#" ? $0 is TilesBox : $0 is OutlineBox }
             if boxes.count == 1, let k = Int(text), k >= 1, let row = boxes[0].rowModel.node(at: k - 1) {
                 materialize(row)
                 nodes.append(row)
@@ -2062,14 +2067,14 @@ extension Host {
                 default: box is ListBox
                 }
             }
-            materializeRows(in: lists(in: scope).filter(matchesKind)) {
+            materializeRows(in: lists(in: scope, excluding: excluding).filter(matchesKind)) {
                 guard $0.name != nil, $0.name != "ui-sheet" else { return false }
                 let shown = specTextContent($0)
                 if shown == text { return true }
                 if !$0.children.contains(where: { $0.name != nil }) { note(shown) }
                 return false
             }
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard let box = n.parent?.view as? RowContainer, matchesKind(box), n.name != nil else { return }
                 var matches = false
                 walkSpecTree(n) { child in
@@ -2084,7 +2089,7 @@ extension Host {
                 }
             }
         case "list-row#":
-            let boxes = lists(in: scope).compactMap { $0 as? ListBox }
+            let boxes = lists(in: scope, excluding: excluding).compactMap { $0 as? ListBox }
             if boxes.count == 1, let k = Int(text), k >= 1, let row = boxes[0].rowModel.node(at: k - 1) {
                 materialize(row)
                 nodes.append(row)
@@ -2094,12 +2099,12 @@ extension Host {
              "date-picker", "date-picker#", "time-picker", "time-picker#",
              "color-well", "color-well#", "progress", "progress#", "spinner", "spinner#", "status-text", "status-text#", "image", "image#", "file-button", "file-button#",
              "drop-zone", "drop-zone#", "list", "list#", "scroll", "scroll#", "link", "link#",
-             "disclosure", "disclosure#", "group-box", "group-box#", "split#", "popover", "popover#",
+             "disclosure", "disclosure#", "group-box", "group-box#", "split", "split#", "popover", "popover#",
              "secure-field", "secure-field#", "search-field", "search-field#", "combo-box", "combo-box#", "token-field", "token-field#":
             let indexed = kind.hasSuffix("#")
             let control = indexed ? String(kind.dropLast()) : kind
             let name = "ui-\(control)"
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name == name || (control == "image" && n.view is Picture)
                     || (control == "list" && n.view is ListBox) else { return }
                 if control == "popover", window(of: n)?.popover(n)?.holder == nil { return }
@@ -2123,13 +2128,13 @@ extension Host {
                 }
             }
         case "surface":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard let s = n.view as? DrawingSurface else { return }
                 if s.label == text { nodes.append(n) } else { note(s.label) }
             }
         case "hover-target#":
             var targets: [Node] = []
-            walkSpecTree(scope) { if $0.listeners["hover"] != nil { targets.append($0) } }
+            walkSpecTree(scope, excluding: excluding) { if $0.listeners["hover"] != nil { targets.append($0) } }
             if let k = Int(text), k >= 1, k <= targets.count { nodes.append(targets[k - 1]) }
         default:
             fatal("spec input: unknown locator \(kind); this host and the macos.roc tool are from different releases")
@@ -2164,10 +2169,10 @@ extension Host {
         return true
     }
 
-    func walkSpecTree(_ node: Node, _ visit: (Node) -> Void) {
-        guard isInSpecTree(node) else { return }
+    func walkSpecTree(_ node: Node, excluding: Node? = nil, _ visit: (Node) -> Void) {
+        guard node !== excluding, isInSpecTree(node) else { return }
         visit(node)
-        for child in node.children { walkSpecTree(child, visit) }
+        for child in node.children { walkSpecTree(child, excluding: excluding, visit) }
     }
 
     private func specTextContent(_ node: Node) -> String {
@@ -2221,10 +2226,10 @@ extension Host {
         guard parts.count == 1 || scope.nodes.count == 1 else {
             return (nil, 0, .failed("found \(scope.nodes.count) of \(Host.describe(Host.allButLast(parts))); a step acts on exactly one", scope))
         }
-        let target = parts.count == 1 ? specScope : scope.nodes[0]
-        if let blocked = blockedInteraction(at: target) { return (nil, 0, blocked) }
+        let target = parts.count == 1 ? (root: specScope, excluding: nil) : scope.nodes[0].locatorScope
+        if let blocked = blockedInteraction(at: target.root) { return (nil, 0, blocked) }
         let tiles = last.kind == "tile#"
-        let boxes = lists(in: target).filter { tiles ? $0 is TilesBox : $0 is ListBox }
+        let boxes = lists(in: target.root, excluding: target.excluding).filter { tiles ? $0 is TilesBox : $0 is ListBox }
         guard boxes.count == 1, let box = boxes.first else {
             return (nil, 0, .failed("found \(boxes.count) \(tiles ? "tiles grids" : "lists"); (\(tiles ? "tile" : "list-row") K) needs exactly one", nil))
         }
@@ -2329,10 +2334,10 @@ extension Host {
     }
 
     /// The lists at or under `scope`.
-    func lists(in scope: Node) -> [RowContainer] {
+    func lists(in scope: Node, excluding: Node? = nil) -> [RowContainer] {
         var found: [RowContainer] = []
         func search(_ n: Node) {
-            guard isInSpecTree(n) else { return }
+            guard n !== excluding, isInSpecTree(n) else { return }
             if let box = n.view as? RowContainer { found.append(box); return }
             for child in n.children { search(child) }
         }
@@ -2371,10 +2376,19 @@ extension Host {
 
 
 extension Node {
-    /// A popover scope contains its presented controls, beside its anchor.
-    fileprivate var popoverLocatorScope: Node {
-        guard name == "ui-popover" else { return self }
-        return popoverContent ?? Node(.comment)
+    /// A popover scope contains its presented controls, beside its anchor;
+    /// a disclosure scope contains its expanded body, excluding its header row.
+    fileprivate var locatorScope: (root: Node, excluding: Node?) {
+        if name == "ui-popover" {
+            return (popoverContent ?? Node(.comment), nil)
+        }
+        if name == "ui-disclosure",
+           let row = parent, row.name == "ui-hstack",
+           let group = row.parent, group.name == "ui-vstack",
+           group.children.first === row {
+            return (group, row)
+        }
+        return (self, nil)
     }
 }
 

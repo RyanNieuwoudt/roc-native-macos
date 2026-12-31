@@ -609,6 +609,7 @@ TeaUi := [].{
 	}
 
 	SplitProps(msg) := {
+		label : Str ?? "",
 		focus_name : FocusName ?? Unnamed,
 		axis : SplitAxis ?? SideBySide,
 		opening_primary : U32 ?? 260,
@@ -627,7 +628,8 @@ TeaUi := [].{
 	## Put two panes on either side of a draggable divider.
 	split : SplitProps(msg), SplitPanes(msg) -> View(msg)
 	split = |props, sides| {
-		var $attrs = add_set([], "axis", ListWords.split_axis_word(props.axis), Look.usual.split_axis)
+		var $attrs = add_set([], "label", props.label, "")
+			|> add_set("axis", ListWords.split_axis_word(props.axis), Look.usual.split_axis)
 			|> add_set("divider", ListWords.split_divider_word(props.divider), Look.usual.divider)
 			|> add_set("divider-tint", Look.tint_word(props.divider_tint), Look.usual.tint)
 			|> add_set("opening-primary", props.opening_primary.to_str(), Look.usual.opening_primary)
@@ -653,6 +655,7 @@ TeaUi := [].{
 	ScrollAxis : Look.ScrollAxis
 
 	ScrollProps := {
+		label : Str ?? "",
 		axis : ScrollAxis ?? Vertical,
 		opening_width : U32 ?? 320,
 		opening_height : U32 ?? 240,
@@ -670,6 +673,7 @@ TeaUi := [].{
 			"ui-scroll",
 			props.key,
 			add_stack([], props.spacing, props.padding, Gravity)
+				|> add_set("label", props.label, "")
 				|> add_set("axis", ListWords.scroll_axis_word(props.axis), Look.usual.scroll_axis)
 				|> add_set("opening-width", props.opening_width.to_str(), Look.usual.scroll_width)
 				|> add_set("opening-height", props.opening_height.to_str(), Look.usual.scroll_height)
@@ -1590,6 +1594,7 @@ TeaUi := [].{
 		)
 
 	ToggleSwitchProps(msg) := {
+		focus_name : FocusName ?? Unnamed,
 		checked : Bool,
 		label_placement : LabelPlacement ?? Hidden,
 		on_change : Bool -> msg,
@@ -1601,7 +1606,7 @@ TeaUi := [].{
 	## Native toggle switch.
 	toggle_switch : Str, ToggleSwitchProps(msg) -> View(msg)
 	toggle_switch = |label, props| {
-		labeled = { tag: "ui-switch", label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: Unnamed, key: props.key }
+		labeled = { tag: "ui-switch", label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name, key: props.key }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("checked", Look.bool_word(props.checked)))
 			|> add_control(props.enabled, props.size)
@@ -1612,6 +1617,7 @@ TeaUi := [].{
 	check_state = Look.check_state
 
 	AggregateCheckboxProps(msg) := {
+		focus_name : FocusName ?? Unnamed,
 		state : CheckState,
 		on_change : Bool -> msg,
 		enabled : Bool ?? Bool.True,
@@ -1628,10 +1634,11 @@ TeaUi := [].{
 			props.key,
 			[attr("title", title), attr("checked", UiWords.check_state_word(props.state))]
 				|> add_control(props.enabled, props.size)
-				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint),
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+				|> add_focus_attr(props.focus_name),
 			[],
 			[on_checked(props.on_change)],
-			Unnamed,
+			props.focus_name,
 			[],
 		)
 
@@ -1716,6 +1723,7 @@ TeaUi := [].{
 	StepperProps(msg) := {
 		label : Str,
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName ?? Unnamed,
 		range : { min : I64, max : I64 },
 		on_change : I64 -> msg,
 		step : I64 ?? 1,
@@ -1728,7 +1736,7 @@ TeaUi := [].{
 	## Two arrows that step a whole value.
 	stepper : I64, StepperProps(msg) -> View(msg)
 	stepper = |value, props| {
-		labeled = { tag: "ui-stepper", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: Unnamed, key: props.key }
+		labeled = { tag: "ui-stepper", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name, key: props.key }
 		attrs = control_attrs(labeled, 2)
 			.append(attr("range", UiWords.range_word(props.range)))
 			.append(attr("value", value.to_str()))
@@ -1749,6 +1757,7 @@ TeaUi := [].{
 	LevelIndicatorProps(msg) := {
 		label : Str,
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName ?? Unnamed,
 		range : { min : I64, max : I64 },
 		style : LevelStyle ?? ContinuousCapacity,
 		warning : LevelThreshold ?? NoThreshold,
@@ -1764,7 +1773,7 @@ TeaUi := [].{
 	## Show a whole value as a capacity, rating or relevancy level.
 	level_indicator : I64, LevelIndicatorProps(msg) -> View(msg)
 	level_indicator = |value, props| {
-		labeled = { tag: "ui-level", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: Standard }), focus_name: Unnamed, key: props.key }
+		labeled = { tag: "ui-level", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: Standard }), focus_name: props.focus_name, key: props.key }
 		base_attrs = control_attrs(labeled, 2)
 			.append(attr("range", UiWords.range_word(props.range)))
 			.append(attr("value", value.to_str()))
@@ -1788,6 +1797,7 @@ TeaUi := [].{
 	ColorWellProps(msg) := {
 		label : Str,
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName ?? Unnamed,
 		on_change : U32 -> msg,
 		style : ColorWellStyle ?? Standard,
 		enabled : Bool ?? Bool.True,
@@ -1803,7 +1813,7 @@ TeaUi := [].{
 			Minimal => "minimal"
 			Expanded => "expanded"
 		}
-		labeled = { tag: "ui-color-well", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: Unnamed, key: props.key }
+		labeled = { tag: "ui-color-well", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name, key: props.key }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("value", UiWords.hex6(value)))
 			|> add_set("style", style, Look.usual.well_style)
@@ -1822,6 +1832,7 @@ TeaUi := [].{
 	DatePickerProps(msg) := {
 		label : Str,
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName ?? Unnamed,
 		on_change : GregorianDate -> msg,
 		min : DateLimit ?? NoLimit,
 		max : DateLimit ?? NoLimit,
@@ -1840,7 +1851,7 @@ TeaUi := [].{
 			Field => "field"
 			Calendar => "calendar"
 		}
-		labeled = { tag: "ui-date-picker", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: Unnamed, key: props.key }
+		labeled = { tag: "ui-date-picker", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name, key: props.key }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("value", GregorianDate.to_text(value)))
 			|> add_set("min", Look.date_limit_word(props.min), Look.usual.limit)
@@ -1859,6 +1870,7 @@ TeaUi := [].{
 	TimePickerProps(msg) := {
 		label : Str,
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName ?? Unnamed,
 		on_change : ClockTime -> msg,
 		precision : [Minutes, Seconds] ?? Minutes,
 		style : [FieldAndStepper, Field, Clock] ?? FieldAndStepper,
@@ -1880,7 +1892,7 @@ TeaUi := [].{
 			Minutes => "minutes"
 			Seconds => "seconds"
 		}
-		labeled = { tag: "ui-time-picker", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: Unnamed, key: props.key }
+		labeled = { tag: "ui-time-picker", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name, key: props.key }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("value", ClockTime.to_text(value)))
 			|> add_set("style", style, Look.usual.picker_style)
@@ -1952,6 +1964,7 @@ TeaUi := [].{
 	RadioGroupProps(msg) := {
 		label : Str,
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName ?? Unnamed,
 		choices : List(Choice),
 		on_change : Str -> msg,
 		direction : [Vertical, Horizontal] ?? Vertical,
@@ -1968,7 +1981,7 @@ TeaUi := [].{
 			Vertical => "vertical"
 			Horizontal => "horizontal"
 		}
-		labeled = { tag: "ui-radio-group", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: Auto, height: Auto, squeeze: Standard }), focus_name: Unnamed, key: props.key }
+		labeled = { tag: "ui-radio-group", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: Auto, height: Auto, squeeze: Standard }), focus_name: props.focus_name, key: props.key }
 		(attrs, listeners) = choice_parts(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled, size: props.size })
 		wrap_labeled(
 			labeled,
@@ -2462,6 +2475,7 @@ TeaUi := [].{
 	DropOutline : Look.DropOutline
 
 	DropZoneProps(msg) := {
+		label : Str ?? "",
 		on_drop : Files.Received -> msg,
 		folders : [Refuse, Take] ?? Refuse,
 		padding : Insets ?? All(16),
@@ -2479,6 +2493,7 @@ TeaUi := [].{
 			"ui-drop-zone",
 			props.key,
 			[]
+				|> add_set("label", props.label, "")
 				|> add_set("folders", Look.folders_word(props.folders), "refuse")
 				|> add_set("padding", Look.insets_word(props.padding), Look.usual.drop_padding)
 				|> add_set("radius", props.radius.to_str(), Look.usual.drop_radius)

@@ -754,6 +754,7 @@ SignalsUi := [].{
 	## position. The app owns `collapsed` and can accept a user's request
 	## to hide or restore a pane by changing that signal.
 	SplitProps(ctx) := {
+		label : Signal(ctx, Str) ?? Signals.const(""),
 		focus_name : FocusName(ctx) ?? Unnamed,
 		axis : SplitAxis ?? SideBySide,
 		opening_primary : U32 ?? 260,
@@ -774,7 +775,8 @@ SignalsUi := [].{
 	## a distinct nonempty name. Specs ignore saved positions.
 	split : SplitProps(ctx), SplitPanes(ctx) -> Elem(ctx)
 	split = |props, sides| {
-		var $attrs = add_set([], "axis", ListWords.split_axis_word(props.axis), Look.usual.split_axis)
+		var $attrs = add_set_s([], "label", props.label, "")
+			|> add_set("axis", ListWords.split_axis_word(props.axis), Look.usual.split_axis)
 			|> add_set("divider", ListWords.split_divider_word(props.divider), Look.usual.divider)
 			|> add_set_s("divider-tint", props.divider_tint.map(Look.tint_word), Look.usual.tint)
 			|> add_set("opening-primary", props.opening_primary.to_str(), Look.usual.opening_primary)
@@ -823,6 +825,7 @@ SignalsUi := [].{
 		Signals.element(
 			"ui-scroll",
 			add_stack([], props.spacing, props.padding, Gravity)
+				|> add_set("label", props.label, "")
 				|> add_set("axis", ListWords.scroll_axis_word(props.axis), Look.usual.scroll_axis)
 				|> add_set("opening-width", props.opening_width.to_str(), Look.usual.scroll_width)
 				|> add_set("opening-height", props.opening_height.to_str(), Look.usual.scroll_height)
@@ -2095,6 +2098,7 @@ SignalsUi := [].{
 
 	## A switch; `on_change` receives its new state.
 	ToggleSwitchProps(ctx) := {
+		focus_name : FocusName(ctx) ?? Unnamed,
 		checked : Signal(ctx, Bool),
 		label_placement : LabelPlacement ?? Hidden,
 		on_change : HandlerOf(ctx, Bool),
@@ -2105,7 +2109,7 @@ SignalsUi := [].{
 	## VoiceOver names the switch from `label`.
 	toggle_switch : Signal(ctx, Str), ToggleSwitchProps(ctx) -> Elem(ctx)
 	toggle_switch = |label, props| {
-		labeled = { tag: "ui-switch", label: label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: Unnamed }
+		labeled = { tag: "ui-switch", label: label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name }
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 2)
@@ -2124,6 +2128,7 @@ SignalsUi := [].{
 	## A checkbox for several items. `on_change` requests true from unchecked
 	## or mixed, and false from checked.
 	AggregateCheckboxProps(ctx) := {
+		focus_name : FocusName(ctx) ?? Unnamed,
 		state : Signal(ctx, CheckState),
 		on_change : HandlerOf(ctx, Bool),
 		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
@@ -2142,7 +2147,8 @@ SignalsUi := [].{
 				Signals.on_checked(props.on_change),
 			]
 				|> add_control(props.enabled, props.size)
-				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint),
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+				|> add_focus(props.focus_name),
 			[],
 		)
 
@@ -2245,6 +2251,7 @@ SignalsUi := [].{
 	StepperProps(ctx) := {
 		label : Signal(ctx, Str),
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName(ctx) ?? Unnamed,
 		range : Signal(ctx, { min : I64, max : I64 }),
 		on_change : HandlerOf(ctx, I64),
 		step : Signal(ctx, I64) ?? Signals.const(1),
@@ -2257,7 +2264,7 @@ SignalsUi := [].{
 	## text field beside the arrows to show the number.
 	stepper : Signal(ctx, I64), StepperProps(ctx) -> Elem(ctx)
 	stepper = |value, props| {
-		labeled = { tag: "ui-stepper", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: Unnamed }
+		labeled = { tag: "ui-stepper", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name }
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 4)
@@ -2282,6 +2289,7 @@ SignalsUi := [].{
 	LevelIndicatorProps(ctx) := {
 		label : Signal(ctx, Str),
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName(ctx) ?? Unnamed,
 		range : Signal(ctx, { min : I64, max : I64 }),
 		style : LevelStyle ?? ContinuousCapacity,
 		warning : Signal(ctx, LevelThreshold) ?? Signals.const(NoThreshold),
@@ -2296,7 +2304,7 @@ SignalsUi := [].{
 	## Show a whole value as a capacity, rating or relevancy level.
 	level_indicator : Signal(ctx, I64), LevelIndicatorProps(ctx) -> Elem(ctx)
 	level_indicator = |value, props| {
-		labeled = { tag: "ui-level", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: Standard }), focus_name: Unnamed }
+		labeled = { tag: "ui-level", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: Standard }), focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 3)
 			.append(Signals.attr_s("range", props.range.map(UiWords.range_word)))
 			.append(Signals.attr_s("value", value.map(|n| n.to_str())))
@@ -2326,6 +2334,7 @@ SignalsUi := [].{
 	ColorWellProps(ctx) := {
 		label : Signal(ctx, Str),
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName(ctx) ?? Unnamed,
 		on_change : HandlerOf(ctx, U32),
 		style : ColorWellStyle ?? Standard,
 		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
@@ -2340,7 +2349,7 @@ SignalsUi := [].{
 			Minimal => "minimal"
 			Expanded => "expanded"
 		}
-		labeled = { tag: "ui-color-well", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: Unnamed }
+		labeled = { tag: "ui-color-well", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name }
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 2)
@@ -2361,6 +2370,7 @@ SignalsUi := [].{
 	DatePickerProps(ctx) := {
 		label : Signal(ctx, Str),
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName(ctx) ?? Unnamed,
 		on_change : HandlerOf(ctx, GregorianDate),
 		min : Signal(ctx, DateLimit) ?? Signals.const(NoLimit),
 		max : Signal(ctx, DateLimit) ?? Signals.const(NoLimit),
@@ -2380,7 +2390,7 @@ SignalsUi := [].{
 			Field => "field"
 			Calendar => "calendar"
 		}
-		labeled = { tag: "ui-date-picker", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: Unnamed }
+		labeled = { tag: "ui-date-picker", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name }
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 2)
@@ -2398,6 +2408,7 @@ SignalsUi := [].{
 	TimePickerProps(ctx) := {
 		label : Signal(ctx, Str),
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName(ctx) ?? Unnamed,
 
 		## Minutes precision delivers zero seconds. Both precisions deliver zero microseconds.
 		on_change : HandlerOf(ctx, ClockTime),
@@ -2420,7 +2431,7 @@ SignalsUi := [].{
 			Minutes => "minutes"
 			Seconds => "seconds"
 		}
-		labeled = { tag: "ui-time-picker", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: Unnamed }
+		labeled = { tag: "ui-time-picker", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name }
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 2)
@@ -2499,6 +2510,7 @@ SignalsUi := [].{
 	RadioGroupProps(ctx) := {
 		label : Signal(ctx, Str),
 		label_placement : LabelPlacement ?? Hidden,
+		focus_name : FocusName(ctx) ?? Unnamed,
 		choices : Signal(ctx, List(Choice)),
 		on_change : Handler(ctx),
 		direction : [Vertical, Horizontal] ?? Vertical,
@@ -2515,7 +2527,7 @@ SignalsUi := [].{
 			Vertical => "vertical"
 			Horizontal => "horizontal"
 		}
-		labeled = { tag: "ui-radio-group", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: Auto, height: Auto, squeeze: Standard }), focus_name: Unnamed }
+		labeled = { tag: "ui-radio-group", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: Auto, height: Auto, squeeze: Standard }), focus_name: props.focus_name }
 		attrs = choice_attrs(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled, size: props.size })
 		wrap_labeled(labeled, attrs |> add_set("direction", direction, Look.usual.direction) |> add_set("tint", Look.tint_word(props.tint), Look.usual.tint))
 	}
@@ -3157,6 +3169,7 @@ SignalsUi := [].{
 
 	## A drop target: a dashed outline, accent while files are dragged over.
 	DropZoneProps(ctx) := {
+		label : Signal(ctx, Str) ?? Signals.const(""),
 		on_drop : Signals.FilesHandler(ctx),
 		folders : [Refuse, Take] ?? Refuse,
 		padding : Insets ?? All(16),
@@ -3181,6 +3194,7 @@ SignalsUi := [].{
 		Signals.element(
 			"ui-drop-zone",
 			[Signals.on_files(Drop, props.on_drop)]
+				|> add_set_s("label", props.label, "")
 				|> add_set("folders", Look.folders_word(props.folders), "refuse")
 				|> add_set("padding", Look.insets_word(props.padding), Look.usual.drop_padding)
 				|> add_set("radius", props.radius.to_str(), Look.usual.drop_radius)

@@ -118,7 +118,10 @@ class Surface: NSView {
         layerContentsRedrawPolicy = .onSetNeedsDisplay
     }
 
-    override func accessibilityLabel() -> String? { (menu as? LocalMenu)?.contents?() ?? super.accessibilityLabel() }
+    override func accessibilityLabel() -> String? {
+        if let label = super.accessibilityLabel(), !label.isEmpty { return label }
+        return (menu as? LocalMenu)?.contents?()
+    }
 
     required init?(coder: NSCoder) { fatal("Surface is not archived") }
 
