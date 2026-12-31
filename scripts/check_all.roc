@@ -1780,7 +1780,7 @@ check_capture_queries! = |capture| {
 		# Read the setup and report in one batch. Discard the settings
 		# messages so the report begins with its own header.
 		script = ".output /dev/null\n.dbconfig dqs_dml off\n.dbconfig dqs_ddl off\n.output\n${limits}${setup}${sql}"
-		args = ["-init", "/dev/null", "-batch", "-bail", "-readonly", "-header", "-ascii", capture]
+		args = ["-init", "/dev/null", "-batch", "-bail", "-readonly", "-ascii", "-header", capture]
 		output = Cmd.new("sqlite3").args(args.map(OsStr.from_str)).stdin(Bytes(script.to_utf8())).run!()?
 		report = Str.from_utf8_lossy(output.stdout_bytes)
 		detail = Str.from_utf8_lossy(output.stderr_bytes).trim()

@@ -286,7 +286,7 @@ final class MainThreadWatch: Sendable {
                 }
             }
             // A tick and an input wait are in the engine when their last turn is.
-            let inEngine = open.entries.last { $0.work.turn != 0 }?.engine ?? false
+            let inEngine: Bool = open.entries.last { $0.work.turn != 0 }?.engine ?? false
             var looks = [progress.wait.look(at: now, on: Work(wait: open.wait), times: used, cores: cores) { seen(engine: inEngine) }]
             for index in 0..<max(open.entries.count, progress.stack.count) {
                 if index == progress.stack.count { progress.stack.append(Progress()) }
