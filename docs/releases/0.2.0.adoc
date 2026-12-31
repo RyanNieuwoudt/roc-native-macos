@@ -34,7 +34,7 @@ Use `roc run macos init --simple my-counter` for a single-module TEA starter. To
 * **`focus_name` parity:** Added `focus_name` across `toggle_switch`, `aggregate_checkbox`, `stepper`, `level_indicator`, `color_well`, `date_picker`, `time_picker`, and `radio_group` in both `TeaUi` and `SignalsUi`.
 * **Richer, less brittle spec locators:** Added `(status-text ...)`, `(text :label "...")`, `(editable-text :label "...")`, `(split "...")`, `(scroll "...")`, `(drop-zone "...")`, `(text-field K)`, and `(text-area K)` locators; scoped `(within (disclosure "...") ...)` to the disclosure's expanded body; and allowed optional list locators on `move-column`, `press-column`, and `expect-sort`.
 * **Cleaner accessibility snapshots and harness isolation:** `AccessibilityProbe` omits `:enabled #f` noise on non-control `window` and `scroll-area` roles; `Spec.update` preserves `(window _ …)` wildcards on `--update`; and harness-only observations (`screenshot`, `dump`, `tree`, `accessible`, `accessibility`, `SpecRecording.sample`) are excluded from observatory run-loop and watch timing.
-* **Portability and Swift 6.4 fixes:** Made observatory checks portable across SQLite CLI and Python versions and ensured `MainThreadWatch` compiles cleanly with Swift 6.4.4.
+* **Portability and Xcode 27.3 / Swift 6.4.4 readiness:** Made observatory checks portable across SQLite CLI and Python versions, ensured `MainThreadWatch` compiles cleanly with Swift 6.4.4, and cataloged the 15 additional runtime symbols referenced by Xcode 27.3 in `host/interfaces.json` (with Xcode 26.3 remaining the pinned release toolchain).
 
 === Examples and performance verification
 
