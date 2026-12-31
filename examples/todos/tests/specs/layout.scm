@@ -4,8 +4,8 @@
     (await-work)
     (expect-dump (window :width 520 :height 640 :background _ :title-bar over-content :title _ :subtitle "0 items left" _ (dock-tile)))
     (expect-tab-order (text-field "New to-do") (button "Add") (segmented))
-    (expect-accessibility (window _ :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window _
+                            (scroll-area
                               (static-text :value "To-Do")
                               (text-field "New to-do" :value "" :focused #t)
                               (button "Add")

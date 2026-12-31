@@ -142,6 +142,31 @@ enum AccessibilityProbeTests {
             let selected = try AccessibilityProbe.element(row).get()
             try check(selected == #"(":custom" "Sample row" :selected #t)"#, "The selected accessibility row should report the flag.")
         },
+        Case("AccessibilityProbeTests.omitsDisabledNoiseOnWindowAndScrollArea") {
+            let win = NSAccessibilityElement()
+            win.setAccessibilityElement(true)
+            win.setAccessibilityRole(.window)
+            win.setAccessibilityTitle("Notes")
+            win.setAccessibilityEnabled(false)
+            try check(try AccessibilityProbe.element(win).get() == #"(window "Notes")"#,
+                      "AXWindow should not report :enabled #f.")
+
+            let area = NSAccessibilityElement()
+            area.setAccessibilityElement(true)
+            area.setAccessibilityRole(.scrollArea)
+            area.setAccessibilityLabel("Body")
+            area.setAccessibilityEnabled(false)
+            try check(try AccessibilityProbe.element(area).get() == #"(scroll-area "Body")"#,
+                      "AXScrollArea should not report :enabled #f.")
+
+            let button = NSAccessibilityElement()
+            button.setAccessibilityElement(true)
+            button.setAccessibilityRole(.button)
+            button.setAccessibilityTitle("Save")
+            button.setAccessibilityEnabled(false)
+            try check(try AccessibilityProbe.element(button).get() == #"(button "Save" :enabled #f)"#,
+                      "Disabled controls must still report :enabled #f.")
+        },
         Case("AccessibilityProbeTests.ignoredElement") {
             let decoration = NSView()
             decoration.setAccessibilityElement(false)

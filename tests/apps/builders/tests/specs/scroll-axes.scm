@@ -5,8 +5,8 @@
     (expect-accessible (scroll 2) :role scroll-area)
     (expect-accessible (scroll 3) :role scroll-area)
     (focus (scroll 2))
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (static-text :value "Gallery")
                               (static-text :value "Controls, typography, colors, and shortcuts")
                               (radio-group "Gallery section"
@@ -20,7 +20,7 @@
                                 (radio-button "Media" :value 0)
                                 (radio-button "Forms" :value 0)
                                 (radio-button "Scroll" :value 1))
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (button "First card")
                                 (button "Second card")
                                 (button "Third card")
@@ -56,8 +56,8 @@
                                   (button :enabled #f)
                                   (button :enabled #f)
                                   (button :enabled #f)))
-                              (scroll-area :enabled #f)
-                              (scroll-area :enabled #f
+                              (scroll-area)
+                              (scroll-area
                                 (static-text :value "01234567890123456789012345678901234567890123456789012345678901234567890123456789")
                                 (static-text :value "Resize end")))))
     (expect-tree (scroll 1) (scroll :views 4 :height 64 :axis horizontal :content-width 920 :content-height _ :visible (0 0 820 _) _ _ _ _))

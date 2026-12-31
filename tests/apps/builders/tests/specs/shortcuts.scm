@@ -8,8 +8,8 @@
     (select (list-row "Count a press"))
     (expect-visible (text "1"))
     (expect-absent (image "Command key"))
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (static-text :value "Gallery")
                               (static-text :value "Controls, typography, colors, and shortcuts")
                               (radio-group "Gallery section"
@@ -26,7 +26,7 @@
                               (static-text :value "SHORTCUTS")
                               (static-text :value "1")
                               (static-text :value "Command-N counts a press, Command-K resets it.")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "Keyboard shortcuts" :focused #t :rows 2
                                   (unknown :enabled #f
                                     (static-text :value "Count a press"))
@@ -34,12 +34,12 @@
                                     (static-text :value "Reset the count"))))
                               (button "Reset Count…")
                               (static-text :value "ACCESSIBLE CONTENT")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (image "Sample artwork")
                                 (image "Sample drawing")
                                 (static-text :value "Drawing caption")
                                 (button "Count from form")
-                                (scroll-area :enabled #f
+                                (scroll-area
                                   (table "Sample items" :rows 2
                                     (unknown :enabled #f
                                       (static-text :value "First sample"))

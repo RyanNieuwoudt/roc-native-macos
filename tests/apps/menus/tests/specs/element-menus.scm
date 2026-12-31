@@ -1,8 +1,8 @@
 (test "element menus"
   (setup (local-storage "menu-page" "element-menus"))
   (steps
-    (expect-accessibility (window "menus" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "menus"
+                            (scroll-area
                               (group "Outer target, Inner target" :enabled #f
                                 (static-text :value "Outer target")
                                 (static-text :value "Inner target"))
@@ -11,7 +11,7 @@
                               (menu-button "Empty")
                               (menu-button "Unavailable" :enabled #f)
                               (button "Remove First Soon")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "Menu rows" :rows 2
                                   (unknown :enabled #f
                                     (static-text :value "First"))

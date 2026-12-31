@@ -5,12 +5,12 @@
     (press-column "note")
     (expect-sort "full name" ascending)
     (expect-visible (text "No request"))
-    (press-column "full name")
-    (expect-sort "full name" ascending)
+    (press-column (list "Requests") "full name")
+    (expect-sort (list "Requests") "full name" ascending)
     (expect-visible (text "Declined descending full name"))
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
-                              (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
+                              (scroll-area
                                 (table "Requests" :focused #t :rows 1
                                   (group :enabled #f
                                     (button "Name" :sort ascending)

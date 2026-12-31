@@ -25,8 +25,8 @@
                        (button "Faced")
                        (menu-button "Faced menu" :items ("Press"))
                        (text "Pressed 0")))))
-    (expect-accessibility (window "builders" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders" :focused #t
+                            (scroll-area
                               (check-box "Styled" :value 0)
                               (static-text :value "Changing")
                               (static-text :value "Material")
@@ -61,8 +61,8 @@
                        (button "Faced")
                        (menu-button "Faced menu" :items ("Press"))
                        (text "Pressed 0")))))
-    (expect-accessibility (window "builders" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders" :focused #t
+                            (scroll-area
                               (check-box "Styled" :value 1)
                               (static-text :value "Changing")
                               (static-text :value "Material")

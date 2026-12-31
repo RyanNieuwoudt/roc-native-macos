@@ -4,9 +4,9 @@
     (expect-tab-order (list 1))
     (expect-selected (list-row "Controlled row") true)
     (expect-selected (list-row "Refusing row") false)
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
-                              (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
+                              (scroll-area
                                 (table "Selection rows" :focused #t :rows 2
                                   (unknown :enabled #f
                                     (static-text :value "Controlled row"))

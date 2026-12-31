@@ -8,8 +8,8 @@
     (toggle (checkbox "Working"))
     (expect-accessible (spinner "Working activity") :role busy-indicator :label "Working activity")
     (toggle (checkbox "Working"))
-    (expect-accessibility (window "builders" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders" :focused #t
+                            (scroll-area
                               (static-text :value "Gallery")
                               (static-text :value "Controls, typography, colors, and shortcuts")
                               (radio-group "Gallery section"
@@ -45,8 +45,8 @@
                               (check-box "Working" :value 0))))
     (choose "Text")
     (expect-accessible (text-area "Notes") :role text-area :label "Notes" :value "")
-    (expect-accessibility (window "builders" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders" :focused #t
+                            (scroll-area
                               (static-text :value "Gallery")
                               (static-text :value "Controls, typography, colors, and shortcuts")
                               (radio-group "Gallery section"
@@ -61,9 +61,8 @@
                                 (radio-button "Forms" :value 0)
                                 (radio-button "Scroll" :value 0))
                               (static-text :value "NOTES")
-                              (scroll-area :enabled #f
-                                (text-area "Notes" :value "" :enabled #f)
-                                (scroll-bar :value 0 :enabled #f))
+                              (scroll-area
+                                (text-area "Notes" :value "" :enabled #f))
                               (static-text :value "1 lines, 0 bytes")
                               (check-box "Enable fields" :value 1)
                               (text-field "Password")
@@ -72,8 +71,8 @@
                               (static-text :value "City: ")
                               (static-text :value "Edits: 0 · Submissions: 0"))))
     (choose "Styles")
-    (expect-accessibility (window "builders" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders" :focused #t
+                            (scroll-area
                               (static-text :value "Gallery")
                               (static-text :value "Controls, typography, colors, and shortcuts")
                               (radio-group "Gallery section"
@@ -106,8 +105,8 @@
     (select (list-row "Count a press"))
     (expect-visible (text "2"))
     (expect-accessible (image "Repeated shortcut") :role image :label "Repeated shortcut")
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (static-text :value "Gallery")
                               (static-text :value "Controls, typography, colors, and shortcuts")
                               (radio-group "Gallery section"
@@ -125,7 +124,7 @@
                               (static-text :value "2")
                               (image "Repeated shortcut")
                               (static-text :value "Command-N counts a press, Command-K resets it.")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "Keyboard shortcuts" :focused #t :rows 2
                                   (unknown :enabled #f
                                     (static-text :value "Count a press"))
@@ -133,12 +132,12 @@
                                     (static-text :value "Reset the count"))))
                               (button "Reset Count…")
                               (static-text :value "ACCESSIBLE CONTENT")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (image "Sample artwork")
                                 (image "Sample drawing")
                                 (static-text :value "Drawing caption")
                                 (button "Count from form")
-                                (scroll-area :enabled #f
+                                (scroll-area
                                   (table "Sample items" :rows 2
                                     (unknown :enabled #f
                                       (static-text :value "First sample"))
@@ -157,8 +156,8 @@
     (expect-accessible (button "Help") :role button :label "Help")
     (expect-accessible (disclosure "Details") :role disclosure-triangle :label "Details" :value "0")
     (expect-accessible (disclosure "Locked details") :role disclosure-triangle :label "Locked details" :value "0" :enabled false)
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (static-text :value "Gallery")
                               (static-text :value "Controls, typography, colors, and shortcuts")
                               (radio-group "Gallery section"
@@ -207,7 +206,7 @@
                               (static-text :value "Locked details")
                               (group :enabled #f)
                               (static-text :value "No files yet")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "First rows" :rows 24
                                   (unknown :enabled #f
                                     (static-text :value "First row 0"))
@@ -222,7 +221,7 @@
                                   (button :enabled #f)
                                   (button :enabled #f)
                                   (button :enabled #f)))
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "Second rows" :rows 24
                                   (unknown :enabled #f
                                     (static-text :value "Second row 0"))

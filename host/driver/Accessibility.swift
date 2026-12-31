@@ -83,7 +83,7 @@ struct AccessibilityProbe {
         if !isSecureField(element),
            let value = value((element as? InputSlider)?.accessibilityValueDescription() ?? element.accessibilityValue(), cell: element as? NSDatePickerCell) { line += " :value \(value.printed)" }
         if let help = element.accessibilityHelp(), !help.isEmpty { line += " :help \(quote(help))" }
-        if !element.isAccessibilityEnabled() { line += " :enabled #f" }
+        if role != "window", role != "scroll-area", !element.isAccessibilityEnabled() { line += " :enabled #f" }
         if element.isAccessibilitySelected() { line += " :selected #t" }
         if element.isAccessibilityFocused() { line += " :focused #t" }
         if let heading = element as? NSTableHeaderCell {

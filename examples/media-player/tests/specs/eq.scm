@@ -43,8 +43,8 @@
     (render 100)
     (expect-eq :volume 50)
     (expect-snapshot :present true :loudest "7 -20, 18 -20")
-    (expect-accessibility (window _ :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window _
+                            (scroll-area
                               (static-text :value "Music")
                               (static-text :value "tones-44100")
                               (button "Add lyrics…")
@@ -53,7 +53,7 @@
                               (static-text :value "Presets")
                               (static-text :value "Simple visuals")
                               (static-text :value "Using Orb Garden")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "Presets" :rows 16
                                   (unknown :enabled #f
                                     (static-text :value "Scope"))
@@ -96,7 +96,7 @@
                                 (radio-button "Queue" :value 0)
                                 (radio-button "EQ" :value 1)
                                 (radio-button "Editor" :value 0))
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (group "Equalizer" :enabled #f
                                   (check-box "Bypass" :value 0)
                                   (button "Flat" :enabled #f)

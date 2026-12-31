@@ -3,9 +3,9 @@
   (steps
     (expect-tab-order (list 1) (list 2) (list 3) (list 4) (list 5))
     (expect-accessible (list 1) :role table)
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
-                              (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
+                              (scroll-area
                                 (table "Automatic columns" :focused #t :rows 1
                                   (group :enabled #f
                                     (button "Item")
@@ -19,7 +19,7 @@
                                   (button :enabled #f)
                                   (button :enabled #f)
                                   (button :enabled #f)))
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "Inset columns" :rows 1
                                   (group :enabled #f
                                     (button "Item")
@@ -33,7 +33,7 @@
                                   (button :enabled #f)
                                   (button :enabled #f)
                                   (button :enabled #f)))
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "FullWidth columns" :rows 1
                                   (group :enabled #f
                                     (button "Item")
@@ -47,7 +47,7 @@
                                   (button :enabled #f)
                                   (button :enabled #f)
                                   (button :enabled #f)))
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "Plain columns" :rows 1
                                   (group :enabled #f
                                     (button "Item")
@@ -61,7 +61,7 @@
                                   (button :enabled #f)
                                   (button :enabled #f)
                                   (button :enabled #f)))
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "SourceList columns" :rows 1
                                   (group :enabled #f
                                     (button "Item")
@@ -79,4 +79,6 @@
     (expect-visible (within (list 2) (text "Locked column")))
     (expect-visible (within (list 3) (text "Locked column")))
     (expect-visible (within (list 4) (text "Locked column")))
-    (expect-visible (within (list 5) (text "Locked column")))))
+    (expect-visible (within (list 5) (text "Locked column")))
+    (expect-sort (list "Automatic columns") "")
+    (expect-sort (list "Inset columns") "")))

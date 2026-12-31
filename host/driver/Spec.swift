@@ -929,20 +929,41 @@ extension Host {
                 return .failed("Edit > Select All is dimmed, because the focus is not in a list with multiple selection", nil)
             }
             list.requestSelectAll()
-        case "move-column", "press-column", "list-sort":
-            let scope = specScope
-            let observesSort = line.verb == "list-sort"
-            if !observesSort, let blocked = blockedInteraction(at: scope) { return blocked }
-            let boxes = lists(in: scope).compactMap { $0 as? ListBox }
-            let withColumns = boxes.enumerated().filter { $0.element.hasColumns }
-            guard withColumns.count == 1, let box = withColumns.first?.element else {
-                let step = observesSort ? "(expect-sort)" : "(\(line.verb))"
-                guard !withColumns.isEmpty else { return .failed("\(step) needs a list with columns, and the window has none", nil) }
-                let names = withColumns.map { index, box in
-                    let label = box.table.accessibilityLabel() ?? ""
-                    return "(list \(label.isEmpty ? "\(index + 1)" : SpecSteps.quote(label)))"
+        case "move-column", "move-column-at", "press-column", "press-column-at", "list-sort", "list-sort-at":
+            let located = line.verb.hasSuffix("-at")
+            let base = located ? String(line.verb.dropLast(3)) : line.verb
+            let observesSort = base == "list-sort"
+            let box: ListBox
+            let args: [String]
+            if located {
+                let (parts, rest) = Host.locator(f)
+                let (node, miss) = locateOne(parts, as: "list")
+                guard let node else { return miss }
+                if !observesSort, let blocked = blockedInteraction(at: node) { return blocked }
+                guard let found = node.view as? ListBox else {
+                    return .failed("\(Host.describe(parts)) is not a list", nil)
                 }
-                return .failed("\(step) needs one list with columns, and the window has \(names.joined(separator: " and "))", nil)
+                guard found.hasColumns else {
+                    return .failed("\(Host.describe(parts)) has no columns", nil)
+                }
+                box = found
+                args = rest
+            } else {
+                let scope = specScope
+                if !observesSort, let blocked = blockedInteraction(at: scope) { return blocked }
+                let boxes = lists(in: scope).compactMap { $0 as? ListBox }
+                let withColumns = boxes.enumerated().filter { $0.element.hasColumns }
+                guard withColumns.count == 1, let only = withColumns.first?.element else {
+                    let step = observesSort ? "(expect-sort)" : "(\(base))"
+                    guard !withColumns.isEmpty else { return .failed("\(step) needs a list with columns, and the window has none", nil) }
+                    let names = withColumns.map { index, box in
+                        let label = box.table.accessibilityLabel() ?? ""
+                        return "(list \(label.isEmpty ? "\(index + 1)" : SpecSteps.quote(label)))"
+                    }
+                    return .failed("\(step) needs one list with columns, and the window has \(names.joined(separator: " and "))", nil)
+                }
+                box = only
+                args = f
             }
             if observesSort {
                 emit("@\(line.k) obs")
@@ -950,19 +971,19 @@ extension Host {
                 emit("|\(SpecSteps.escape(sort))")
                 return .next
             }
-            if line.verb == "press-column" {
-                guard f.count == 1 else { return .failed("press-column needs a column key", nil) }
-                let index = box.columnIndex(for: f[0])
-                guard index >= 0 else { return .failed("the list has no column \(Host.quote(f[0]))", nil) }
+            if base == "press-column" {
+                guard args.count == 1 else { return .failed("press-column needs a column key", nil) }
+                let index = box.columnIndex(for: args[0])
+                guard index >= 0 else { return .failed("the list has no column \(Host.quote(args[0]))", nil) }
                 box.pressColumn(at: index)
                 return .next
             }
             guard box.table.allowsColumnReordering else { return .failed("the list has fixed column order", nil) }
-            guard f.count == 2, let to = Int(f[1]), (0..<box.table.numberOfColumns).contains(to) else {
+            guard args.count == 2, let to = Int(args[1]), (0..<box.table.numberOfColumns).contains(to) else {
                 return .failed("the column destination must be from 0 to \(box.table.numberOfColumns - 1)", nil)
             }
-            let from = box.columnIndex(for: f[0])
-            guard from >= 0 else { return .failed("the list has no column \(Host.quote(f[0]))", nil) }
+            let from = box.columnIndex(for: args[0])
+            guard from >= 0 else { return .failed("the list has no column \(Host.quote(args[0]))", nil) }
             if from != to { box.table.moveColumn(from, toColumn: to) }
         case "hover":
             let (n, miss) = one("hover target", observationOnly: false)
@@ -1485,7 +1506,7 @@ extension Host {
     private static let inputVerbs: Set<String> = [
         "click", "context-menu", "menu-button", "toolbar-menu", "menu", "dismiss", "fill", "edit", "add-token", "remove-token", "move-token",
         "type", "select-text", "compose", "commit", "clear", "submit", "toggle", "select", "select-all", "activate", "expand", "collapse",
-        "deselect", "move-column", "press-column", "hover", "choose", "focus", "press", "drop", "files", "folder", "move", "sweep", "scroll",
+        "deselect", "move-column", "move-column-at", "press-column", "press-column-at", "hover", "choose", "focus", "press", "drop", "files", "folder", "move", "sweep", "scroll",
         "drag-divider", "drag-row", "drag-out", "increment", "decrement", "set-date", "set-time", "slide", "pick", "choose-at", "drop-at", "files-at", "stop-drop", "scroll-at",
         "close-window", "window-size", "drag", "wheel", "pinch", "hover-at",
     ]
@@ -2094,7 +2115,7 @@ extension Host {
                 materialize(row)
                 nodes.append(row)
             }
-        case "text-field", "text-area", "dropdown", "dropdown#", "segmented", "segmented#", "slider", "slider#",
+        case "text-field", "text-field#", "text-area", "text-area#", "dropdown", "dropdown#", "segmented", "segmented#", "slider", "slider#",
              "switch", "switch#", "radio-group", "radio-group#", "stepper", "stepper#", "level", "level#",
              "date-picker", "date-picker#", "time-picker", "time-picker#",
              "color-well", "color-well#", "progress", "progress#", "spinner", "spinner#", "status-text", "status-text#", "image", "image#", "file-button", "file-button#",

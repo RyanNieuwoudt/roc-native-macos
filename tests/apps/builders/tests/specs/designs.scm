@@ -35,8 +35,8 @@
                          (image star.square.fill :label "Follows the switch"))
                        (drop-zone :outline while-dragging
                          (text "No files yet"))))))
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (check-box "Strong" :value 0)
                               (static-text :value "Proportional")
                               (static-text :value "Rounded")
@@ -49,9 +49,8 @@
                               (static-text :value "Follows the switch")
                               (static-text :value "Saved 11 times")
                               (text-field :value "Serif name")
-                              (scroll-area :enabled #f
-                                (text-area "Rounded notes" :value "" :enabled #f :focused #t)
-                                (scroll-bar :value 0 :enabled #f))
+                              (scroll-area
+                                (text-area "Rounded notes" :value "" :enabled #f :focused #t))
                               (image "Warning")
                               (image "Follows the switch")
                               (static-text :value "No files yet"))))

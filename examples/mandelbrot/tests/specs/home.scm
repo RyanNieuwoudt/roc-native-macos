@@ -7,8 +7,8 @@
     (expect-announcement 1 "Drawn in 3 passes and 0 ms of work")
     (expect-announcements 1)
     (expect-workers :limit 2 :running 0 :queued 0 :answered 7 :lost 0)
-    (expect-accessibility (window "Mandelbrot" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "Mandelbrot" :focused #t
+                            (scroll-area
                               (image "Mandelbrot set")
                               (button "Zoom In")
                               (button "Zoom Out")

@@ -2,8 +2,8 @@
   (steps
     (focus (button "New Contact…"))
     (click (button "New Contact…"))
-    (expect-accessibility (window "New Contact" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "New Contact"
+                            (scroll-area
                               (text-field "Name" :value "")
                               (button "Cancel")
                               (button "Add")

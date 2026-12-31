@@ -5,8 +5,8 @@
     (expect-split (split 1) :collapsed expanded)
     (expect-visible (within (split 1) (text "Library")))
     (expect-accessible (split 1) :role split-group :label "Split view")
-    (expect-accessibility (window "builders" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders" :focused #t
+                            (scroll-area
                               (static-text :value "Gallery")
                               (static-text :value "Controls, typography, colors, and shortcuts")
                               (radio-group "Gallery section"
@@ -41,8 +41,8 @@
     (toggle (checkbox "Details"))
     (expect-absent (within (split 1) (text "Details")))
     (expect-split (split 1) :primary 180)
-    (expect-accessibility (window "builders" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders" :focused #t
+                            (scroll-area
                               (static-text :value "Gallery")
                               (static-text :value "Controls, typography, colors, and shortcuts")
                               (radio-group "Gallery section"
@@ -81,8 +81,8 @@
     (expect-split (split 2) :primary 80)
     (click (button "Hide preview"))
     (expect-split (split 2) :collapsed first)
-    (expect-accessibility (window "builders" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders" :focused #t
+                            (scroll-area
                               (static-text :value "Gallery")
                               (static-text :value "Controls, typography, colors, and shortcuts")
                               (radio-group "Gallery section"

@@ -8,8 +8,8 @@
     (click (button "Decrease"))
     (expect-text (status-text "Count") "2")
     (expect-text (text :label "Count") "2")
-    (expect-accessibility (window _ :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window _ :focused #t
+                            (scroll-area
                               (static-text :value "Counter")
                               (static-text "Count" :value "2")
                               (button "Decrease" :help "Decrease count")

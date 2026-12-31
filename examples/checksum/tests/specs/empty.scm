@@ -7,8 +7,8 @@
     (expect-visible (text "No files"))
     (expect-accessible (file-button "Choose Files…") :role button :label "Choose Files…")
     (expect-tab-order (file-button "Check Signature…") (button "Choose Folder…") (file-button "Choose Files…") (text-field "Expected SHA-256") (checkbox "Only problems") (button "Clear"))
-    (expect-accessibility (window _ :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window _
+                            (scroll-area
                               (static-text :value "Checksum")
                               (button "Check Signature…")
                               (button "Choose Folder…")
@@ -18,7 +18,7 @@
                               (static-text :value "Expected")
                               (text-field "Expected SHA-256" :value "" :focused #t)
                               (check-box "Only problems" :value 0)
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (static-text :value "No files to show. Choose files or a folder to see their SHA-256 digests."))
                               (static-text :value "No files")
                               (button "Clear")

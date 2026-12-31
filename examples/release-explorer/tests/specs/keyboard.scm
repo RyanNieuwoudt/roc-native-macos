@@ -2,8 +2,8 @@
 (test "keyboard"
   (steps
     (expect-tab-order (combo-box "Repository") (secure-field "GitHub token") (button "Load"))
-    (expect-accessibility (window _ :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window _
+                            (scroll-area
                               (static-text :value "Release Explorer")
                               (static-text :value "GitHub")
                               (static-text :value "Repository")
@@ -11,9 +11,9 @@
                               (text-field "GitHub token")
                               (button "Load")
                               (static-text :value "Enter an owner and repository, then press Return.")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (static-text :value "Releases will appear here."))
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (static-text :value "Choose a release to read its notes and see the available files.")))))
     (focus (combo-box "Repository"))
     (fill (combo-box "Repository") "tools/editor")
@@ -28,8 +28,8 @@
     (focus (button "v1"))
     (press " " :heard false)
     (expect-visible (text "Original notes."))
-    (expect-accessibility (window _ :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window _
+                            (scroll-area
                               (static-text :value "Release Explorer")
                               (static-text :value "GitHub")
                               (static-text :value "Repository")
@@ -37,13 +37,13 @@
                               (text-field "GitHub token")
                               (button "Load")
                               (static-text :value "tools/editor  ·  2 releases")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (button "v2")
                                 (static-text :value "Undated")
                                 (button "v1" :focused #t)
                                 (static-text :value "Undated")
                                 (static-text :value "Selected"))
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (static-text :value "v1")
                                 (static-text :value "Stable")
                                 (static-text :value "Undated")
