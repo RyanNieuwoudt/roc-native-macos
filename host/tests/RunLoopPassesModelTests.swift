@@ -18,6 +18,7 @@ enum RunLoopPassesModelTests {
         Case("RunLoopPassesModelTests.sliderDragInput") { try sliderDragInput() },
         Case("RunLoopPassesModelTests.followingNativeDispatch") { try followingNativeDispatch() },
         Case("RunLoopPassesModelTests.inputWaits") { try inputWaits() },
+        Case("RunLoopPassesModelTests.withoutObservingHarness") { try withoutObservingHarness() },
     ]
 
     private static let unit: Int64 = 50_000
@@ -768,5 +769,49 @@ enum RunLoopPassesModelTests {
         try check(rows.map(\.id).sorted() == Array(1...65), "Pending inputs did not close exactly once")
         try check(rows.allSatisfy { $0.osTimeMs == nil && $0.turn == nil && $0.sync == nil && $0.painted == nil },
                   "Zero event time or missing milestones were recorded as times")
+    }
+
+    private static func withoutObservingHarness() throws {
+        var now: Int64 = 0
+        var cpu: Int64 = 0
+        var passes: [(start: Int64, end: Int64, cpu: Int64)] = []
+        var waits: [ObserveRunLoop.InputWait] = []
+        let watch = MainThreadWatch()
+        let loop = ObserveRunLoop(
+            origin: origin, watch: watch, readCPU: { cpu },
+            writePass: { pass, end, _, _ in passes.append((pass.start, end, pass.cpu)) },
+            writeWait: { wait, _ in waits.append(wait) },
+            writeInput: { _, _ in })
+
+        // Open a real pass and input wait, then enter harness-only work that burns 1.5s of CPU.
+        now = 10_000_000; cpu = 1_000_000
+        loop.activity(.afterWaiting, at: now)
+        now = 12_000_000; cpu = 2_000_000
+        loop.withoutObservingHarness(at: { now }) {
+            // Nested exclusion and simulated AppKit callbacks inside screenshot capture.
+            now = 500_000_000; cpu = 480_000_000
+            loop.activity(.entry, at: now)
+            loop.withoutObservingHarness(at: { now }) {
+                now = 1_512_000_000; cpu = 1_480_000_000
+                // Watch should see nothing open while harness work runs.
+                let (ended, _) = watch.look(at: now, read: { .working })
+                try? check(ended.isEmpty, "Watch emitted a span during harness work")
+            }
+            loop.activity(.exit, at: now)
+        }
+        try check(waits.isEmpty, "Harness work was billed as an input wait: \(waits)")
+        try check(passes.count == 1 && passes[0].start == 10_000_000 && passes[0].end == 12_000_000,
+                  "Expected only the 2 ms pre-harness pass, saw \(passes)")
+
+        // Subsequent real app work is recorded normally again.
+        now = 1_520_000_000; cpu = 1_481_000_000
+        loop.activity(.afterWaiting, at: now)
+        now = 1_550_000_000; cpu = 1_500_000_000
+        loop.activity(.beforeWaiting, at: now)
+        try check(waits == [ObserveRunLoop.InputWait(start: 1_520_000_000, end: 1_550_000_000, cpu: 19_000_000)],
+                  "Post-harness input wait was wrong: \(waits)")
+        try check(passes.count == 2 && passes[1].start == 1_520_000_000 && passes[1].end == 1_550_000_000,
+                  "Post-harness pass was wrong: \(passes)")
+        loop.activity(.stop, at: 1_560_000_000)
     }
 }

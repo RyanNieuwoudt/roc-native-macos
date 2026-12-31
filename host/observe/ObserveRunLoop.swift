@@ -145,7 +145,7 @@ package final class ObserveRunLoop {
 
     func beginDispatch(_ event: NSEvent, at: Int64) -> Dispatch? {
         let previous = dispatch
-        guard !stopped else { return previous }
+        guard !stopped, !excludingHarness else { return previous }
         if previous?.runLoopID != runLoopID, pass?.dispatched == true { close(at) }
         openPass(at: at)
         pass?.dispatched = true
@@ -186,6 +186,27 @@ package final class ObserveRunLoop {
     private var seen: [ObjectIdentifier: SeenEvent] = [:]
     private var inputs: [Int64: Input] = [:]
     private(set) var stopped = false
+    private var harnessDepth = 0
+    private var excludingHarness: Bool { harnessDepth > 0 }
+
+    /// Run harness-only observation work (screenshots, recordings, tree dumps,
+    /// accessibility walks) without charging its duration or CPU to the app's
+    /// run-loop passes, input waits or main-thread watch.
+    package func withoutObservingHarness(at now: () -> Int64, _ body: () throws -> Void) rethrows {
+        guard !stopped else { return try body() }
+        if harnessDepth == 0 {
+            let at = now()
+            look(at: at, sleeps: true)
+            close(at)
+            watch.suspend()
+        }
+        harnessDepth += 1
+        defer {
+            harnessDepth -= 1
+            if harnessDepth == 0 { watch.resume() }
+        }
+        try body()
+    }
 
     init(origin: UInt64, watch: MainThreadWatch = MainThreadWatch(), readCPU: @escaping () -> Int64 = HostClock.threadCPU,
          writePass: @escaping (Pass, Int64, Int64, Bool) -> Void,
@@ -229,7 +250,7 @@ package final class ObserveRunLoop {
     }
 
     package func askingForEvent(now: () -> Int64, _ ask: () -> NSEvent?) -> NSEvent? {
-        guard !stopped else { return ask() }
+        guard !stopped, !excludingHarness else { return ask() }
         look(at: now())
         let outer = asking
         asking = true
@@ -250,7 +271,7 @@ package final class ObserveRunLoop {
     /// Input waited until now. A sleep in which an event can arrive ends the
     /// wait and starts no other.
     private func look(at: Int64, sleeps: Bool = false, mayWait: Bool = true) {
-        guard !stopped else { return }
+        guard !stopped, !excludingHarness else { return }
         let cpu = readCPU()
         if let waiting, at - waiting.start >= Self.shortestWait {
             writeWait(InputWait(start: waiting.start, end: at, cpu: cpu - waiting.cpu), mayWait)
@@ -262,6 +283,7 @@ package final class ObserveRunLoop {
 
     func activity(_ activity: Activity, at: Int64, mayWait: Bool = true) {
         guard !stopped else { return }
+        if excludingHarness, activity != .stop { return }
         switch activity {
         case .entry, .exit: break
         case .afterWaiting, .beforeTimers: if loopLooks { look(at: at) }
@@ -351,8 +373,9 @@ package final class ObserveRunLoop {
     }
 
     private func openPass(at: Int64) {
-        if !stopped, waiting == nil { waiting = (at, readCPU()) }
-        if !stopped, pass == nil { pass = Pass(start: at, cpu: readCPU()) }
+        guard !stopped, !excludingHarness else { return }
+        if waiting == nil { waiting = (at, readCPU()) }
+        if pass == nil { pass = Pass(start: at, cpu: readCPU()) }
     }
 
     /// Only the type, window id and clock values leave the main thread.

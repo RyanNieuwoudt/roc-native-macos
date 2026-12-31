@@ -1181,8 +1181,10 @@ extension Host {
             guard documentWindows.count == 1, let only = documentWindows.first else {
                 return .failed("expect-dump needs exactly one open window; use expect-tree with a window locator", nil)
             }
+            var lines: [String] = []
+            Observe.excludingHarness { lines = only.dumpWindow() }
             emit("@\(line.k) obs")
-            for l in only.dumpWindow() { emit("|" + l) }
+            for l in lines { emit("|" + l) }
         case "menu":
             if let failure = menuMirror.choose(path: f) { return .failed(failure, nil) }
         case "context-menu", "menu-button":
@@ -1232,29 +1234,30 @@ extension Host {
             let (parts, _) = Host.locator(f)
             let (node, miss) = locateOne(parts, as: "accessible element")
             guard let node else { return miss }
-            let fact: Result<String, AccessibilityProbe.Failure>
-            let owner = window(of: node)
-            if let item = statusItems[node] {
-                fact = AccessibilityProbe.element(item.place.button)
-            } else if let holder = owner?.popover(node)?.holder {
-                fact = AccessibilityProbe.element(holder)
-            } else if let owner, ToolbarDelegate.isCommand(node), let item = owner.toolbar.item(node) {
-                fact = AccessibilityProbe.toolbarItem(item, in: owner.window)
-            } else if let alert = WindowHost.accessibleAlert(node) {
-                fact = alert
-            } else if let owner, node.name == "ui-sheet" || parts.last?.kind == "window" {
-                fact = AccessibilityProbe.element(owner.window)
-            } else {
-                let control: NSView? = switch node.view {
-                case let list as ListBox: list.table
-                case let outline as OutlineBox: outline.table
-                case let tiles as TilesBox: tiles.collection
-                case _ where node.parent?.view is TilesBox: (node.parent?.view as? TilesBox)?.cellView(for: node)
-                case _ where node.name == "ui-outline-row": rowOutline(of: node).flatMap { $0.0.rowView(for: $0.1) }
-                default: node.controlAccessibilityView
+            var fact: Result<String, AccessibilityProbe.Failure> = .failure(.ignored)
+            Observe.excludingHarness {
+                let owner = window(of: node)
+                if let item = statusItems[node] {
+                    fact = AccessibilityProbe.element(item.place.button)
+                } else if let holder = owner?.popover(node)?.holder {
+                    fact = AccessibilityProbe.element(holder)
+                } else if let owner, ToolbarDelegate.isCommand(node), let item = owner.toolbar.item(node) {
+                    fact = AccessibilityProbe.toolbarItem(item, in: owner.window)
+                } else if let alert = WindowHost.accessibleAlert(node) {
+                    fact = alert
+                } else if let owner, node.name == "ui-sheet" || parts.last?.kind == "window" {
+                    fact = AccessibilityProbe.element(owner.window)
+                } else {
+                    let control: NSView? = switch node.view {
+                    case let list as ListBox: list.table
+                    case let outline as OutlineBox: outline.table
+                    case let tiles as TilesBox: tiles.collection
+                    case _ where node.parent?.view is TilesBox: (node.parent?.view as? TilesBox)?.cellView(for: node)
+                    case _ where node.name == "ui-outline-row": rowOutline(of: node).flatMap { $0.0.rowView(for: $0.1) }
+                    default: node.controlAccessibilityView
+                    }
+                    if let control { fact = AccessibilityProbe.element(control) }
                 }
-                guard let control else { return .failed("element is ignored by accessibility", nil) }
-                fact = AccessibilityProbe.element(control)
             }
             switch fact {
             case .success(let fact):
@@ -1266,7 +1269,8 @@ extension Host {
         case "accessibility":
             do {
                 let window = specWindow.drivenSheet?.content ?? specWindow
-                let tree = try AccessibilityProbe.window(window.window)
+                var tree: [String] = []
+                try Observe.excludingHarness { tree = try AccessibilityProbe.window(window.window) }
                 emit("@\(line.k) obs")
                 for row in tree { emit("|" + row) }
             } catch {
@@ -1278,13 +1282,15 @@ extension Host {
             let found = locate(parts)
             if let node = found.nodes.first, found.nodes.count == 1 {
                 guard let owner = window(of: node) else { return .failed("the named element has no window", nil) }
-                let out: [String]
-                if parts.last?.kind == "window" {
-                    out = owner.dumpWindow()
-                } else {
-                    var tree: [String] = []
-                    owner.tree(node, 0, &tree)
-                    out = tree
+                var out: [String] = []
+                Observe.excludingHarness {
+                    if parts.last?.kind == "window" {
+                        out = owner.dumpWindow()
+                    } else {
+                        var tree: [String] = []
+                        owner.tree(node, 0, &tree)
+                        out = tree
+                    }
                 }
                 emit("@\(line.k) obs")
                 for l in out { emit("|" + l) }

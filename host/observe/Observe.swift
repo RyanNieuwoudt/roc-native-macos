@@ -38,6 +38,13 @@ package final class Observe: Sendable {
         runLoop.install { [unowned self] in now() }
     }
 
+    /// Run harness-only observation work without charging it to the app's
+    /// run-loop passes, input waits or main-thread watch.
+    @MainActor package static func excludingHarness(_ body: () throws -> Void) rethrows {
+        guard let session = current, let runLoop = session.runLoop else { return try body() }
+        try runLoop.withoutObservingHarness(at: { session.now() }, body)
+    }
+
     @MainActor func makeRunLoop() -> ObserveRunLoop {
         let runLoop = ObserveRunLoop(origin: origin, watch: watch, writePass: { [unowned self] pass, end, runLoopID, mayWait in
             let row = ObserveRecord([ui, pass.start, nextID(), 0, end] + Array(repeating: 0, count: 15) +

@@ -1,6 +1,7 @@
 import AppKit
 import HostCore
 import HostDrawing
+import HostObserve
 import ImageIO
 
 /// A spec's picture of a window with its title bar, its sheet and its popovers, made
@@ -350,7 +351,11 @@ final class SpecRecording {
         let number = String(frames.count + 1)
         let name = "frame-" + String(repeating: "0", count: 4 - number.count) + number + ".png"
         let path = (scratch ?? directory) + "/" + name
-        if let frame = try autoreleasepool(invoking: { try Capture.record(window, width: width, after: previous, to: path) }) {
+        var frame: Capture.Frame?
+        try Observe.excludingHarness {
+            frame = try autoreleasepool(invoking: { try Capture.record(window, width: width, after: previous, to: path) })
+        }
+        if let frame {
             previous = frame
             frames.append((name, at))
         }
@@ -462,9 +467,12 @@ extension Host {
             return .failed("invalid screenshot name", nil)
         }
         do {
-            let (width, height) = try Capture.save(specWindow.window, active: line.fields.count == 1, to: directory, as: name)
+            var size = (0, 0)
+            try Observe.excludingHarness {
+                size = try Capture.save(specWindow.window, active: line.fields.count == 1, to: directory, as: name)
+            }
             emit("@\(line.k) obs")
-            emit("|screenshot \(width) \(height)")
+            emit("|screenshot \(size.0) \(size.1)")
             return .next
         } catch {
             return .failed(Capture.reason(error), nil)
@@ -478,7 +486,7 @@ extension Host {
             return
         }
         do {
-            _ = try Capture.save(specWindow.window, to: directory, as: "failure")
+            try Observe.excludingHarness { _ = try Capture.save(specWindow.window, to: directory, as: "failure") }
         } catch {
             say("warning: could not save failure screenshot: \(Capture.reason(error))")
         }
