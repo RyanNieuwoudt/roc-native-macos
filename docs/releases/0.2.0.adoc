@@ -1,0 +1,59 @@
+= roc-native-macos 0.2.0
+
+`roc-native-macos 0.2.0` targets [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) and pins `roc-signals 0.12.0-rc1`. It introduces a first-class Elm Architecture (TEA) frontend (`Tea` and `TeaUi`) as a peer to `Signals` (`Signals` and `SignalsUi`), sharing the same native AppKit host (`libhost.a`), visual vocabulary (`Look`), and platform services.
+
+Apps built with the platform run on Apple silicon and Intel Macs running macOS 15 or later, and cross-compile from macOS, Linux, or Windows with no Xcode, Swift, Zig, or Apple SDK required. Read the [manual](https://lukewilliamboswell.github.io/roc-native-macos/) and searchable [API reference](https://lukewilliamboswell.github.io/roc-native-macos/api/), download the [examples archive]({examples-url}) (9 complete apps with specs and fixtures), or reference the [platform bundle]({platform-url}) directly.
+
+== Install
+
+Install the `macos` app tool once, then create and run a project from any directory:
+
+[source,sh]
+----
+roc install macos {tool-url}
+roc run macos init my-app
+cd my-app
+roc run macos run
+----
+
+Use `roc run macos init --simple my-counter` for a single-module TEA starter. To reference the platform directly in an app header without the tool, use the [platform bundle]({platform-url}).
+
+== Highlights
+
+=== Peer TEA and Signals frontends over one native host
+
+* **TEA (`pf.Tea` and `pf.TeaUi`):** Build native macOS apps with an immutable `model`, pure `update`, declarative `Tea.View(msg)` trees, side-effect `Tea.Cmd(msg)` values (`Tea.send`, `Tea.latest`, `Tea.send_with_progress`, `Tea.latest_with_progress`, `Tea.cancel`, `Tea.exec`, `Tea.focus`, `Tea.blur`, `Tea.select_text`), and ongoing `Tea.Sub(msg)` subscriptions (`Tea.sub`, `Tea.guard_leave`).
+* **Signals-inside-TEA islands (`Tea.island`):** Start with TEA and embed live `Signals` subtrees anywhere in a TEA view using `Tea.island`, `Tea.island_store`, `Tea.island_from_program`, and `Tea.emit_to_tea`. Props and emitted messages use `Wire.Sendable` codecs automatically, and `StreamRemap` isolates island node, template, reference, and request IDs on the shared Protocol 28 stream.
+* **TEA diffing and runtime hardening:** Includes two-ended prefix/suffix keyed reconciliation with O(n log n) LIS minimal moves (`Tea.keyed`, including keyed `Tea.lazy` subtrees and loud failures on unsupported raw `Text`/`Empty`/`Fragment` nodes), O(1) subtree memoization (`Tea.lazy`), transparent sibling splicing (`Tea.fragment`), `NOTICE` (opcode 37) diagnostics for unmounted `Focus`/`Blur`/`SelectText`/`ApplyValue`/`FocusInPlace`/`ScrollIntoView`/`ScrollTo` targets, and the `UNLISTEN` host opcode (38) so removed listeners cleanly detach from AppKit views and pending event queues.
+* **Shared visual vocabulary (`pf.Look`) and parity checks:** All layout lengths, insets, alignments, colours, fonts, window options, menus, gestures, and drawing types live in `Look` and are re-exported identically by both `TeaUi` and `SignalsUi` (verified by `scripts/ui_gen.roc`). `Look.text_values` omits default attributes on `SignalsUi.text_s` to cut wire traffic on cloned rows.
+* **Frontend-agnostic services:** `Effect`, `App`, `Clock`, `Http`, `Storage`, `Files`, `Sqlite`, `Worker`, `Charts`, `Audio`, `Clipboard`, `Notifications`, `Print`, `Tcp`, `Cmd`, `Workspace`, `System`, `SystemFacts`, `Format`, `Grants`, `RowSet`, and `Wire` work uniformly from both TEA and Signals apps.
+
+=== Accessibility, specs, and observatory hardening
+
+* **Accessible labels on readouts and containers:** `Ui.text`, `Ui.status_text`, `Ui.editable_text`, `Ui.split`, `Ui.scroll`, and `Ui.drop_zone` accept an optional `label` for VoiceOver, and labeled readouts remain exposed even when empty. Fixed container `accessibilityLabel()` overrides (`Surface`, `Stack`, `Flow`, `Overlay`, `GridBox`) so explicit labels take precedence over `LocalMenu` contents.
+* **`focus_name` parity:** Added `focus_name` across `toggle_switch`, `aggregate_checkbox`, `stepper`, `level_indicator`, `color_well`, `date_picker`, `time_picker`, and `radio_group` in both `TeaUi` and `SignalsUi`.
+* **Richer, less brittle spec locators:** Added `(status-text ...)`, `(text :label "...")`, `(editable-text :label "...")`, `(split "...")`, `(scroll "...")`, `(drop-zone "...")`, `(text-field K)`, and `(text-area K)` locators; scoped `(within (disclosure "...") ...)` to the disclosure's expanded body; and allowed optional list locators on `move-column`, `press-column`, and `expect-sort`.
+* **Cleaner accessibility snapshots and harness isolation:** `AccessibilityProbe` omits `:enabled #f` noise on non-control `window` and `scroll-area` roles; `Spec.update` preserves `(window _ …)` wildcards on `--update`; and harness-only observations (`screenshot`, `dump`, `tree`, `accessible`, `accessibility`, `SpecRecording.sample`) are excluded from observatory run-loop and watch timing.
+* **Portability and Swift 6.4 fixes:** Made observatory checks portable across SQLite CLI and Python versions and ensured `MainThreadWatch` compiles cleanly with Swift 6.4.4.
+
+=== Examples and performance verification
+
+* **Examples updated for the new paradigm:** Eight examples (`counter`, `media-player`, `stopwatch`, `checksum`, `release-explorer`, `mandelbrot`, `design-system`, and `todos`) now use TEA; `todos` demonstrates a Signals `ordered_list` island embedded inside a TEA app (`TaskListIsland`); `contacts` showcases a full Signals application.
+* **TEA performance oracles:** Adds the `bench/tea` stress bench (`keyed`, `lazy`, `depth`, and `island` multi-size specs) and the `tests/star/tea/` `roc-star` suites (fuzz campaigns, 93-builder cost audit, and linear/constant scaling benchmarks).
+
+== Breaking changes from 0.1.0
+
+* **Split `Engine` and `Ui` into peer frontends:**
+  * `pf.Engine` is renamed to `pf.Signals`.
+  * `pf.Ui` is replaced by `pf.TeaUi` (for TEA apps) and `pf.SignalsUi` (for Signals apps), sharing value types through `pf.Look`.
+  * `main` now has type `App.Program(_)` (constructed by `Tea.program*` or `Signals.program*`).
+* **Dedicated service modules:** Platform requests and types previously re-exported from `Engine` moved to dedicated modules:
+  * `App`: `Program`, `Boot`, `ProgramProps`, `Zone`, `utc`, `boot_storage`, `boot_session`, `boot_env`, `boot_media`, `boot_url`, `environment`, `EnvironmentError`, `media_changes`, `mounts`.
+  * `Effect`: `Ask`, `Command`, `command`, `again`.
+  * `Clock`: `Milliseconds`, `timer`, `interval`.
+  * `Http`: `http`, `upload`, `Cache`, `Credentials`, `Method`, `HttpProps`, `UploadProps`, `UploadMethod`, `Response`, `HttpFailure`.
+  * `Storage`: `storage_get`, `storage_set`, `storage_remove`, `session_get`.
+  * `Files`: `File`, `Builder`, `FileError`, `ReadProps`, `Received`, `Digested`, `object_url`, `sha256`.
+* **Charts:** `Charts.view` is split into `Charts.tea_view` and `Charts.signals_view`.
+* **Accessibility trees:** `(expect-accessibility …)` omits `:enabled #f` on `window` and `scroll-area` roles; refresh recorded trees with `roc run macos test --update`.
+* **Wire protocol and engine pin:** Pins `roc-signals 0.12.0-rc1` and adds host command opcode `38` (`UNLISTEN`).
