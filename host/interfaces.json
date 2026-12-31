@@ -456,6 +456,10 @@
           "evidence": "malloc_size (man 3 malloc_size), in libSystem's libsystem_malloc"
         },
         {
+          "name": "_memcmp",
+          "evidence": "memcmp (ISO C 7.24.4.1; apple-oss-distributions/libplatform, src/string/generic/memcmp.c), in libSystem"
+        },
+        {
           "name": "_memcpy",
           "evidence": "memcpy (ISO C 7.24.2.1), which Roc-compiled code calls directly, in libSystem's libsystem_platform"
         },
@@ -1231,6 +1235,10 @@
           "evidence": "`static Swift.String._fromUTF8Repairing(Swift.UnsafeBufferPointer<Swift.UInt8>) -> (result: Swift.String, repairsMade: Swift.Bool)`, a declaration of the Swift standard library (swiftlang/swift, stdlib/public/core), named by Swift's ABI mangling (swiftlang/swift, docs/ABI/Mangling.rst)"
         },
         {
+          "name": "_$sSS18_uncheckedFromUTF8_18asciiPreScanResultSSSRys5UInt8VG_SbtFZ",
+          "evidence": "`String._uncheckedFromUTF8(_:asciiPreScanResult:)` (swiftlang/swift, swift-6.0-RELEASE, stdlib/public/core/StringCreate.swift:172-173), in libswiftCore"
+        },
+        {
           "name": "_$sSS18_uncheckedFromUTF8ySSSRys5UInt8VGFZ",
           "evidence": "`static Swift.String._uncheckedFromUTF8(Swift.UnsafeBufferPointer<Swift.UInt8>) -> Swift.String`, a declaration of the Swift standard library (swiftlang/swift, stdlib/public/core), named by Swift's ABI mangling (swiftlang/swift, docs/ABI/Mangling.rst)"
         },
@@ -1391,6 +1399,14 @@
           "evidence": "`Swift.String.subscript.getter : (Swift.Range<Swift.String.Index>) -> Swift.Substring`, a declaration of the Swift standard library (swiftlang/swift, stdlib/public/core), named by Swift's ABI mangling (swiftlang/swift, docs/ABI/Mangling.rst)"
         },
         {
+          "name": "_$sSWN",
+          "evidence": "Type metadata for `UnsafeRawBufferPointer` (swiftlang/swift, swift-6.0-RELEASE, stdlib/public/core/UnsafeRawBufferPointer.swift.gyb:98), in libswiftCore"
+        },
+        {
+          "name": "_$sSWs19_HasContiguousBytessWP",
+          "evidence": "Witness table for `UnsafeRawBufferPointer: _HasContiguousBytes` (swiftlang/swift, swift-6.0-RELEASE, stdlib/public/core/ContiguouslyStored.swift), in libswiftCore"
+        },
+        {
           "name": "_$sSY8rawValue03RawB0QzvgTj",
           "evidence": "`dispatch thunk of Swift.RawRepresentable.rawValue.getter : A.RawValue` (swiftlang/swift, swift-6.2-RELEASE, stdlib/public/core/CompilerProtocols.swift; Swift ABI mangling, docs/ABI/Mangling.rst), used by the capture recorder in host/observe/ and host/core/ObserveSettings.swift"
         },
@@ -1441,6 +1457,10 @@
         {
           "name": "_$sSbN",
           "evidence": "`type metadata for Swift.Bool`, a declaration of the Swift standard library (swiftlang/swift, stdlib/public/core), named by Swift's ABI mangling (swiftlang/swift, docs/ABI/Mangling.rst)"
+        },
+        {
+          "name": "_$sSbySbSgSScfC",
+          "evidence": "`Bool.init(_:)` from String (swiftlang/swift, swift-6.0-RELEASE, stdlib/public/core/Bool.swift:210), in libswiftCore"
         },
         {
           "name": "_$sSd11descriptionSSvg",
@@ -1637,6 +1657,10 @@
         {
           "name": "_$ss10SetAlgebraP7isEmptySbvgTq",
           "evidence": "`method descriptor for Swift.SetAlgebra.isEmpty.getter : Swift.Bool` (swiftlang/swift, swift-6.2-RELEASE, stdlib/public/core/SetAlgebra.swift; Swift ABI mangling, docs/ABI/Mangling.rst). The compiled WindowHost references this symbol while updating NSWindow.StyleMask."
+        },
+        {
+          "name": "_$ss10SetAlgebraP8containsySb7ElementQzFTj",
+          "evidence": "Dispatch thunk for `SetAlgebra.contains(_:)` (swiftlang/swift, swift-6.0-RELEASE, stdlib/public/core/SetAlgebra.swift:91), in libswiftCore"
         },
         {
           "name": "_$ss10SetAlgebraP8containsySb7ElementQzFTq",
@@ -1873,6 +1897,10 @@
         {
           "name": "_$ss15ContiguousArrayV15reserveCapacityyySiFyXl_Ts5",
           "evidence": "`generic pre-specialization <Swift.AnyObject> of Swift.ContiguousArray.reserveCapacity(Swift.Int) -> ()`, Swift standard library (swiftlang/swift, swift-6.2-RELEASE, stdlib/public/core/ContiguousArray.swift, docs/ABI/Mangling.rst), for chunk and loss tracking in host/observe/ObserveDetail.swift."
+        },
+        {
+          "name": "_$ss15ContiguousArrayV28_allocateBufferUninitialized15minimumCapacitys01_abD0VyxGSi_tFZ",
+          "evidence": "`ContiguousArray._allocateBufferUninitialized(minimumCapacity:)` (swiftlang/swift, swift-6.0-RELEASE, stdlib/public/core/ContiguousArray.swift:582), in libswiftCore"
         },
         {
           "name": "_$ss15ContiguousArrayV36_reserveCapacityAssumingUniqueBuffer8oldCountySi_tFyXl_Ts5",
@@ -2285,6 +2313,18 @@
         {
           "name": "_$ss7UnicodeO15GeneralCategoryOSQsWP",
           "evidence": "Swift.Unicode.GeneralCategory Equatable witness table for menu key validation (https://developer.apple.com/documentation/swift/unicode/generalcategory; nm -u on Menus.o and nm -m on the linked host test runner identify libswiftCore)."
+        },
+        {
+          "name": "_$ss7UnicodeO4UTF8O13ForwardParserV14_invalidLengths5UInt8VyF",
+          "evidence": "`Unicode.UTF8.ForwardParser._invalidLength()` (swiftlang/swift, swift-6.0-RELEASE, stdlib/public/core/UTF8.swift:226), in libswiftCore"
+        },
+        {
+          "name": "_$ss7UnicodeO4UTF8O13ForwardParserVN",
+          "evidence": "Type metadata for `Unicode.UTF8.ForwardParser` (swiftlang/swift, swift-6.0-RELEASE, stdlib/public/core/UTF8.swift:165), in libswiftCore"
+        },
+        {
+          "name": "_$ss7UnicodeO4UTF8O13ForwardParserVs10_UTFParsersMc",
+          "evidence": "Conformance descriptor for `Unicode.UTF8.ForwardParser: _UTFParser` (swiftlang/swift, swift-6.0-RELEASE, stdlib/public/core/UTF8.swift:263), in libswiftCore"
         },
         {
           "name": "_$ss7UnicodeO4UTF8ON",
@@ -3059,6 +3099,10 @@
           "evidence": "`dispatch thunk of Swift.Actor.unownedExecutor.getter` (swiftlang/swift, stdlib/public/Concurrency/Actor.swift)"
         },
         {
+          "name": "_$sScC12continuation8functionScCyxq_GSccyxq_G_SStcfC",
+          "evidence": "`CheckedContinuation.init(continuation:function:)` (swiftlang/swift, swift-6.0-RELEASE, stdlib/public/Concurrency/CheckedContinuation.swift:144), in libswift_Concurrency"
+        },
+        {
           "name": "_$sScC6resume9returningyxn_tF",
           "evidence": "`Swift.CheckedContinuation.resume(returning: __owned A) -> ()` (swiftlang/swift, stdlib/public/Concurrency/CheckedContinuation.swift)"
         },
@@ -3211,6 +3255,18 @@
           "evidence": "Base descriptor for the requirements of `Clock`. The timer handler uses `any Clock<Duration>`. See swiftlang/swift, swift-6.2-RELEASE, stdlib/public/Concurrency/Clock.swift:34-36 and Concurrency/CMakeLists.txt:158."
         },
         {
+          "name": "_swift_continuation_await",
+          "evidence": "`swift_continuation_await` (swiftlang/swift, swift-6.0-RELEASE, include/swift/Runtime/Concurrency.h, SWIFT_EXPORT_FROM(swift_Concurrency))"
+        },
+        {
+          "name": "_swift_continuation_init",
+          "evidence": "`swift_continuation_init` (swiftlang/swift, swift-6.0-RELEASE, include/swift/Runtime/Concurrency.h, SWIFT_EXPORT_FROM(swift_Concurrency))"
+        },
+        {
+          "name": "_swift_task_addCancellationHandler",
+          "evidence": "`swift_task_addCancellationHandler` (swiftlang/swift, swift-6.0-RELEASE, include/swift/Runtime/Concurrency.h, SWIFT_EXPORT_FROM(swift_Concurrency))"
+        },
+        {
           "name": "_swift_task_alloc",
           "evidence": "`swift_task_alloc` (swiftlang/swift, include/swift/Runtime/Concurrency.h, SWIFT_EXPORT_FROM(swift_Concurrency), stdlib/public/Concurrency/TaskAlloc.cpp)"
         },
@@ -3229,6 +3285,10 @@
         {
           "name": "_swift_task_isCurrentExecutor",
           "evidence": "`swift_task_isCurrentExecutor` (swiftlang/swift, include/swift/Runtime/Concurrency.h, SWIFT_EXPORT_FROM(swift_Concurrency))"
+        },
+        {
+          "name": "_swift_task_removeCancellationHandler",
+          "evidence": "`swift_task_removeCancellationHandler` (swiftlang/swift, swift-6.0-RELEASE, include/swift/Runtime/Concurrency.h, SWIFT_EXPORT_FROM(swift_Concurrency))"
         },
         {
           "name": "_swift_task_reportUnexpectedExecutor",
