@@ -73,7 +73,7 @@ final class ContextMenuKind: ElementHandler, ElementKind {
         } else if view.menu === old.menu {
             view.menu = nil
         }
-        if old.madeGroup {
+        if old.madeGroup, (view.accessibilityLabel() ?? "").isEmpty {
             view.setAccessibilityElement(false)
             view.setAccessibilityRole(old.role)
         }

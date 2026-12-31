@@ -351,6 +351,22 @@ enum LocalMenuModelTests {
                 try check(outer.menu != nil, "The outer menu left with the inner one.")
             }
         },
+        Case("LocalMenuModelTests.explicitAccessibilityLabelWinsOverMenuContents") {
+            try AlertTests.withHost { host in
+                var batch: [UInt8] = [0] + element(0, content: "ui-vstack")
+                batch += AlertTests.elem("ui-text", wrapper(0) + 5, in: wrapper(0) + 1)
+                batch += AlertTests.text("Song", wrapper(0) + 6, in: wrapper(0) + 5)
+                host.apply(batch)
+                let stack = try require(host.node(wrapper(0) + 1).view, "Missing the stack.")
+                try check(stack.accessibilityLabel() == "Song", "Without an explicit label, fallback reads child text.")
+                stack.setAccessibilityLabel("Track row")
+                try check(stack.accessibilityLabel() == "Track row",
+                          "An explicit accessibilityLabel must not be shadowed by LocalMenu contents.")
+                stack.setAccessibilityLabel(nil)
+                try check(stack.accessibilityLabel() == "Song",
+                          "Clearing the explicit label should fall back to LocalMenu contents.")
+            }
+        },
         Case("LocalMenuModelTests.closedMenuIsAskedAboutBeforeTheChoiceTest") {
             try withRun { run in
                 try run.open(0)

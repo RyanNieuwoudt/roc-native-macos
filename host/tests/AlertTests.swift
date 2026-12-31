@@ -156,7 +156,7 @@ enum AlertTests {
                 let click = ["2", "alert", "Delete?", "button", "Go Back"]
                 let alertFact = try WindowHost.accessibleAlert(host.node(10))?.get()
                 let buttonFact = try WindowHost.accessibleAlert(host.node(14))?.get()
-                try check(alertFact == #"(window "alert" :enabled #f)"# && buttonFact == #"(button "Go Back")"#,
+                try check(alertFact == #"(window "alert")"# && buttonFact == #"(button "Go Back")"#,
                           "The detached AppKit alert did not expose its native accessibility role and button name.")
                 for locator in [["1", "alert", "Delete?"], click] {
                     guard case .next = host.perform(.init(k: 2, verb: "accessible", fields: locator)) else {

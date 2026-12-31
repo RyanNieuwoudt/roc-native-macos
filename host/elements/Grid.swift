@@ -16,7 +16,10 @@ final class GridBox: NSView {
         clipsToBounds = false
     }
 
-    override func accessibilityLabel() -> String? { (menu as? LocalMenu)?.contents?() ?? super.accessibilityLabel() }
+    override func accessibilityLabel() -> String? {
+        if let label = super.accessibilityLabel(), !label.isEmpty { return label }
+        return (menu as? LocalMenu)?.contents?()
+    }
 
     required init?(coder: NSCoder) { fatal("GridBox is not archived") }
 }

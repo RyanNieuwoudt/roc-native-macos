@@ -271,7 +271,7 @@ accessibility label, or the title element's value or title, in that order.
 Use `(window _ …)` to accept the app title in both a bare process and a bundle
 and compare the rest of the accessibility tree.
 A node can hold `:value` (a number or quoted text, or what a slider's `spoken` says), `:help` (quoted text),
-`:enabled #f`, `:selected #t` or `:focused #t`, followed by child nodes.
+`:enabled #f` (on controls and scroll bars; non-control `window` and `scroll-area` roles omit it), `:selected #t` or `:focused #t`, followed by child nodes.
 A role without the `AX` prefix is lowercased as written. A missing role
 is `unknown`.
 
@@ -316,20 +316,22 @@ or use position where `K` is supported.
 | `(status-bar)` | a mounted status bar. Use `(within (status-bar) (text "12 of 204"))` to find a child.
 | `(link), (link K), (link "Licence")` | the only or K-th link, or a link with that title
 | `(checkbox "Done")` | the checkbox with that title
-| `(disclosure), (disclosure K), (disclosure "Bands")` | the only or K-th disclosure triangle, or a triangle with that label
+| `(disclosure), (disclosure K), (disclosure "Bands")` | the only or K-th disclosure triangle, or a triangle with that label. Inside `within`, scopes to the disclosure's expanded body
 | `(group-box), (group-box K), (group-box "Equalizer")` | the only or K-th group box, or a group box with that title
-| `(text "Ready")` | the innermost element showing exactly that text: a text, a button's title, a text field's value
-| `(text-field), (text-field "Search")` | the only text field or the one with that accessibility label
+| `(text "Ready")`, `(text :label "Count")` | the innermost element showing exactly that text (a text, a button's title, a text field's value), or a `Ui.text` / `Ui.status_text` with that accessibility label. Both accept a trailing position `K`
+| `(status-text [K]), (status-text "Count")` | the only or K-th `Ui.status_text`, or one with that accessibility label
+| `(text-field [K]), (text-field "Search")` | the only or K-th text field, or the one with that accessibility label
 | `(secure-field), (secure-field "Password"), (secure-field K)` | every secure field, one with that label, or the K-th
 | `(search-field), (search-field "Search contacts"), (search-field K)` | every search field, one with that label, or the K-th
-| `(editable-text "Buy milk"), (editable-text "Buy milk" K)` | the label with that committed value, or its K-th match. During an edit, locate the label by the value supplied by the app
+| `(editable-text "Buy milk")`, `(editable-text :label "Task")` | the label with that committed value or accessibility label (either accepts a trailing position `K`). During an edit, locate by committed value or by `:label`
 | `(token-field), (token-field "Tags"), (token-field K)` | the only token field, one with that label, or the K-th
 | `(combo-box), (combo-box "City"), (combo-box K)` | every editable combo box, one with that label, or the K-th
-| `(text-area), (text-area "Notes")` | the only text area or the one with that accessibility label
+| `(text-area [K]), (text-area "Notes")` | the only or K-th text area, or the one with that accessibility label
 | `(outline "Files"), (outline [K])` | the outline with that accessibility label, or the only or K-th outline
 | `(outline-row "Project"), (outline-row 3)` | the visible tree entry containing that text, or the third entry counting from 1 in the scoped outline. Collapsed descendants do not count
 | `(list-row "Ada"), (list-row 3)` | the list row holding an element whose text is exactly that (built to be searched, if the list has not shown it yet), or the k-th row from 1 of the one list
-| `(scroll [K]), (split K)` | the only or K-th scroll area, or the K-th split
+| `(scroll [K]), (scroll "Editor")` | the only or K-th scroll area, or the scroll area with that accessible label
+| `(split [K]), (split "Workspace")` | the only or K-th split, or the split with that accessible label
 | `(hover-target 3)` | the k-th element, from 1 in tree order, that listens for hover
 | `(switch [K]), (switch "Wi-Fi")` | the only or K-th switch, or the switch with that accessible label
 | `(radio-group [K]), (radio-group "Method")` | the only or K-th radio group, or the group with that label
@@ -345,7 +347,7 @@ or use position where `K` is supported.
 | `(spinner [K]), (spinner "Fetch")` | the only or K-th spinner, or the spinner with that label, including an idle spinner
 | `(image), (image K), (image "label")` | the only or K-th SF Symbol, asset image or picture of a file, or any of them with that accessible label
 | `(file-button), (file-button K), (file-button "title")` | the only or K-th file button, or a file button with that title
-| `(drop-zone [K])` | the only or K-th drop zone
+| `(drop-zone [K]), (drop-zone "Audio")` | the only or K-th drop zone, or the drop zone with that accessible label
 | `(tiles [K]), (tiles "Samples")` | the only or K-th tile grid, or the grid with that accessible label
 | `(tile "Elm"), (tile 3)` | a held tile containing that text, or the K-th tile from one. Use `(within (tiles "Samples") (tile 3))` to choose a grid
 | `(list [K]), (list "Contacts")` | the only or K-th list, or the list with that label
@@ -494,8 +496,8 @@ Check the question with the alert locator and each answer by its title.
 | `(set-date LOC (date 2028 2 29))` | edits the enabled date picker, clamping a valid date to the current range before sending the change
 | `(set-time LOC (time 9 15))` | edits the enabled time picker at its configured precision. A fourth item supplies seconds, as in `(time 9 15 20)`
 | `(pick LOC "ff9500")` | sends a colour change to the enabled colour well LOC finds without opening the colour panel. Use exactly six ASCII hex digits in either case.
-| `(press-column "KEY")` | presses that column's header on the one list with columns in the active window or sheet. The step fails if two lists have columns, and names them. A sortable header requests ascending order first and the opposite direction on a repeated press. An unsortable header leaves the order unchanged.
-| `(move-column "KEY" INDEX)` | moves the named column to a zero-based displayed index, as a header drag does. The active window or sheet must have one list with columns, and it must be reorderable.
+| `(press-column [LOCATOR] "KEY")` | presses that column's header on the located list, or on the one list with columns in the active window or sheet. Without a locator, the step fails if two lists have columns, and names them. A sortable header requests ascending order first and the opposite direction on a repeated press. An unsortable header leaves the order unchanged.
+| `(move-column [LOCATOR] "KEY" INDEX)` | moves the named column to a zero-based displayed index, as a header drag does. Without a locator, the active window or sheet must have one list with columns, and it must be reorderable.
 | `(drag (surface "label") X0 Y0 X1 Y1), (drag (surface "label") X0 Y0 X1 Y1 MOVES)` | presses the main button on a drawing surface, moves along a line in one movement or in MOVES, and lets go. The places are whole points from the surface's top left corner, and the last can be outside it. A drag that ends where it began is a click. The step fails if something covers the surface where the press is
 | `(wheel (surface "label") X Y DX DY)` | scrolls with two fingers on a trackpad, with the pointer at `X`, `Y`. A positive `DX` takes the picture to the right, and a positive `DY` takes it down. With `:lines` it is a wheel with notches, and with `:flick` it is what follows when the fingers of the scroll before it have left the trackpad
 | `(pinch (surface "label") X Y PERCENT)` | pinches at that place. 200 makes the picture twice as large
@@ -605,7 +607,7 @@ AppKit shows a few things only on a screen, and the picture has these instead:
 | `(expect-split LOC :collapsed first)` | the first pane is hidden. Use `second` for the second pane or `expanded` for both panes visible.
 | `(expect-checked LOC STATE)` | `true` or `false` for a checkbox, switch or disclosure. An aggregate checkbox can also show `mixed`
 | `(expect-disabled LOC true)` | the control is disabled (`false`: enabled)
-| `(expect-sort "KEY" ascending)` | checks the native arrow of the one list with columns by column key and direction. Use `descending` for the reverse order and `(expect-sort "")` for no arrow.
+| `(expect-sort [LOCATOR] "KEY" ascending)` | checks the native arrow of the located list, or of the one list with columns, by column key and direction. Use `descending` for the reverse order and `(expect-sort [LOCATOR] "")` for no arrow.
 | `(expect-expanded LOC true)` | the outline row is open in AppKit. Use `false` for a closed branch or a leaf
 | `(expect-selected LOC true)` | AppKit has selected the row or tile (`false` checks that it is unselected)
 | `(expect-text-range LOC START END)` | the focused editor's selection begins and ends at these Unicode scalar offsets

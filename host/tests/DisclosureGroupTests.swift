@@ -155,6 +155,60 @@ enum DisclosureGroupTests {
             try check(label.superview == nil && item.children.isEmpty,
                       "Replacing the child with an empty branch should remove its view and its place.")
         },
+        Case("DisclosureGroupTests.withinDisclosureScopesToExpandedBody") {
+            let host = HostSplitTests.makeHost()
+            defer { host.stop() }
+            // Mirror Ui.disclosure: ui-vstack([ui-hstack([ui-disclosure, ui-text]), body])
+            let batch: [UInt8] = [
+                [0],
+                AlertTests.elem("ui-vstack", 1, in: 0),
+                // First disclosure ("Layer 1"), expanded with a "Layer kind" dropdown
+                AlertTests.elem("ui-vstack", 10, in: 1),
+                AlertTests.elem("ui-hstack", 11, in: 10),
+                AlertTests.elem("ui-disclosure", 12, in: 11),
+                AlertTests.attr("label", "Layer 1", at: 12),
+                AlertTests.attr("checked", "true", at: 12),
+                AlertTests.elem("ui-text", 13, in: 11),
+                AlertTests.text("Layer 1", 14, in: 13),
+                AlertTests.elem("ui-dropdown", 15, in: 10),
+                AlertTests.attr("label", "Layer kind", at: 15),
+                // Second disclosure ("Layer 2"), expanded with a "Layer kind" dropdown and nested disclosure
+                AlertTests.elem("ui-vstack", 20, in: 1),
+                AlertTests.elem("ui-hstack", 21, in: 20),
+                AlertTests.elem("ui-disclosure", 22, in: 21),
+                AlertTests.attr("label", "Layer 2", at: 22),
+                AlertTests.attr("checked", "true", at: 22),
+                AlertTests.elem("ui-text", 23, in: 21),
+                AlertTests.text("Layer 2", 24, in: 23),
+                AlertTests.elem("ui-dropdown", 25, in: 20),
+                AlertTests.attr("label", "Layer kind", at: 25),
+                AlertTests.elem("ui-vstack", 26, in: 20),
+                AlertTests.elem("ui-hstack", 27, in: 26),
+                AlertTests.elem("ui-disclosure", 28, in: 27),
+                AlertTests.attr("label", "Inner", at: 28),
+                AlertTests.attr("checked", "false", at: 28),
+                AlertTests.elem("ui-text", 29, in: 27),
+                AlertTests.text("Inner", 30, in: 29),
+            ].flatMap { $0 }
+            host.apply(batch)
+
+            let kind1 = host.locate([LocPart(kind: "disclosure", text: "Layer 1"), LocPart(kind: "dropdown", text: "Layer kind")])
+            try check(kind1.nodes.count == 1 && kind1.nodes[0] === host.node(15),
+                      "within (disclosure \"Layer 1\") should find Layer 1's dropdown.")
+            let kind2 = host.locate([LocPart(kind: "disclosure", text: "Layer 2"), LocPart(kind: "dropdown", text: "Layer kind")])
+            try check(kind2.nodes.count == 1 && kind2.nodes[0] === host.node(25),
+                      "within (disclosure \"Layer 2\") should find Layer 2's dropdown.")
+            // Header row is excluded so a disclosure does not match itself or its title inside its own scope.
+            let selfMatch = host.locate([LocPart(kind: "disclosure", text: "Layer 2"), LocPart(kind: "disclosure#", text: "1")])
+            try check(selfMatch.nodes.count == 1 && selfMatch.nodes[0] === host.node(28),
+                      "within (disclosure \"Layer 2\") (disclosure 1) should find the nested disclosure, not itself.")
+            let headerTitle = host.locate([LocPart(kind: "disclosure", text: "Layer 1"), LocPart(kind: "text", text: "Layer 1")])
+            try check(headerTitle.nodes.isEmpty,
+                      "within (disclosure ...) should exclude the disclosure's own header row.")
+            let collapsed = host.locate([LocPart(kind: "disclosure", text: "Inner"), LocPart(kind: "text", text: "Inner")])
+            try check(collapsed.nodes.isEmpty,
+                      "A collapsed disclosure has an empty body scope.")
+        },
     ]
 
     /// The pixels that a triangle covers.

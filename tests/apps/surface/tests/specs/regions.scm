@@ -21,8 +21,8 @@
                        (text "560 by 160 points")
                        (checkbox "Next week" :checked #f)
                        (shortcut)))))
-    (expect-accessibility (window "surface" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "surface" :focused #t
+                            (scroll-area
                               (radio-group "Surface mode"
                                 (radio-button "Scope" :value 0)
                                 (radio-button "Echo" :value 0)
@@ -39,8 +39,8 @@
                               (check-box "Next week" :value 0))))
     (toggle (checkbox "Next week"))
     (expect-accessible (surface "Library visits") :role group :label "Library visits" :help "150 visits in total")
-    (expect-accessibility (window "surface" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "surface" :focused #t
+                            (scroll-area
                               (radio-group "Surface mode"
                                 (radio-button "Scope" :value 0)
                                 (radio-button "Echo" :value 0)

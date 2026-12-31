@@ -2,8 +2,8 @@
   (setup (local-storage "gallery-page" "menu-button"))
   (steps
     (expect-accessible (menu-button "Draft Options") :role menu-button :label "Draft Options" :enabled true)
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (text-field "Draft" :value "Example" :focused #t)
                               (menu-button "Draft Options")
                               (button "Clear Draft"))))

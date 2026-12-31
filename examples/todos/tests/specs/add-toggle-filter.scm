@@ -22,8 +22,8 @@
     (toggle (checkbox "Read a chapter"))
     (expect-visible (text "3 of 5 left"))
     (expect-disabled (button "Clear Completed") false)
-    (expect-accessibility (window _ :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window _
+                            (scroll-area
                               (static-text :value "To-Do")
                               (text-field "New to-do" :value "" :focused #t)
                               (button "Add")
@@ -32,7 +32,7 @@
                                 (radio-button "Active" :value 0)
                                 (radio-button "Done" :value 0))
                               (check-box "Mark all as done" :value 2)
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "To-dos" :rows 5
                                   (unknown :enabled #f
                                     (check-box "Buy milk" :value 1)

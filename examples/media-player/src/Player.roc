@@ -351,7 +351,7 @@ Player := [].{
 			Ui.hstack(
 				{ spacing: 8 },
 				[
-					Ui.text(Player.times(player), { weight: Medium, digits: Monospaced, width: Fixed(110) }),
+					Ui.text(Player.times(player), { label: "Playback time", weight: Medium, digits: Monospaced, width: Fixed(110) }),
 					# tag::position-slider[]
 					# The range is the length of the song. A drag that began in one song
 					# must not seek in the next, so the slider says which one it is about.

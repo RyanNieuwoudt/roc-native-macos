@@ -4,8 +4,8 @@
   (setup
     (local-storage "gallery-page" "usual-props"))
   (steps
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (check-box "Send every prop" :value 0)
                               (static-text :value "Large when sent")
                               (group "Samples" :enabled #f
@@ -31,8 +31,8 @@
     (toggle (checkbox "Send every prop"))
     ; The page did send the props.
     (expect-tree (text "Large when sent") (text "Large when sent" :font-size 24))
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (check-box "Send every prop" :value 1 :focused #t)
                               (static-text :value "Large when sent")
                               (group "Samples" :enabled #f
@@ -57,8 +57,8 @@
                                 (static-text :value "Samples")))))
     (toggle (checkbox "Send every prop"))
     (expect-tree (text "Large when sent") (text "Large when sent"))
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (check-box "Send every prop" :value 0 :focused #t)
                               (static-text :value "Large when sent")
                               (group "Samples" :enabled #f

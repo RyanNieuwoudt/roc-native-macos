@@ -10,8 +10,8 @@
     (fill (text-field "Expected SHA-256") "db63d1790f91ee7b4a53c5ddbe554d5338f089c478f8a0a4432c0d2e03d9e55c")
     (await-work)
     (expect-tab-order (file-button "Check Signature…") (button "Choose Folder…") (file-button "Choose Files…") (text-field "Expected SHA-256") (checkbox "Only problems") (list "Results") (button "Copy SHA-256 of Guide.txt") (button "Clear") (button "Save Report…"))
-    (expect-accessibility (window _ :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window _
+                            (scroll-area
                               (static-text :value "Checksum")
                               (button "Check Signature…")
                               (button "Choose Folder…")
@@ -21,7 +21,7 @@
                               (static-text :value "Expected")
                               (text-field "Expected SHA-256" :value "db63d1790f91ee7b4a53c5ddbe554d5338f089c478f8a0a4432c0d2e03d9e55c" :focused #t)
                               (check-box "Only problems" :value 0)
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "Results" :rows 1
                                   (unknown :enabled #f
                                     (static-text :value "Guide.txt")

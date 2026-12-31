@@ -13,8 +13,8 @@
     (expect-accessible (slider "Volume") :role slider :label "Volume")
     (expect-audio-status :state "Stopped" :position 0 :track 1 :ended 0)
     (frame)
-    (expect-accessibility (window _ :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window _
+                            (scroll-area
                               (static-text :value "Music")
                               (static-text :value "Polymorphic Defunctionalization Through Lambda Set Specialization")
                               (button "Add lyrics…")
@@ -23,7 +23,7 @@
                               (static-text :value "Presets")
                               (static-text :value "Simple visuals")
                               (static-text :value "Using Orb Garden")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "Presets" :rows 16
                                   (unknown :enabled #f
                                     (static-text :value "Scope"))
@@ -51,7 +51,7 @@
                               (button "New")
                               (button "Duplicate")
                               (button "Edit")
-                              (static-text :value "0:00 / 2:59")
+                              (static-text "Playback time" :value "0:00 / 2:59")
                               (slider "Position" :value "0 seconds"
                                 (value-indicator :value 0 :enabled #f))
                               (button "Previous" :help "Play previous track")

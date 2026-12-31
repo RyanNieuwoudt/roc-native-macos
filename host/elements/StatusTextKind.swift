@@ -22,7 +22,7 @@ final class StatusTextKind: ElementHandler, ElementKind {
 
     func isPaintOnly(_ attr: String) -> Bool {
         switch attr {
-        case "color", "announcement": return true
+        case "color", "announcement", "label": return true
         default: return false
         }
     }

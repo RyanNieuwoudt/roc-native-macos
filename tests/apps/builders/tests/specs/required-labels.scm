@@ -9,8 +9,8 @@
     (fill (text-field "Edit Second sample") "Updated sample")
     (expect-absent (text-field "Edit Second sample"))
     (expect-accessible (text-field "Edit Updated sample") :role text-field :label "Edit Updated sample" :value "Updated sample")
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (group "Account" :enabled #f
                                 (text-field "Display name" :value "Ada")
                                 (static-text :value "Account"))
@@ -20,7 +20,7 @@
                               (button "Restore name")
                               (button "Direction marks")
                               (button "Zero-width space")
-                              (scroll-area :enabled #f
+                              (scroll-area
                                 (table "Sample people" :rows 2
                                   (unknown :enabled #f
                                     (text-field "Edit First sample" :value "First sample"))

@@ -929,20 +929,41 @@ extension Host {
                 return .failed("Edit > Select All is dimmed, because the focus is not in a list with multiple selection", nil)
             }
             list.requestSelectAll()
-        case "move-column", "press-column", "list-sort":
-            let scope = specScope
-            let observesSort = line.verb == "list-sort"
-            if !observesSort, let blocked = blockedInteraction(at: scope) { return blocked }
-            let boxes = lists(in: scope).compactMap { $0 as? ListBox }
-            let withColumns = boxes.enumerated().filter { $0.element.hasColumns }
-            guard withColumns.count == 1, let box = withColumns.first?.element else {
-                let step = observesSort ? "(expect-sort)" : "(\(line.verb))"
-                guard !withColumns.isEmpty else { return .failed("\(step) needs a list with columns, and the window has none", nil) }
-                let names = withColumns.map { index, box in
-                    let label = box.table.accessibilityLabel() ?? ""
-                    return "(list \(label.isEmpty ? "\(index + 1)" : SpecSteps.quote(label)))"
+        case "move-column", "move-column-at", "press-column", "press-column-at", "list-sort", "list-sort-at":
+            let located = line.verb.hasSuffix("-at")
+            let base = located ? String(line.verb.dropLast(3)) : line.verb
+            let observesSort = base == "list-sort"
+            let box: ListBox
+            let args: [String]
+            if located {
+                let (parts, rest) = Host.locator(f)
+                let (node, miss) = locateOne(parts, as: "list")
+                guard let node else { return miss }
+                if !observesSort, let blocked = blockedInteraction(at: node) { return blocked }
+                guard let found = node.view as? ListBox else {
+                    return .failed("\(Host.describe(parts)) is not a list", nil)
                 }
-                return .failed("\(step) needs one list with columns, and the window has \(names.joined(separator: " and "))", nil)
+                guard found.hasColumns else {
+                    return .failed("\(Host.describe(parts)) has no columns", nil)
+                }
+                box = found
+                args = rest
+            } else {
+                let scope = specScope
+                if !observesSort, let blocked = blockedInteraction(at: scope) { return blocked }
+                let boxes = lists(in: scope).compactMap { $0 as? ListBox }
+                let withColumns = boxes.enumerated().filter { $0.element.hasColumns }
+                guard withColumns.count == 1, let only = withColumns.first?.element else {
+                    let step = observesSort ? "(expect-sort)" : "(\(base))"
+                    guard !withColumns.isEmpty else { return .failed("\(step) needs a list with columns, and the window has none", nil) }
+                    let names = withColumns.map { index, box in
+                        let label = box.table.accessibilityLabel() ?? ""
+                        return "(list \(label.isEmpty ? "\(index + 1)" : SpecSteps.quote(label)))"
+                    }
+                    return .failed("\(step) needs one list with columns, and the window has \(names.joined(separator: " and "))", nil)
+                }
+                box = only
+                args = f
             }
             if observesSort {
                 emit("@\(line.k) obs")
@@ -950,19 +971,19 @@ extension Host {
                 emit("|\(SpecSteps.escape(sort))")
                 return .next
             }
-            if line.verb == "press-column" {
-                guard f.count == 1 else { return .failed("press-column needs a column key", nil) }
-                let index = box.columnIndex(for: f[0])
-                guard index >= 0 else { return .failed("the list has no column \(Host.quote(f[0]))", nil) }
+            if base == "press-column" {
+                guard args.count == 1 else { return .failed("press-column needs a column key", nil) }
+                let index = box.columnIndex(for: args[0])
+                guard index >= 0 else { return .failed("the list has no column \(Host.quote(args[0]))", nil) }
                 box.pressColumn(at: index)
                 return .next
             }
             guard box.table.allowsColumnReordering else { return .failed("the list has fixed column order", nil) }
-            guard f.count == 2, let to = Int(f[1]), (0..<box.table.numberOfColumns).contains(to) else {
+            guard args.count == 2, let to = Int(args[1]), (0..<box.table.numberOfColumns).contains(to) else {
                 return .failed("the column destination must be from 0 to \(box.table.numberOfColumns - 1)", nil)
             }
-            let from = box.columnIndex(for: f[0])
-            guard from >= 0 else { return .failed("the list has no column \(Host.quote(f[0]))", nil) }
+            let from = box.columnIndex(for: args[0])
+            guard from >= 0 else { return .failed("the list has no column \(Host.quote(args[0]))", nil) }
             if from != to { box.table.moveColumn(from, toColumn: to) }
         case "hover":
             let (n, miss) = one("hover target", observationOnly: false)
@@ -1181,8 +1202,10 @@ extension Host {
             guard documentWindows.count == 1, let only = documentWindows.first else {
                 return .failed("expect-dump needs exactly one open window; use expect-tree with a window locator", nil)
             }
+            var lines: [String] = []
+            Observe.excludingHarness { lines = only.dumpWindow() }
             emit("@\(line.k) obs")
-            for l in only.dumpWindow() { emit("|" + l) }
+            for l in lines { emit("|" + l) }
         case "menu":
             if let failure = menuMirror.choose(path: f) { return .failed(failure, nil) }
         case "context-menu", "menu-button":
@@ -1232,29 +1255,30 @@ extension Host {
             let (parts, _) = Host.locator(f)
             let (node, miss) = locateOne(parts, as: "accessible element")
             guard let node else { return miss }
-            let fact: Result<String, AccessibilityProbe.Failure>
-            let owner = window(of: node)
-            if let item = statusItems[node] {
-                fact = AccessibilityProbe.element(item.place.button)
-            } else if let holder = owner?.popover(node)?.holder {
-                fact = AccessibilityProbe.element(holder)
-            } else if let owner, ToolbarDelegate.isCommand(node), let item = owner.toolbar.item(node) {
-                fact = AccessibilityProbe.toolbarItem(item, in: owner.window)
-            } else if let alert = WindowHost.accessibleAlert(node) {
-                fact = alert
-            } else if let owner, node.name == "ui-sheet" || parts.last?.kind == "window" {
-                fact = AccessibilityProbe.element(owner.window)
-            } else {
-                let control: NSView? = switch node.view {
-                case let list as ListBox: list.table
-                case let outline as OutlineBox: outline.table
-                case let tiles as TilesBox: tiles.collection
-                case _ where node.parent?.view is TilesBox: (node.parent?.view as? TilesBox)?.cellView(for: node)
-                case _ where node.name == "ui-outline-row": rowOutline(of: node).flatMap { $0.0.rowView(for: $0.1) }
-                default: node.controlAccessibilityView
+            var fact: Result<String, AccessibilityProbe.Failure> = .failure(.ignored)
+            Observe.excludingHarness {
+                let owner = window(of: node)
+                if let item = statusItems[node] {
+                    fact = AccessibilityProbe.element(item.place.button)
+                } else if let holder = owner?.popover(node)?.holder {
+                    fact = AccessibilityProbe.element(holder)
+                } else if let owner, ToolbarDelegate.isCommand(node), let item = owner.toolbar.item(node) {
+                    fact = AccessibilityProbe.toolbarItem(item, in: owner.window)
+                } else if let alert = WindowHost.accessibleAlert(node) {
+                    fact = alert
+                } else if let owner, node.name == "ui-sheet" || parts.last?.kind == "window" {
+                    fact = AccessibilityProbe.element(owner.window)
+                } else {
+                    let control: NSView? = switch node.view {
+                    case let list as ListBox: list.table
+                    case let outline as OutlineBox: outline.table
+                    case let tiles as TilesBox: tiles.collection
+                    case _ where node.parent?.view is TilesBox: (node.parent?.view as? TilesBox)?.cellView(for: node)
+                    case _ where node.name == "ui-outline-row": rowOutline(of: node).flatMap { $0.0.rowView(for: $0.1) }
+                    default: node.controlAccessibilityView
+                    }
+                    if let control { fact = AccessibilityProbe.element(control) }
                 }
-                guard let control else { return .failed("element is ignored by accessibility", nil) }
-                fact = AccessibilityProbe.element(control)
             }
             switch fact {
             case .success(let fact):
@@ -1266,7 +1290,8 @@ extension Host {
         case "accessibility":
             do {
                 let window = specWindow.drivenSheet?.content ?? specWindow
-                let tree = try AccessibilityProbe.window(window.window)
+                var tree: [String] = []
+                try Observe.excludingHarness { tree = try AccessibilityProbe.window(window.window) }
                 emit("@\(line.k) obs")
                 for row in tree { emit("|" + row) }
             } catch {
@@ -1278,13 +1303,15 @@ extension Host {
             let found = locate(parts)
             if let node = found.nodes.first, found.nodes.count == 1 {
                 guard let owner = window(of: node) else { return .failed("the named element has no window", nil) }
-                let out: [String]
-                if parts.last?.kind == "window" {
-                    out = owner.dumpWindow()
-                } else {
-                    var tree: [String] = []
-                    owner.tree(node, 0, &tree)
-                    out = tree
+                var out: [String] = []
+                Observe.excludingHarness {
+                    if parts.last?.kind == "window" {
+                        out = owner.dumpWindow()
+                    } else {
+                        var tree: [String] = []
+                        owner.tree(node, 0, &tree)
+                        out = tree
+                    }
                 }
                 emit("@\(line.k) obs")
                 for l in out { emit("|" + l) }
@@ -1479,7 +1506,7 @@ extension Host {
     private static let inputVerbs: Set<String> = [
         "click", "context-menu", "menu-button", "toolbar-menu", "menu", "dismiss", "fill", "edit", "add-token", "remove-token", "move-token",
         "type", "select-text", "compose", "commit", "clear", "submit", "toggle", "select", "select-all", "activate", "expand", "collapse",
-        "deselect", "move-column", "press-column", "hover", "choose", "focus", "press", "drop", "files", "folder", "move", "sweep", "scroll",
+        "deselect", "move-column", "move-column-at", "press-column", "press-column-at", "hover", "choose", "focus", "press", "drop", "files", "folder", "move", "sweep", "scroll",
         "drag-divider", "drag-row", "drag-out", "increment", "decrement", "set-date", "set-time", "slide", "pick", "choose-at", "drop-at", "files-at", "stop-drop", "scroll-at",
         "close-window", "window-size", "drag", "wheel", "pinch", "hover-at",
     ]
@@ -1490,7 +1517,8 @@ extension Host {
         let (parts, path) = Host.locator(f)
         if asContext, let row = parts.last, row.kind == "list-row#" {
             let scope = locate(Host.allButLast(parts))
-            let boxes = scope.nodes.count == 1 ? lists(in: scope.nodes[0]).compactMap { $0 as? ListBox } : []
+            let target = scope.nodes.count == 1 ? scope.nodes[0].locatorScope : nil
+            let boxes = target.map { lists(in: $0.root, excluding: $0.excluding).compactMap { $0 as? ListBox } } ?? []
             guard boxes.count == 1, let number = Int(row.text), (1...max(1, boxes[0].rowCount)).contains(number) else {
                 return .failed("\(Host.describe(parts)) is not a row of exactly one list", nil)
             }
@@ -1894,6 +1922,11 @@ extension Host {
                 shown.append("(\(p.kind) \(Host.quote(p.text)))")
                 continue
             }
+            if p.kind == "text-label" || p.kind == "editable-text-label" {
+                let base = String(p.kind.dropLast("-label".count))
+                shown.append("(\(base) :label \(Host.quote(p.text)))")
+                continue
+            }
             shown.append(p.kind.hasSuffix("#") ? "(\(p.kind.dropLast()) \(p.text))" : p.text.isEmpty ? "(\(p.kind))" : "(\(p.kind) \(Host.quote(p.text)))")
         }
         guard var inner = shown.last else { return "nothing" }
@@ -1906,6 +1939,7 @@ extension Host {
     /// thing the part before it found.
     func locate(_ parts: [LocPart]) -> Located {
         var scope = root
+        var excluded: Node? = nil
         var result = Located(nodes: [root], candidates: [], want: "")
         for (i, part) in parts.enumerated() {
             if part.kind == "nth#" {
@@ -1913,25 +1947,28 @@ extension Host {
                 guard let k = Int(part.text), k >= 1, k <= result.nodes.count else { return Located(nodes: [], candidates: result.candidates, want: part.text) }
                 result = Located(nodes: [result.nodes[k - 1]], candidates: [], want: part.text)
                 if i < parts.count - 1 {
-                    let found = result.nodes[0]
-                    scope = found.popoverLocatorScope
+                    let next = result.nodes[0].locatorScope
+                    scope = next.root
+                    excluded = next.excluding
                 }
                 continue
             }
             if i < parts.count - 1, parts[i + 1].kind == "nth#" {
-                result = locate(part.kind, part.text, in: scope)
+                result = locate(part.kind, part.text, in: scope, excluding: excluded)
                 continue
             }
-            result = locate(part.kind, part.text, in: scope)
+            result = locate(part.kind, part.text, in: scope, excluding: excluded)
             if i < parts.count - 1 {
                 guard result.nodes.count == 1 else { return result }
-                scope = result.nodes[0].popoverLocatorScope
+                let next = result.nodes[0].locatorScope
+                scope = next.root
+                excluded = next.excluding
             }
         }
         return result
     }
 
-    func locate(_ kind: String, _ text: String, in scope: Node) -> Located {
+    func locate(_ kind: String, _ text: String, in scope: Node, excluding: Node? = nil) -> Located {
         var nodes: [Node] = []
         var candidates: [String] = []
         func note(_ s: String) { if !s.isEmpty, candidates.count < 200, !candidates.contains(s) { candidates.append(s) } }
@@ -1954,19 +1991,19 @@ extension Host {
                 if kind == "sheet-only" || text == label { nodes.append(entry.node) }
             }
         case "alert":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name == "ui-alert" else { return }
                 if n.alertMessage == text { nodes.append(n) } else { note(n.alertMessage) }
             }
         case "editable-text":
-            materializeRows(in: lists(in: scope)) { n in
+            materializeRows(in: lists(in: scope, excluding: excluding)) { n in
                 guard n.name == "ui-editable-text" else { return false }
                 let value = n.attrs["value"] ?? ""
                 if value.utf8.elementsEqual(text.utf8) { return true }
                 note(value)
                 return false
             }
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name == "ui-editable-text" else { return }
                 let value = n.attrs["value"] ?? ""
                 if value.utf8.elementsEqual(text.utf8) { nodes.append(n) } else { note(value) }
@@ -1978,26 +2015,46 @@ extension Host {
                 if name == text { nodes.append(item.node) } else { note(name) }
             }
         case "toolbar-item":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard ToolbarDelegate.isCommand(n), let toolbar = window(of: n)?.toolbar,
                       toolbar.isShown, let item = toolbar.item(n) else { return }
                 if item.label == text { nodes.append(n) } else { note(item.label) }
             }
         case "toolbar-search":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 if n.name == ToolbarDelegate.searchName, window(of: n)?.toolbar.isShown == true { nodes.append(n) }
             }
         case "button", "checkbox", "menu-button":
             let name = "ui-\(kind)"
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name == name || (scope.name == "ui-alert" && n.name == "ui-alert-button" && kind == "button") else { return }
                 let title = kind == "button" ? n.textContent : n.attrs["title"] ?? ""
                 if title == text { nodes.append(n) } else { note(title) }
             }
+        case "editable-text-label":
+            materializeRows(in: lists(in: scope, excluding: excluding)) { n in
+                guard n.name == "ui-editable-text" else { return false }
+                let label = Host.controlLabel(n.attrs["label"]) ?? ""
+                if label == text { return true }
+                note(label)
+                return false
+            }
+            walkSpecTree(scope, excluding: excluding) { n in
+                guard n.name == "ui-editable-text" else { return }
+                let label = Host.controlLabel(n.attrs["label"]) ?? ""
+                if label == text { nodes.append(n) } else { note(label) }
+            }
+        case "text-label":
+            walkSpecTree(scope, excluding: excluding) { n in
+                guard n.name == "ui-text" || n.name == "ui-status-text", !waitsForSight(n),
+                      !isMultiWindow || window(of: n) != nil else { return }
+                let label = Host.controlLabel(n.attrs["label"]) ?? ""
+                if label == text { nodes.append(n) } else { note(label) }
+            }
         case "text":
             // The title of a button says little about a text that is missing.
             var titles: [String] = []
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name != nil, n.name != "ui-secure-field", n.lazy == nil, !waitsForSight(n),
                       !isMultiWindow || window(of: n) != nil else { return }
                 let t = n.name == "ui-text-field" ? (n.view as? NSTextField)?.stringValue ?? "" : specTextContent(n)
@@ -2007,7 +2064,7 @@ extension Host {
             }
             if candidates.isEmpty { titles.forEach(note) }
         case "outline", "outline#", "tiles", "tiles#":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 let view: NSView? = kind.hasPrefix("tiles") ? (n.view as? TilesBox)?.collection : (n.view as? OutlineBox)?.table
                 guard let view else { return }
                 let label = view.accessibilityLabel() ?? ""
@@ -2018,7 +2075,7 @@ extension Host {
                 else { nodes = [] }
             }
         case "outline-row#", "tile#":
-            let boxes = lists(in: scope).filter { kind == "tile#" ? $0 is TilesBox : $0 is OutlineBox }
+            let boxes = lists(in: scope, excluding: excluding).filter { kind == "tile#" ? $0 is TilesBox : $0 is OutlineBox }
             if boxes.count == 1, let k = Int(text), k >= 1, let row = boxes[0].rowModel.node(at: k - 1) {
                 materialize(row)
                 nodes.append(row)
@@ -2031,14 +2088,14 @@ extension Host {
                 default: box is ListBox
                 }
             }
-            materializeRows(in: lists(in: scope).filter(matchesKind)) {
+            materializeRows(in: lists(in: scope, excluding: excluding).filter(matchesKind)) {
                 guard $0.name != nil, $0.name != "ui-sheet" else { return false }
                 let shown = specTextContent($0)
                 if shown == text { return true }
                 if !$0.children.contains(where: { $0.name != nil }) { note(shown) }
                 return false
             }
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard let box = n.parent?.view as? RowContainer, matchesKind(box), n.name != nil else { return }
                 var matches = false
                 walkSpecTree(n) { child in
@@ -2053,22 +2110,22 @@ extension Host {
                 }
             }
         case "list-row#":
-            let boxes = lists(in: scope).compactMap { $0 as? ListBox }
+            let boxes = lists(in: scope, excluding: excluding).compactMap { $0 as? ListBox }
             if boxes.count == 1, let k = Int(text), k >= 1, let row = boxes[0].rowModel.node(at: k - 1) {
                 materialize(row)
                 nodes.append(row)
             }
-        case "text-field", "text-area", "dropdown", "dropdown#", "segmented", "segmented#", "slider", "slider#",
+        case "text-field", "text-field#", "text-area", "text-area#", "dropdown", "dropdown#", "segmented", "segmented#", "slider", "slider#",
              "switch", "switch#", "radio-group", "radio-group#", "stepper", "stepper#", "level", "level#",
              "date-picker", "date-picker#", "time-picker", "time-picker#",
-             "color-well", "color-well#", "progress", "progress#", "spinner", "spinner#", "image", "image#", "file-button", "file-button#",
+             "color-well", "color-well#", "progress", "progress#", "spinner", "spinner#", "status-text", "status-text#", "image", "image#", "file-button", "file-button#",
              "drop-zone", "drop-zone#", "list", "list#", "scroll", "scroll#", "link", "link#",
-             "disclosure", "disclosure#", "group-box", "group-box#", "split#", "popover", "popover#",
+             "disclosure", "disclosure#", "group-box", "group-box#", "split", "split#", "popover", "popover#",
              "secure-field", "secure-field#", "search-field", "search-field#", "combo-box", "combo-box#", "token-field", "token-field#":
             let indexed = kind.hasSuffix("#")
             let control = indexed ? String(kind.dropLast()) : kind
             let name = "ui-\(control)"
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard n.name == name || (control == "image" && n.view is Picture)
                     || (control == "list" && n.view is ListBox) else { return }
                 if control == "popover", window(of: n)?.popover(n)?.holder == nil { return }
@@ -2092,13 +2149,13 @@ extension Host {
                 }
             }
         case "surface":
-            walkSpecTree(scope) { n in
+            walkSpecTree(scope, excluding: excluding) { n in
                 guard let s = n.view as? DrawingSurface else { return }
                 if s.label == text { nodes.append(n) } else { note(s.label) }
             }
         case "hover-target#":
             var targets: [Node] = []
-            walkSpecTree(scope) { if $0.listeners["hover"] != nil { targets.append($0) } }
+            walkSpecTree(scope, excluding: excluding) { if $0.listeners["hover"] != nil { targets.append($0) } }
             if let k = Int(text), k >= 1, k <= targets.count { nodes.append(targets[k - 1]) }
         default:
             fatal("spec input: unknown locator \(kind); this host and the macos.roc tool are from different releases")
@@ -2133,10 +2190,10 @@ extension Host {
         return true
     }
 
-    func walkSpecTree(_ node: Node, _ visit: (Node) -> Void) {
-        guard isInSpecTree(node) else { return }
+    func walkSpecTree(_ node: Node, excluding: Node? = nil, _ visit: (Node) -> Void) {
+        guard node !== excluding, isInSpecTree(node) else { return }
         visit(node)
-        for child in node.children { walkSpecTree(child, visit) }
+        for child in node.children { walkSpecTree(child, excluding: excluding, visit) }
     }
 
     private func specTextContent(_ node: Node) -> String {
@@ -2190,10 +2247,10 @@ extension Host {
         guard parts.count == 1 || scope.nodes.count == 1 else {
             return (nil, 0, .failed("found \(scope.nodes.count) of \(Host.describe(Host.allButLast(parts))); a step acts on exactly one", scope))
         }
-        let target = parts.count == 1 ? specScope : scope.nodes[0]
-        if let blocked = blockedInteraction(at: target) { return (nil, 0, blocked) }
+        let target = parts.count == 1 ? (root: specScope, excluding: nil) : scope.nodes[0].locatorScope
+        if let blocked = blockedInteraction(at: target.root) { return (nil, 0, blocked) }
         let tiles = last.kind == "tile#"
-        let boxes = lists(in: target).filter { tiles ? $0 is TilesBox : $0 is ListBox }
+        let boxes = lists(in: target.root, excluding: target.excluding).filter { tiles ? $0 is TilesBox : $0 is ListBox }
         guard boxes.count == 1, let box = boxes.first else {
             return (nil, 0, .failed("found \(boxes.count) \(tiles ? "tiles grids" : "lists"); (\(tiles ? "tile" : "list-row") K) needs exactly one", nil))
         }
@@ -2298,10 +2355,10 @@ extension Host {
     }
 
     /// The lists at or under `scope`.
-    func lists(in scope: Node) -> [RowContainer] {
+    func lists(in scope: Node, excluding: Node? = nil) -> [RowContainer] {
         var found: [RowContainer] = []
         func search(_ n: Node) {
-            guard isInSpecTree(n) else { return }
+            guard n !== excluding, isInSpecTree(n) else { return }
             if let box = n.view as? RowContainer { found.append(box); return }
             for child in n.children { search(child) }
         }
@@ -2340,10 +2397,19 @@ extension Host {
 
 
 extension Node {
-    /// A popover scope contains its presented controls, beside its anchor.
-    fileprivate var popoverLocatorScope: Node {
-        guard name == "ui-popover" else { return self }
-        return popoverContent ?? Node(.comment)
+    /// A popover scope contains its presented controls, beside its anchor;
+    /// a disclosure scope contains its expanded body, excluding its header row.
+    fileprivate var locatorScope: (root: Node, excluding: Node?) {
+        if name == "ui-popover" {
+            return (popoverContent ?? Node(.comment), nil)
+        }
+        if name == "ui-disclosure",
+           let row = parent, row.name == "ui-hstack",
+           let group = row.parent, group.name == "ui-vstack",
+           group.children.first === row {
+            return (group, row)
+        }
+        return (self, nil)
     }
 }
 

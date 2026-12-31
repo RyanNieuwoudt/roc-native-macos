@@ -17,7 +17,7 @@ final class EditableTextKind: ElementHandler, ElementKind {
 
     func isPaintOnly(_ attr: String) -> Bool {
         switch attr {
-        case "color", "background", "tint", "substitutions": return true
+        case "color", "background", "tint", "substitutions", "label": return true
         default: return false
         }
     }

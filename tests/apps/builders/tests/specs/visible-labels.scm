@@ -30,13 +30,12 @@
                        (button "Rename")
                        (button "Blank")
                        (shortcut)))))
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (text-field "Internal" :value "hidden" :focused #t)
                               (text-field "Name" :value "Ada" :help "Extra help")
-                              (scroll-area :help "Notes help" :enabled #f
-                                (text-area "Notes" :value "Draft" :help "Notes help" :enabled #f)
-                                (scroll-bar :value 0 :enabled #f))
+                              (scroll-area :help "Notes help"
+                                (text-area "Notes" :value "Draft" :help "Notes help" :enabled #f))
                               (text-field "Password")
                               (progress-indicator "Export" :value 0.6666666666666666 :enabled #f)
                               (slider "Volume" :value 4
@@ -52,13 +51,12 @@
     (expect-absent (text-field "Name"))
     (expect-visible (text "  Display name  "))
     (expect-accessible (text-field "  Display name  ") :label "  Display name  " :value "Ada" :help "Updated help")
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (text-field "Internal" :value "hidden")
                               (text-field "  Display name  " :value "Ada" :help "Updated help" :focused #t)
-                              (scroll-area :help "Notes help" :enabled #f
-                                (text-area "Notes" :value "Draft" :help "Notes help" :enabled #f)
-                                (scroll-bar :value 0 :enabled #f))
+                              (scroll-area :help "Notes help"
+                                (text-area "Notes" :value "Draft" :help "Notes help" :enabled #f))
                               (text-field "Password")
                               (progress-indicator "Export" :value 0.6666666666666666 :enabled #f)
                               (slider "Volume" :value 4
@@ -68,13 +66,12 @@
     (click (button "Blank"))
     (expect-absent (text "  Display name  "))
     (expect-absent (text-field "  Display name  "))
-    (expect-accessibility (window "builders" :enabled #f
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders"
+                            (scroll-area
                               (text-field "Internal" :value "hidden")
                               (text-field :value "Ada" :focused #t)
-                              (scroll-area :help "Notes help" :enabled #f
-                                (text-area "Notes" :value "Draft" :help "Notes help" :enabled #f)
-                                (scroll-bar :value 0 :enabled #f))
+                              (scroll-area :help "Notes help"
+                                (text-area "Notes" :value "Draft" :help "Notes help" :enabled #f))
                               (text-field "Password")
                               (progress-indicator "Export" :value 0.6666666666666666 :enabled #f)
                               (slider "Volume" :value 4

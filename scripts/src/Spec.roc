@@ -76,7 +76,7 @@ Spec := [].{
 	## parts then B's: B is looked for inside the one thing A finds.
 	Loc : List({ kind : Str, target : LocatorTarget })
 
-	LocatorTarget : [Only, Nth(U64), Named(Str), NamedNth(Str, U64)]
+	LocatorTarget : [Only, Nth(U64), Named(Str), NamedNth(Str, U64), Labeled(Str), LabeledNth(Str, U64)]
 
 	## A view tree a spec expects, written back as canonical text
 	## (`render`), and where it is written.
@@ -286,8 +286,8 @@ Spec := [].{
 		Activate(Loc),
 		Disclose(Loc, [Expand, Collapse]),
 		Deselect,
-		MoveColumn(Str, I64),
-		PressColumn(Str),
+		MoveColumn(Loc, Str, I64),
+		PressColumn(Loc, Str),
 		Hover(Loc),
 		HoverAt(Loc, List(I64)),
 		Choose(Loc, Str),
@@ -384,7 +384,7 @@ Spec := [].{
 		ExpectChecked(Loc, Str),
 		ExpectSelected(Loc, Bool),
 		ExpectExpanded(Loc, Bool),
-		ExpectSort([Unsorted, Sorted(Str, Str)]),
+		ExpectSort(Loc, [Unsorted, Sorted(Str, Str)]),
 		ExpectSplit(Loc, [Primary(I64), Collapsed(Str)]),
 		ExpectDisabled(Loc, Bool),
 		ExpectFocused(Loc),
@@ -1201,7 +1201,7 @@ Spec := [].{
 					}
 				}
 				(ExpectAccessibility({ pos, tree }), Ok(lines)) if !accessibility_current(tree, lines) => {
-					dump = dump_literal(lines, pos.column - 1).to_utf8()
+					dump = dump_literal(preserve_window_wildcard(lines, tree), pos.column - 1).to_utf8()
 					match read_form_bounded(dump, 3, max_accessibility_depth + 3) {
 						Ok({ expr, start: from, end: to }) if accessibility_expected(expr).is_ok() =>
 							match expr {
@@ -1440,7 +1440,7 @@ Spec := [].{
 
 	## The locator kinds.
 	locator_names : List(Str)
-	locator_names = ["button", "menu-button", "status-item", "toolbar-item", "toolbar-search", "link", "checkbox", "disclosure", "group-box", "text", "editable-text", "text-field", "secure-field", "search-field", "combo-box", "token-field", "text-area", "list-row", "outline-row", "tile", "hover-target", "split", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "image", "file-button", "drop-zone", "list", "outline", "tiles", "scroll", "surface", "alert", "sheet", "window", "status-bar", "popover", "color-well", "date-picker", "time-picker", "within"]
+	locator_names = ["button", "menu-button", "status-item", "toolbar-item", "toolbar-search", "link", "checkbox", "disclosure", "group-box", "text", "status-text", "editable-text", "text-field", "secure-field", "search-field", "combo-box", "token-field", "text-area", "list-row", "outline-row", "tile", "hover-target", "split", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "image", "file-button", "drop-zone", "list", "outline", "tiles", "scroll", "surface", "alert", "sheet", "window", "status-bar", "popover", "color-well", "date-picker", "time-picker", "within"]
 }
 
 # ------------------------------------------------------------------ reader
@@ -2226,10 +2226,12 @@ step_form = |form, number, source_bytes| {
 		("activate", _) => return usage("(activate LOCATOR)")
 		("deselect", []) => Deselect
 		("deselect", _) => return usage("(deselect)")
-		("move-column", [Text(key, _), Int(index, _)]) if !key.is_empty() and index >= 0 => MoveColumn(key, index)
-		("move-column", _) => return usage("(move-column \"key\" INDEX), with columns from 0")
-		("press-column", [Text(key, _)]) if !key.is_empty() and !key.contains("\n") => PressColumn(key)
-		("press-column", _) => return usage("(press-column \"key\")")
+		("move-column", [Text(key, _), Int(index, _)]) if !key.is_empty() and index >= 0 => MoveColumn([], key, index)
+		("move-column", [l, Text(key, _), Int(index, _)]) if !key.is_empty() and index >= 0 => MoveColumn(loc(l)?, key, index)
+		("move-column", _) => return usage("(move-column \"key\" INDEX) or (move-column LOCATOR \"key\" INDEX), with columns from 0")
+		("press-column", [Text(key, _)]) if !key.is_empty() and !key.contains("\n") => PressColumn([], key)
+		("press-column", [l, Text(key, _)]) if !key.is_empty() and !key.contains("\n") => PressColumn(loc(l)?, key)
+		("press-column", _) => return usage("(press-column \"key\") or (press-column LOCATOR \"key\")")
 		("hover", [l]) => Hover(loc(l)?)
 		("hover", [l, Int(x, _), Int(y, _)]) => HoverAt(loc(l)?, [x, y])
 		("hover", _) => return usage("(hover LOCATOR) or (hover (surface \"label\") X Y), in points from its top-left corner")
@@ -2477,10 +2479,13 @@ step_form = |form, number, source_bytes| {
 		("expect-expanded", _) => return usage("(expect-expanded LOCATOR true|false)")
 		("expect-selected", [l, Sym(b, bp)]) => ExpectSelected(loc(l)?, boolean(b, bp)?)
 		("expect-selected", _) => return usage("(expect-selected LOCATOR true|false)")
-		("expect-sort", [Text("", _)]) => ExpectSort(Unsorted)
+		("expect-sort", [Text("", _)]) => ExpectSort([], Unsorted)
+		("expect-sort", [l, Text("", _)]) => ExpectSort(loc(l)?, Unsorted)
 		("expect-sort", [Text(key, _), Sym(direction, _)]) if !key.is_empty() and !key.contains("\n") and (direction == "ascending" or direction == "descending") =>
-			ExpectSort(Sorted(key, direction))
-		("expect-sort", _) => return usage("(expect-sort \"key\" ascending|descending) or (expect-sort \"\")")
+			ExpectSort([], Sorted(key, direction))
+		("expect-sort", [l, Text(key, _), Sym(direction, _)]) if !key.is_empty() and !key.contains("\n") and (direction == "ascending" or direction == "descending") =>
+			ExpectSort(loc(l)?, Sorted(key, direction))
+		("expect-sort", _) => return usage("(expect-sort [LOCATOR] \"key\" ascending|descending) or (expect-sort [LOCATOR] \"\")")
 		("expect-split", [l, Sym(":primary", _), Int(points, _)]) if points >= 0 => ExpectSplit(loc(l)?, Primary(points))
 		("expect-split", [l, Sym(":collapsed", _), Sym(state, _)]) if ["expanded", "first", "second"].contains(state) => ExpectSplit(loc(l)?, Collapsed(state))
 		("expect-split", _) => return usage("(expect-split LOCATOR :primary POINTS) with nonnegative whole points or (expect-split LOCATOR :collapsed expanded|first|second)")
@@ -3141,20 +3146,24 @@ picker_pair = |value| if (value < 10) "0${value.to_str()}" else value.to_str()
 
 locator_target : Str, List(Spec.Sx), Spec.Pos -> Try(Spec.LocatorTarget, Spec.Problem)
 locator_target = |kind, args, pos| {
-	control = ["link", "disclosure", "group-box", "secure-field", "search-field", "combo-box", "token-field", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "image", "file-button", "drop-zone", "list", "outline", "tiles", "scroll", "popover", "color-well", "date-picker", "time-picker"].contains(kind)
-	field = kind == "text-field" or kind == "text-area"
-	labelled = field or ["dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "list", "outline", "tiles", "image", "secure-field", "search-field", "combo-box", "token-field", "popover", "color-well", "date-picker", "time-picker"].contains(kind)
+	control = ["link", "disclosure", "group-box", "text-field", "text-area", "secure-field", "search-field", "combo-box", "token-field", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "status-text", "image", "file-button", "drop-zone", "list", "outline", "tiles", "scroll", "split", "popover", "color-well", "date-picker", "time-picker"].contains(kind)
+	labelled = ["text-field", "text-area", "dropdown", "segmented", "switch", "radio-group", "slider", "stepper", "level", "progress", "spinner", "status-text", "list", "outline", "tiles", "image", "secure-field", "search-field", "combo-box", "token-field", "popover", "color-well", "date-picker", "time-picker", "split", "scroll", "drop-zone"].contains(kind)
 	named_control = labelled or ["file-button", "link", "disclosure", "group-box"].contains(kind)
 	text_nth = ["button", "checkbox", "text", "editable-text", "surface"].contains(kind)
+	by_label = kind == "text" or kind == "editable-text"
 	shape = || locator_shape(kind, control, named_control, labelled, text_nth)
 	match args {
-		[] if control or field or kind == "sheet" or kind == "status-bar" or kind == "toolbar-search" => Ok(Only)
+		[] if control or kind == "sheet" or kind == "status-bar" or kind == "toolbar-search" => Ok(Only)
+		[Sym(":label", _), Text(label, p)] if by_label =>
+			if (label.is_empty()) Err({ pos: p, message: "${kind} :label takes non-empty text; use ${shape()}" }) else Ok(Labeled(label))
+		[Sym(":label", _), Text(label, p), arg] if by_label =>
+			if (label.is_empty()) Err({ pos: p, message: "${kind} :label takes non-empty text; use ${shape()}" }) else locator_index(arg, shape).map_ok(|k| LabeledNth(label, k))
 		[Text(text, p)] if named_control =>
 			if (text.is_empty()) Err({ pos: p, message: "${kind} takes non-empty text; omit the text and write (${kind}), or use ${shape()}" }) else Ok(Named(text))
 		[Text(text, _)] if text_nth or kind == "toolbar-item" or kind == "menu-button" or kind == "status-item" or kind == "list-row" or kind == "outline-row" or kind == "tile" or kind == "alert" or kind == "sheet" or kind == "window" =>
 			Ok(Named(text))
 		[Text(_, p)] if control => Err({ pos: p, message: "${kind} is written ${shape()}" })
-		[arg] if control or kind == "list-row" or kind == "outline-row" or kind == "tile" or kind == "hover-target" or kind == "split" =>
+		[arg] if control or kind == "list-row" or kind == "outline-row" or kind == "tile" or kind == "hover-target" =>
 			locator_index(arg, shape).map_ok(|k| Nth(k))
 		[Text(text, _), arg] if text_nth =>
 			locator_index(arg, shape).map_ok(|k| NamedNth(text, k))
@@ -3181,11 +3190,14 @@ locator_shape = |kind, control, named_control, labelled, text_nth|
 	} else if control {
 		"(${kind}) or (${kind} K)"
 	} else if text_nth {
-		"(${kind} \"text\") or (${kind} \"text\" K)"
+		if (kind == "text" or kind == "editable-text")
+			"(${kind} \"text\"), (${kind} \"text\" K), (${kind} :label \"label\") or (${kind} :label \"label\" K)"
+		else
+			"(${kind} \"text\") or (${kind} \"text\" K)"
 	} else {
 		match kind {
 			"list-row" | "outline-row" | "tile" => "(${kind} \"text in the row\") or (${kind} K)"
-			"hover-target" | "split" => "(${kind} K)"
+			"hover-target" => "(hover-target K)"
 			"alert" => "(alert \"message\")"
 			"sheet" => "(sheet) or (sheet \"label\")"
 			"window" => "(window \"title\")"
@@ -3203,6 +3215,8 @@ show_part = |{ kind, target }|
 		Nth(k) => "(${kind} ${k.to_str()})"
 		Named(text) => "(${kind} ${quote(text)})"
 		NamedNth(text, k) => "(${kind} ${quote(text)} ${k.to_str()})"
+		Labeled(label) => "(${kind} :label ${quote(label)})"
+		LabeledNth(label, k) => "(${kind} :label ${quote(label)} ${k.to_str()})"
 	}
 
 frame_name : U64 -> Str
@@ -3546,6 +3560,23 @@ observed_accessibility : List(Str) -> Try(Spec.AccessibilityNode, Str)
 observed_accessibility = |lines|
 	Spec.parse_accessibility(Str.join_with(lines, "\n")).map_err(|{ message, .. }| "could not read AppKit’s accessibility tree: ${message}")
 
+## Updating an `expect-accessibility` tree keeps `(window _ …)` when the spec used `_`.
+preserve_window_wildcard : List(Str), [Record, Expected(Spec.AccessibilityNode)] -> List(Str)
+preserve_window_wildcard = |lines, tree|
+	match (tree, lines) {
+		(Expected(want), [first, .. as rest]) if want.name == AnyName and first.starts_with("(window ") => {
+			raw = first.to_utf8()
+			match read_expr({ bytes: raw, at: 8, line: 1, column: 9 }, 1, max_accessibility_depth) {
+				Ok((Text(_, _), next)) => {
+					tail = Str.from_utf8_lossy(raw.sublist({ start: next.at, len: raw.len() - next.at }))
+					["(window _${tail}"].concat(rest)
+				}
+				_ => lines
+			}
+		}
+		_ => lines
+	}
+
 check_accessible : Spec.AccessibleCheck, Spec.AccessibilityNode -> Try({}, Str)
 check_accessible = |check, node| {
 	wrong = |field| Err("expected accessibility ${field}, saw (${accessibility_head(node)})")
@@ -3656,8 +3687,10 @@ lowered = |op|
 		Disclose(l, request) => [if (request == Expand) "expand" else "collapse"].concat(loc_fields(l))
 		ExpectExpanded(l, _) => ["expanded"].concat(loc_fields(l))
 		Deselect => ["deselect"]
-		MoveColumn(key, index) => ["move-column", key, index.to_str()]
-		PressColumn(key) => ["press-column", key]
+		MoveColumn([], key, index) => ["move-column", key, index.to_str()]
+		MoveColumn(l, key, index) => ["move-column-at"].concat(loc_fields(l)).concat([key, index.to_str()])
+		PressColumn([], key) => ["press-column", key]
+		PressColumn(l, key) => ["press-column-at"].concat(loc_fields(l)).append(key)
 		Hover(l) => ["hover"].concat(loc_fields(l))
 		HoverAt(l, values) => ["hover-at"].concat(loc_fields(l)).concat(values.map(|v| v.to_str()))
 		Choose([], s) => ["choose", s]
@@ -3794,7 +3827,8 @@ lowered = |op|
 		ExpectTokenList(l, kind, _) => [token_observation(kind)].concat(loc_fields(l))
 		ExpectTextRange(l, _, _) => ["text-range"].concat(loc_fields(l))
 		ExpectChecked(l, _) | ExpectSelected(l, _) | ExpectSplit(l, _) => ["find"].concat(loc_fields(l))
-		ExpectSort(_) => ["list-sort"]
+		ExpectSort([], _) => ["list-sort"]
+		ExpectSort(l, _) => ["list-sort-at"].concat(loc_fields(l))
 		ExpectDisabled(l, _) => ["find"].concat(loc_fields(l))
 		ExpectFocused(l) => ["focused"].concat(loc_fields(l))
 		ExpectTabOrder(ls) => ["tab-order"].concat(ls.join_map(loc_fields))
@@ -3884,6 +3918,8 @@ loc_fields = |l| {
 				Named(text) => [kind, text]
 				Nth(k) => ["${kind}#", k.to_str()]
 				NamedNth(text, k) => [kind, text, "nth#", k.to_str()]
+				Labeled(label) => ["${kind}-label", label]
+				LabeledNth(label, k) => ["${kind}-label", label, "nth#", k.to_str()]
 			},
 	)
 	[(fields.len() // 2).to_str()].concat(fields)
@@ -3994,7 +4030,7 @@ clipboard_types = ["text", "html", "png", "files"]
 observes : Spec.Op -> Bool
 observes = |op|
 	match op {
-		Screenshot(_) | ExpectExit | ExpectWindow(_, _) | ExpectDump(_) | ExpectMenuBar(_) | ExpectTree(_, _) | ExpectAccessible(_, _) | ExpectAccessibility(_) | ExpectVisible(_) | ExpectAbsent(_) | ExpectText(_, _) | ExpectTokenList(_, _, _) | ExpectTextRange(_, _, _) | ExpectChecked(_, _) | ExpectSelected(_, _) | ExpectExpanded(_, _) | ExpectSort(_) | ExpectSplit(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectTabOrder(_) | ExpectAligned(_) | ExpectWorkers(_) | ExpectHandles(_) | ExpectStoredFile(_, _) | ExpectNoStoredFile(_) | ExpectSavedText(_, _) | ExpectNoSavedFile(_) | ExpectPrinted(_, _) | ExpectPage(_, _) | ExpectClipboard(_) | ExpectClipboardTypes(_) | ExpectNotification(_) | ExpectNoNotification(_) | ExpectOpened(_) | ExpectShownInFinder(_) | ExpectQuickLook(_) => Bool.True
+		Screenshot(_) | ExpectExit | ExpectWindow(_, _) | ExpectDump(_) | ExpectMenuBar(_) | ExpectTree(_, _) | ExpectAccessible(_, _) | ExpectAccessibility(_) | ExpectVisible(_) | ExpectAbsent(_) | ExpectText(_, _) | ExpectTokenList(_, _, _) | ExpectTextRange(_, _, _) | ExpectChecked(_, _) | ExpectSelected(_, _) | ExpectExpanded(_, _) | ExpectSort(_, _) | ExpectSplit(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectTabOrder(_) | ExpectAligned(_) | ExpectWorkers(_) | ExpectHandles(_) | ExpectStoredFile(_, _) | ExpectNoStoredFile(_) | ExpectSavedText(_, _) | ExpectNoSavedFile(_) | ExpectPrinted(_, _) | ExpectPage(_, _) | ExpectClipboard(_) | ExpectClipboardTypes(_) | ExpectNotification(_) | ExpectNoNotification(_) | ExpectOpened(_) | ExpectShownInFinder(_) | ExpectQuickLook(_) => Bool.True
 		Picker(_, { set, .. }) => !set
 		ExpectMediaSubscriptions(_, _) | ExpectPendingEffects(_) | ExpectWaitingEffects(_) | ExpectInterval(_, _) | ExpectRequest(_, _) | ExpectEffectState(_, _) => Bool.True
 		ExpectWork(_) | ExpectGrowth(_) | ExpectMetricDelta(_, _) | ExpectMetricDeltaAtMost(_, _, _) | ExpectAllocationsAtMost(_) | ExpectAllocatedBytesAtMost(_) | ExpectNoNewLiveAllocations => Bool.True
@@ -4160,15 +4196,16 @@ expectation = |op, seen, mark| {
 				Err("expected ${Spec.show_loc(l)} to be selected ${wanted}, saw ${f.selected}")
 			}
 		}
-		ExpectSort(sort) => {
+		ExpectSort(l, sort) => {
+			subject = if (l.is_empty()) "the list" else Spec.show_loc(l)
 			(want, description) = match sort {
 				Unsorted => ("none", "unsorted")
 				Sorted(key, direction) => ("${direction} ${key}", "sorted by ${Str.inspect(key)} ${direction}")
 			}
 			match lines {
 				[actual] if unescape(actual) == want => Ok({})
-				["none"] => Err("expected the list to be ${description}, saw it unsorted")
-				[actual] => Err("expected the list to be ${description}, saw ${Str.inspect(unescape(actual))}")
+				["none"] => Err("expected ${subject} to be ${description}, saw it unsorted")
+				[actual] => Err("expected ${subject} to be ${description}, saw ${Str.inspect(unescape(actual))}")
 				_ => Err("the host did not report the list sort state")
 			}
 		}
@@ -4652,7 +4689,7 @@ count_text = |n| if (n == 0) "none" else if (n == 1) "one" else "${n.to_str()} o
 nearest_text : Spec.Loc, List(Str) -> Str
 nearest_text = |l, candidates| {
 	want = match l.last() {
-		Ok({ target: Named(text), .. }) | Ok({ target: NamedNth(text, _), .. }) => text
+		Ok({ target: Named(text), .. }) | Ok({ target: NamedNth(text, _), .. }) | Ok({ target: Labeled(text), .. }) | Ok({ target: LabeledNth(text, _), .. }) => text
 		_ => ""
 	}
 	near = nearest(want, candidates)
@@ -5156,7 +5193,7 @@ expect {
 		("dropdown", "\"\"", "dropdown takes non-empty text; omit the text and write (dropdown), or use (dropdown), (dropdown K) or (dropdown \"label\")"),
 		("slider", "0", "the locator index must be an integer >= 1; use (slider), (slider K) or (slider \"label\")"),
 		("list", "-1", "the locator index must be an integer >= 1; use (list), (list K) or (list \"label\")"),
-		("text-field", "\"\"", "text-field takes non-empty text; omit the text and write (text-field), or use (text-field) or (text-field \"label\")"),
+		("text-field", "\"\"", "text-field takes non-empty text; omit the text and write (text-field), or use (text-field), (text-field K) or (text-field \"label\")"),
 	]
 	cases.all(
 		|(kind, arg, message)| {
@@ -5547,6 +5584,9 @@ expect {
 expect Spec.parse("(test \"x\" (steps (expect-eq :loudness 3)))").is_err() and Spec.parse("(test \"x\" (steps (click (button \"Remove\" 0))))").is_err()
 
 expect Spec.show_loc([{ kind: "button", target: NamedNth("Remove", 2) }]) == "(button \"Remove\" 2)"
+expect Spec.show_loc([{ kind: "text", target: Labeled("Count") }]) == "(text :label \"Count\")"
+expect Spec.show_loc([{ kind: "editable-text", target: LabeledNth("Title", 2) }]) == "(editable-text :label \"Title\" 2)"
+expect Spec.show_loc([{ kind: "status-text", target: Named("Status") }]) == "(status-text \"Status\")"
 expect Spec.parse("(test \"p\" (steps (expect-probe (surface \"\" 2) 1 2 :a 0)))").map_ok(Spec.lower).map_ok(|text| text.contains("surface\t\tnth#\t2")) == Ok(Bool.True)
 
 ## Links can be found by title or position. A bare locator matches every link.
@@ -6079,15 +6119,21 @@ expect {
 		and ["(drag (surface \"a\") 1 2 3)", "(drag (surface \"a\") 1 2 3 4 0)", "(wheel (surface \"a\") 1 2 3 4 :pages)", "(pinch (surface \"a\") 1 2 0)"].all(|step| Spec.parse("(test \"bad\" (steps ${step}))").is_err())
 }
 
-## A split has a one-based index and exactly one size or collapse expectation per step.
-expect [
-	"(drag-divider (split) 10)",
-	"(drag-divider (split 0) 10)",
-	"(drag-divider (split 1) 2.5)",
-	"(expect-split (split 1) :collapsed left)",
-	"(expect-split (split 1) :primary -1)",
-	"(expect-split (split 1) :primary 10 :collapsed expanded)",
-].all(|step| Spec.parse("(test \"bad\" (steps ${step}))").is_err())
+## Splits, scroll areas and drop zones accept bare, indexed or named locators, and reject empty labels or bad indices.
+expect {
+	valid = "(test \"containers\" (steps (drag-divider (split) 10) (drag-divider (split \"Main\") -10) (scroll (scroll \"Editor\") 4) (expect-visible (drop-zone \"Audio\"))))"
+	Spec.parse(valid).map_ok(Spec.lower) == Ok("roc-spec 1\n0\ttime\t0\n1\tdrag-divider\t1\tsplit\t\t10\n2\tdrag-divider\t1\tsplit\tMain\t-10\n3\tscroll-at\t1\tscroll\tEditor\t4\n4\tfind\t1\tdrop-zone\tAudio\n")
+		and [
+			"(drag-divider (split \"\") 10)",
+			"(drag-divider (split 0) 10)",
+			"(drag-divider (split 1) 2.5)",
+			"(expect-split (split 1) :collapsed left)",
+			"(expect-split (split 1) :primary -1)",
+			"(expect-split (split 1) :primary 10 :collapsed expanded)",
+			"(expect-visible (scroll \"\"))",
+			"(expect-visible (drop-zone \"\"))",
+		].all(|step| Spec.parse("(test \"bad\" (steps ${step}))").is_err())
+}
 
 ## Focus forms lower their locators, including compound locators, in order.
 expect {
@@ -6295,9 +6341,20 @@ expect {
 }
 
 expect {
-	source = "(test \"columns\" (steps (move-column \"email\" 0)))"
-	Spec.parse(source).map_ok(Spec.lower) == Ok("roc-spec 1\n0\ttime\t0\n1\tmove-column\temail\t0\n")
-		and Spec.parse(source.replace_each("0)", "-1)")).is_err()
+	source = "(test \"columns\" (steps (move-column \"email\" 0) (move-column (list \"Contacts\") \"email\" 1) (press-column \"name\") (press-column (list \"Contacts\") \"name\") (expect-sort \"name\" ascending) (expect-sort (list \"Contacts\") \"\") (expect-visible (text-field 2)) (expect-visible (text-area 2))))"
+	Spec.parse(source).map_ok(Spec.lower) == Ok("roc-spec 1\n0\ttime\t0\n1\tmove-column\temail\t0\n2\tmove-column-at\t1\tlist\tContacts\temail\t1\n3\tpress-column\tname\n4\tpress-column-at\t1\tlist\tContacts\tname\n5\tlist-sort\n6\tlist-sort-at\t1\tlist\tContacts\n7\tfind\t1\ttext-field#\t2\n8\tfind\t1\ttext-area#\t2\n")
+		and Spec.parse("(test \"columns\" (steps (move-column \"email\" -1)))").is_err()
+		and Spec.parse("(test \"columns\" (steps (move-column (list \"Contacts\") \"email\" -1)))").is_err()
+}
+
+## Updating an accessibility tree preserves `(window _ …)` wildcards.
+expect {
+	source = "(test \"a11y\" (steps (expect-accessibility (window _ :enabled #f (button \"Old\")))))"
+	run = Spec.read_run("@1 obs\n|(window \"counter\" :focused #t\n|  (button \"New\"))\n@done\n")
+	match Spec.parse(source) {
+		Ok(spec) => Spec.update(source, spec, run, Judged) == "(test \"a11y\" (steps (expect-accessibility (window _ :focused #t\n                                            (button \"New\")))))"
+		Err(_) => Bool.False
+	}
 }
 
 ## The virtual window accepts the same four presentations as the host.

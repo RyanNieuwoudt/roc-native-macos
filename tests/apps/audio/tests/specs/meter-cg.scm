@@ -14,8 +14,8 @@
     (frame 100)
     (expect-visible (surface ""))
     ; The visible glow is decorative. Only its controls and readings appear here.
-    (expect-accessibility (window "audio" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "audio" :focused #t
+                            (scroll-area
                               (static-text :value "Player")
                               (progress-indicator "Playback position" :value 0.4 :enabled #f)
                               (button "Play Sample")

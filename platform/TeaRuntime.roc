@@ -101,7 +101,7 @@ TeaRuntime := [].{
 		Text(Str),
 		Empty,
 		Fragment(List(VNode(msg))),
-		Lazy(Str, (() -> VNode(msg))),
+		Lazy({ key : [NoKey, Key(Str)], memo : Str, thunk : () -> VNode(msg) }),
 		Island({ key : Str, props : List(U8), mount : IslandMount, on_emit : List(U8) -> msg }),
 	]
 
@@ -169,18 +169,21 @@ TeaRuntime := [].{
 	fragment : List(VNode(msg)) -> VNode(msg)
 	fragment = |items| VNode.Fragment(items)
 
-	## Attach a stable sibling diff key to an element or island node without adding a wrapper view.
+	## Attach a stable sibling diff key to an element, lazy subtree, or island node without adding a wrapper view.
 	keyed : Str, VNode(msg) -> VNode(msg)
 	keyed = |key, vnode| match vnode {
 		VNode.Elem(props) => VNode.Elem({ ..props, key: Key(key) })
 		VNode.Island(cfg) => VNode.Island({ ..cfg, key })
-		other => other
+		VNode.Lazy(cfg) => VNode.Lazy({ ..cfg, key: Key(key) })
+		VNode.Text(_) => crash "Tea.keyed: key ${Str.inspect(key)} cannot be attached to raw text; use TeaUi.text or wrap it in a container"
+		VNode.Empty => crash "Tea.keyed: key ${Str.inspect(key)} cannot be attached to an empty node; omit the node or wrap it in a container"
+		VNode.Fragment(_) => crash "Tea.keyed: key ${Str.inspect(key)} cannot be attached to a fragment; key each child or wrap the fragment in a container"
 	}
 
-	## Build a memoized subtree keyed by `key`. When the previous mounted node at
-	## the same slot is `Lazy` with an equal key, the thunk is skipped and 0 bytes are emitted.
+	## Build a memoized subtree keyed by `memo`. When the previous mounted node at
+	## the same slot is `Lazy` with an equal memo key, the thunk is skipped and 0 bytes are emitted.
 	lazy : Str, (() -> VNode(msg)) -> VNode(msg)
-	lazy = |key, thunk| VNode.Lazy(key, thunk)
+	lazy = |memo, thunk| VNode.Lazy({ key: NoKey, memo, thunk })
 
 	## Embed a live Signals-inside-TEA island with typed `Wire.Sendable` props and emitted messages.
 	island : { key : Str, props : props, mount : Island(props, emit), on_emit : emit -> msg } -> VNode(msg)
@@ -279,7 +282,7 @@ TeaRuntime := [].{
 		VNode.Text(s) => VNode.Text(s)
 		VNode.Empty => VNode.Empty
 		VNode.Fragment(items) => VNode.Fragment(items.map(|child| map_view(child, f)))
-		VNode.Lazy(key, thunk) => VNode.Lazy(key, || map_view(thunk(), f))
+		VNode.Lazy({ key, memo, thunk }) => VNode.Lazy({ key, memo, thunk: || map_view(thunk(), f) })
 		VNode.Island({ key, props, mount, on_emit }) => VNode.Island({ key, props, mount, on_emit: |bytes| f(on_emit(bytes)) })
 		VNode.Elem({ tag, key, attrs, props, listeners, focus_name, children }) =>
 			VNode.Elem({
@@ -474,7 +477,7 @@ Mounted :: [
 	),
 	MText({ id : U32, text : Str }),
 	MEmpty({ id : U32 }),
-	MLazy({ key : Str, inner : Mounted }),
+	MLazy({ sibling_key : [NoKey, Key(Str)], memo : Str, inner : Mounted }),
 	MIsland({ id : U32, slot : U32, key : Str, props : List(U8) }),
 ]
 
@@ -1347,14 +1350,16 @@ mounted_key : Mounted -> [NoKey, Key(Str)]
 mounted_key = |m| match m {
 	MElem({ key, .. }) => key
 	MIsland({ key, .. }) => Key(key)
-	MLazy(_) | MText(_) | MEmpty(_) => NoKey
+	MLazy({ sibling_key, .. }) => sibling_key
+	MText(_) | MEmpty(_) => NoKey
 }
 
 vnode_key : TeaRuntime.VNode(msg) -> [NoKey, Key(Str)]
 vnode_key = |v| match v {
 	TeaRuntime.VNode.Elem({ key, .. }) => key
 	TeaRuntime.VNode.Island({ key, .. }) => Key(key)
-	TeaRuntime.VNode.Lazy(_, _) | TeaRuntime.VNode.Text(_) | TeaRuntime.VNode.Empty | TeaRuntime.VNode.Fragment(_) => NoKey
+	TeaRuntime.VNode.Lazy({ key, .. }) => key
+	TeaRuntime.VNode.Text(_) | TeaRuntime.VNode.Empty | TeaRuntime.VNode.Fragment(_) => NoKey
 }
 
 flatten_children : List(TeaRuntime.VNode(msg)) -> List(TeaRuntime.VNode(msg))
@@ -1394,7 +1399,7 @@ same_node_kind = |m, v| match (m, v) {
 	(MText(_), TeaRuntime.VNode.Text(_)) => Bool.True
 	(MEmpty(_), TeaRuntime.VNode.Empty) => Bool.True
 	(MElem(o), TeaRuntime.VNode.Elem(n)) => o.tag == n.tag
-	(MLazy(_), TeaRuntime.VNode.Lazy(_, _)) => Bool.True
+	(MLazy(_), TeaRuntime.VNode.Lazy(_)) => Bool.True
 	(MIsland(o), TeaRuntime.VNode.Island(n)) => o.key == n.key
 	_ => Bool.False
 }
@@ -1681,9 +1686,9 @@ mount_node = |bytes, tx, mctx, parent_id, before_id, vnode| match vnode {
 		[single] => mount_node(bytes, tx, mctx, parent_id, before_id, single)
 		many => mount_node(bytes, tx, mctx, parent_id, before_id, TeaRuntime.VNode.Elem({ tag: "ui-vstack", key: NoKey, attrs: [], props: [], listeners: [], focus_name: Unnamed, children: many }))
 	}
-	TeaRuntime.VNode.Lazy(key, thunk) => {
+	TeaRuntime.VNode.Lazy({ key, memo, thunk }) => {
 		(inner, b1, tx1, mctx1) = mount_node(bytes, tx, mctx, parent_id, before_id, thunk())
-		(MLazy({ key, inner }), b1, tx1, mctx1)
+		(MLazy({ sibling_key: key, memo, inner }), b1, tx1, mctx1)
 	}
 	TeaRuntime.VNode.Island(cfg) => mount_island(bytes, tx, mctx, parent_id, before_id, cfg)
 	TeaRuntime.VNode.Elem({ tag, key, attrs, props, listeners, focus_name, children }) => {
@@ -1814,13 +1819,13 @@ diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| ma
 			(MText({ id, text: new_text }), b1, tx1, mctx)
 		}
 	(MEmpty(_), TeaRuntime.VNode.Empty) => (old_node, bytes, tx, mctx)
-	(MLazy({ key: old_key, inner: old_inner }), TeaRuntime.VNode.Lazy(new_key, new_thunk)) =>
-		if old_key == new_key {
+	(MLazy({ sibling_key: _, memo: old_memo, inner: old_inner }), TeaRuntime.VNode.Lazy({ key: new_key, memo: new_memo, thunk: new_thunk })) =>
+		if old_memo == new_memo {
 			# O(1) memoized skip: thunk is NOT called and 0 bytes are emitted.
-			(old_node, bytes, tx, mctx)
+			(MLazy({ sibling_key: new_key, memo: old_memo, inner: old_inner }), bytes, tx, mctx)
 		} else {
 			(next_inner, b1, tx1, mctx1) = diff_node(bytes, tx, mctx, parent_id, next_sibling_id, old_inner, new_thunk())
-			(MLazy({ key: new_key, inner: next_inner }), b1, tx1, mctx1)
+			(MLazy({ sibling_key: new_key, memo: new_memo, inner: next_inner }), b1, tx1, mctx1)
 		}
 	(MIsland(old), TeaRuntime.VNode.Island(new)) if old.key == new.key => {
 		{ handlers, islands, emitted_msgs } = mctx
@@ -2663,25 +2668,25 @@ emit_effect_command = |enc, media, worker_names, focus_map, cmd| match cmd {
 		emit_service_cmd(enc, data.kind, data.handles.map(|h| h.token()), data.payload)
 	}
 	ViewTransition(names) => emit_transition(enc, names)
-	Focus(name) => emit_named_ref(enc, focus_map, 1, name)
-	Blur(name) => emit_named_ref(enc, focus_map, 2, name)
-	SelectText(name) => emit_named_ref(enc, focus_map, 3, name)
-	ApplyValue(name) => emit_named_ref(enc, focus_map, 4, name)
-	FocusInPlace(name) => emit_named_ref(enc, focus_map, 5, name)
+	Focus(name) => emit_named_ref(enc, focus_map, 1, "focus", name)
+	Blur(name) => emit_named_ref(enc, focus_map, 2, "blur", name)
+	SelectText(name) => emit_named_ref(enc, focus_map, 3, "select_text", name)
+	ApplyValue(name) => emit_named_ref(enc, focus_map, 4, "apply_value", name)
+	FocusInPlace(name) => emit_named_ref(enc, focus_map, 5, "focus_in_place", name)
 	ScrollIntoView(name, props) => match focus_map.get(name) {
 		Ok(node_id) => emit_scroll_into_view(enc, node_id, props)
-		Err(KeyNotFound) => enc
+		Err(KeyNotFound) => emit_notice(enc, "Tea: scroll_into_view target ${Str.inspect(name)} is not mounted")
 	}
 	ScrollTo(name, props) => match focus_map.get(name) {
 		Ok(node_id) => emit_scroll_to(enc, node_id, props)
-		Err(KeyNotFound) => enc
+		Err(KeyNotFound) => emit_notice(enc, "Tea: scroll_to target ${Str.inspect(name)} is not mounted")
 	}
 }
 
-emit_named_ref : Encoder, Dict(Str, U32), U8, Str -> Encoder
-emit_named_ref = |enc, focus_map, op, name| match focus_map.get(name) {
+emit_named_ref : Encoder, Dict(Str, U32), U8, Str, Str -> Encoder
+emit_named_ref = |enc, focus_map, op, action, name| match focus_map.get(name) {
 	Ok(node_id) => emit_ref(enc, op, node_id)
-	Err(KeyNotFound) => enc
+	Err(KeyNotFound) => emit_notice(enc, "Tea: ${action} target ${Str.inspect(name)} is not mounted")
 }
 
 flatten_subs : TeaRuntime.Sub(msg) -> (List(SubReq(msg)), Bool)
@@ -3187,6 +3192,12 @@ emit_cancel = |{ bytes, counters }, req_id| {
 emit_ref : Encoder, U8, U32 -> Encoder
 emit_ref = |{ bytes, counters }, op, node_id| {
 	b = bytes.append(18).append(op) |> ServiceWire.put_u32(node_id)
+	{ bytes: b, counters }
+}
+
+emit_notice : Encoder, Str -> Encoder
+emit_notice = |{ bytes, counters }, message| {
+	b = bytes.append(37) |> ServiceWire.put_str(message)
 	{ bytes: b, counters }
 }
 
@@ -4137,4 +4148,61 @@ expect {
 	# Click the island's button (slot 1 -> node 1_048_576 + 2 = 1_048_578, handler 0).
 	(s2, _b2, _w2) = (d.event)(s1, b1, w1, island_node_stride + 2, 0, [0, 0])
 	Box.unbox(s2.model).heard == "items:5,678"
+}
+
+## `TeaRuntime.keyed` preserves sibling keys on `Lazy` subtrees: reordering moves
+## nodes without re-evaluating unchanged lazy thunks.
+expect {
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| (Bool.False, TeaRuntime.none()),
+		update: |flipped, _| (!flipped, TeaRuntime.none()),
+		view: |flipped| {
+			row = |id, label|
+				TeaRuntime.keyed(
+					id,
+					TeaRuntime.lazy(
+						label,
+						||
+							if flipped {
+								crash "lazy thunk should not re-run when memo is unchanged"
+							} else {
+								t_elem("ui-text", NoKey, [], [], [], Unnamed, [TeaRuntime.text(label)])
+							},
+					),
+				)
+			items = if (flipped) [row("b", "Second"), row("a", "First")] else [row("a", "First"), row("b", "Second")]
+			t_elem("ui-vstack", NoKey, [], [], [{ event: "flip", kind: 0, policies: 0, handler: Tap({}) }], Unnamed, items)
+		},
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	(s1, b1, _w1) = (d.event)(s0, b0, w0, 1, 1, [])
+	s1.counters.moves == 1
+		and s1.counters.elems == s0.counters.elems
+		and s1.counters.removes == 0
+		and has_opcode_bytes(b1, [4])
+}
+
+## Unmatched `Focus` and `ScrollIntoView` targets emit a `NOTICE` (opcode 37) rather than failing silently.
+expect {
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| ({}, TeaRuntime.none()),
+		update: |m, _| (
+			m,
+			TeaRuntime.batch([
+				TeaRuntime.exec(Focus("missing-input")),
+				TeaRuntime.exec(ScrollIntoView("missing-row", { block: Nearest, inline: Nearest, behavior: Instant })),
+			]),
+		),
+		view: |_| t_elem("ui-vstack", NoKey, [], [], [{ event: "go", kind: 0, policies: 0, handler: Tap({}) }], Unnamed, []),
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	(_s1, b1, _w1) = (d.event)(s0, b0, w0, 1, 1, [])
+	has_opcode_bytes(b1, ServiceWire.put_str([37], "Tea: focus target \"missing-input\" is not mounted"))
+		and has_opcode_bytes(b1, ServiceWire.put_str([37], "Tea: scroll_into_view target \"missing-row\" is not mounted"))
 }

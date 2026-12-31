@@ -5,8 +5,8 @@
     (expect-text (stepper "Stopping") "2")
     (expect-accessible (stepper "Stopping") :role incrementor :label "Stopping" :value "2")
     (expect-accessible (level "Rating") :role level-indicator :label "Rating" :value "3")
-    (expect-accessibility (window "builders" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "builders" :focused #t
+                            (scroll-area
                               (incrementor "Stopping" :value 2
                                 (button :enabled #f)
                                 (button :enabled #f))

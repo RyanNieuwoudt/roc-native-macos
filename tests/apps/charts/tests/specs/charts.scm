@@ -37,8 +37,8 @@
                            (text "2025" secondary-label 11.0 51.0,10.0 :anchor left :max-width 39.0)
                            (fill orange 96.0,5.0 106.0,5.0 106.0,15.0 96.0,15.0 close)
                            (text "2026" secondary-label 11.0 111.0,10.0 :anchor left :max-width 39.0)))))))
-    (expect-accessibility (window "charts" :enabled #f :focused #t
-                            (scroll-area :enabled #f
+    (expect-accessibility (window "charts" :focused #t
+                            (scroll-area
                               (radio-group "Data"
                                 (radio-button "Two years" :value 1)
                                 (radio-button "Nothing" :value 0)
