@@ -1,10 +1,11 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
+import pf.Signals
+import pf.App
 import pf.Grants
 
 grants = Grants.none
 
 ## A raw element cannot bypass the badge word grammar.
-main : Engine.Program(_)
-main = Engine.program(|| Engine.element("ui-dock-tile", [Engine.attr("badge", "no-prefix")], []))
+main : App.Program(_)
+main = Signals.program(|| Signals.element("ui-dock-tile", [Signals.attr("badge", "no-prefix")], []))

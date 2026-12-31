@@ -1,5 +1,4 @@
-import pf.Engine exposing [Elem, Signal]
-import pf.Ui
+import pf.TeaUi as Ui
 
 ## Folds of coloured light behind the whole window. They drift, and flow while a clock runs.
 Backdrop := [].{
@@ -7,27 +6,25 @@ Backdrop := [].{
 	# tag::backdrop[]
 	## `flow` is how long a clock has run, in seconds. Because it only grows, the folds
 	## never jump: they go faster while a clock runs, and slow down where they are.
-	view : Signal(ctx, F64) -> Elem(ctx)
+	view : F64 -> Ui.View(msg)
 	view = |flow| Ui.surface(
-		Engine.const([]),
+		[],
 		{
 			description: Decorative,
-			background: Engine.const(Backdrop.shade(deep)),
-			pacing: Engine.const(Ambient),
-			shader: flow.map(
-				|seconds| Shaders({
-					composite: Stage(folds),
-					colors: [("deep", Backdrop.shade(deep)), ("first", Backdrop.shade(first)), ("second", Backdrop.shade(second)), ("third", Backdrop.shade(third))],
-					params: [("flow", Value(seconds))],
-				}),
-			),
+			background: Backdrop.shade(deep),
+			pacing: Ambient,
+			shader: Shaders({
+				composite: Stage(folds),
+				colors: [("deep", Backdrop.shade(deep)), ("first", Backdrop.shade(first)), ("second", Backdrop.shade(second)), ("third", Backdrop.shade(third))],
+				params: [("flow", Value(flow))],
+			}),
 			height: Fill,
 		},
 	)
 
 	# end::backdrop[]
 	## A part of the page that lets the backdrop through.
-	card : Elem(ctx) -> Elem(ctx)
+	card : Ui.View(msg) -> Ui.View(msg)
 	card = |content| Ui.overlay(
 		{ sized_by: Foreground, vertical: Fill, padding: Axes({ horizontal: 14, vertical: 10 }) },
 		Ui.box({ fill: Solid(Backdrop.shade(glass)), opacity: 0.5, radius: 12, width: Fill, height: Fill }, Ui.empty()),

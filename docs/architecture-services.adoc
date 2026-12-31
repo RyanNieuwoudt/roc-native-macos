@@ -304,8 +304,8 @@ A file the user gives the app reaches Roc as a handle, never as bytes, as in
 roc-signals (design.md, "Files"). `Ui.file_button(label, handler)` opens an
 `NSOpenPanel` and delivers a files-kind
 `change` event; `Ui.drop_zone(label, handler)` is an `NSView` registered for
-file URLs and promised files, and delivers `drop`. `Ui.paste_files` delivers `paste`. All three take an `Engine.FilesHandler`,
-whose payload is `Received` (`{ files : List(File), folders : List(Folder), refused : U64 }`, `GivenInternal` in the platform).
+file URLs and promised files, and delivers `drop`. `Ui.paste_files` delivers `paste`. All three take a `Signals.FilesHandler` (in `SignalsUi`) or a `Received -> msg` callback (in `TeaUi`),
+whose payload is `Files.Received` (`{ files : List(Files.File), folders : List(Files.Folder), refused : U64 }`, `GivenInternal` in the platform).
 `refused` counts the folders that the element doesn't take (its attribute `folders`), the unreadable paths and the files past the
 bound, so whatever the user gives makes one event. Each window can show a
 panel of its own.

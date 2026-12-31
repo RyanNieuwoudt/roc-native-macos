@@ -56,7 +56,7 @@ found, the size of a folder is unknown, and the bar has no end:
 include::../examples/checksum/src/main.roc[tag=digest-bar]
 ----
 
-For a few files whose digests the page itself needs, use `Engine.sha256(files)`. One request takes all of
+For a few files whose digests the page itself needs, use `Files.sha256(files)`. One request takes all of
 them, and no job is needed. Each file can have up to 256 MiB, and a larger one answers `TooLarge`. The answers
 come in lists, in the order in which the files finish. Change the page once for each list, not once for each
 answer.
@@ -83,7 +83,8 @@ xref:services.adoc#sqlite[place for their database]:
 include::../examples/checksum/src/main.roc[tag=four-at-once]
 ----
 
-The page asks for a job in each place. Clear empties the places, and `Engine.watch_latest` then stops the jobs:
+`sync_effects` returns `Tea.latest_with_progress` for each busy slot, and
+Clear empties the places and sends `Tea.cancel` to stop the jobs:
 
 [source,roc]
 ----
@@ -129,7 +130,7 @@ A list of checksums can have any length, so Checksum reads it with
 database, where every file finds its own, also one that comes later. A chunk can end inside a line, so
 `Sums.Reader` holds the unfinished line until the next chunk. Nothing is compared with them until the whole list
 is there, so a list with a mistake leaves nothing half done. When another list comes, the job stops, because
-`Engine.watch_latest` cancels what it asked for the old one.
+`Tea.latest` cancels what it asked for the old one (as `Signals.watch_latest` does in a Signals app).
 
 [source,roc]
 ----
@@ -201,7 +202,7 @@ include::../examples/checksum/tests/specs/pasted-files.scm[]
 === Open files from a menu command
 
 A `Ui.file_button` opens its panel by itself. To open one from the menu bar or with a
-key, post to an outbox from the command. Checksum also notes that the panel is open, and
+key, emit `PickFiles` from the command. Checksum also notes that the panel is open, and
 dims the command until the answer comes. Otherwise a second Command-O would ask for a second
 panel, which opens when the first one closes.
 
@@ -210,10 +211,10 @@ panel, which opens when the first one closes.
 include::../examples/checksum/src/main.roc[tag=open-command]
 ----
 
-The sender of the outbox asks with `Files.pick_files` and gives the files to the
+`update` asks with `Tea.send(Files.pick_files(...))` and gives the files to the
 handler that the button and the drop zone have. The user who cancels knows that, so
-the app then changes nothing. Ask from a sender in the store, as here, and not from a view that can go
-before the answer comes.
+the app then changes nothing. Because `Tea.send` lives at the program root (like a
+sender in a Signals store), the answer arrives even if the view changes before it comes.
 
 [source,roc]
 ----
@@ -228,7 +229,7 @@ In a spec, `(files "path")` chooses in the open panel and `(cancel-files)` close
 
 `Files.pick_folder()` opens a panel for one folder and answers with a `Folder`. The app reaches
 what is in it and nothing beside it. Only a worker job can look inside, so
-list `Grants.workers` beside `Grants.files`. Ask from an outbox, as for files:
+list `Grants.workers` beside `Grants.files`. Ask with `Tea.send`, as for files:
 
 [source,roc]
 ----
@@ -431,7 +432,7 @@ A person can look at a file without leaving the app. macOS draws pictures, PDFs,
 documents in its Quick Look panel, so the app needs no code for the formats. In Checksum each file of a folder has a menu for it. A job
 xref:files.adoc#check-a-folder[opens the file] and the page puts it in a cell.
 
-Ask with `Engine.watch_latest`:
+Ask with `Tea.latest` (or `Signals.watch_latest` in a Signals app):
 
 [source,roc]
 ----
@@ -483,8 +484,7 @@ See xref:services.adoc#effects[Effects] for the rules of a file filter.
 Checksum builds the report in a job, which reads the rows from its database a piece at a time and appends each
 piece as CSV to a file. So a report can have any length. Register the worker
 and list `Grants.workers` for it. The save itself needs `Grants.files`, or it answers
-`NotGranted`. When the file arrives, post it to the outbox
-that asks where to save it with `Files.save_file`.
+`NotGranted`. When the file arrives, ask where to save it with `Tea.send(Files.save_file(...))`.
 
 [source,roc]
 ----

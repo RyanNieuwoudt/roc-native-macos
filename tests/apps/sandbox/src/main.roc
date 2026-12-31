@@ -1,11 +1,11 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine exposing [Elem, File]
-import pf.Files
+import pf.Files exposing [File]
 import pf.Grants
 import pf.Sqlite
 import pf.Tcp
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Worker
 
 grants = Grants.use([Grants.workers, Grants.files, Grants.sqlite, Grants.tcp({ endpoints: [Exact("127.0.0.1", 47_017)] })])
@@ -13,35 +13,8 @@ grants = Grants.use([Grants.workers, Grants.files, Grants.sqlite, Grants.tcp({ e
 ## What the platform does with files and databases, for a run in the App
 ## Sandbox. Each action adds what happened to one report. The same app runs
 ## outside the sandbox, where every line must be the same.
-main : Engine.Program(_)
-main = Engine.program_store({}, |_boot| store, |_boot| view()).with_workers([own.registration(), server.registration(), given.registration(), read_back.registration()])
-
-store = Engine.store(
-	Report,
-	{
-		looks: Engine.cell(0.U64),
-		calls: Engine.cell(0.U64),
-		lines: Engine.cell([]),
-		held: Engine.cell({ files: [], looks: 0.U64 }),
-		save: Engine.cell(NotAsked),
-		saved: Engine.cell([]),
-		remembering: Engine.cell([]),
-		reopens: Engine.cell(0.U64),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-cells : {
-	looks : Engine.Cell(_, U64),
-	calls : Engine.Cell(_, U64),
-	lines : Engine.Cell(_, List(Str)),
-	held : Engine.Cell(_, { files : List(File), looks : U64 }),
-	save : Engine.Cell(_, [NotAsked, Save(File, U64)]),
-	saved : Engine.Cell(_, List(File)),
-	remembering : Engine.Cell(_, List(File)),
-	reopens : Engine.Cell(_, U64),
-}
-cells = store.cells()
+main : Tea.Program(Model, Msg)
+main = Tea.program({ init, update, view }).with_workers([own.registration(), server.registration(), given.registration(), read_back.registration()])
 
 ## The app's own places, which are in its container inside the sandbox.
 own : Worker.Task({}, List(Str), Worker.Never)
@@ -169,83 +142,79 @@ contents! = |file|
 		}
 	}
 
-view : () -> Elem(Engine.StoreRoot(_))
-view = || {
-	add = |result| match result {
-		Ok(more) => [cells.lines.update(|lines| lines.concat(more))]
-		Err(_) => [cells.lines.update(|lines| lines.append("The job was lost"))]
+Model : {
+	lines : List(Str),
+	held : List(File),
+}
+
+Msg : [
+	LookOwn,
+	AskServer,
+	Take(Files.Received),
+	LookAgain,
+	SaveFirst,
+	RememberFirst,
+	OpenRemembered,
+	JobLines(Try(List(Str), Worker.Error(Worker.Never))),
+	ReadBackDone(Try(Str, Worker.Error(Worker.Never))),
+	Saved(Try(Files.SaveResult, Files.SaveError)),
+	Remembered(Try({}, Files.RememberError)),
+	Reopened(Try(File, Files.RememberedError)),
+]
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || ({ lines: [], held: [] }, Tea.none())
+
+append_lines : Model, List(Str) -> Model
+append_lines = |model, more| { ..model, lines: model.lines.concat(more) }
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	LookOwn => (model, Tea.send(own.ask({}), |result| JobLines(result)))
+	AskServer => (model, Tea.send(server.ask({}), |result| JobLines(result)))
+	Take({ files, refused, .. }) => (
+		{ held: files, lines: model.lines.append("Given ${files.len().to_str()}, refused ${refused.to_str()}") },
+		if (files.is_empty()) Tea.none() else Tea.send(given.ask(files), |result| JobLines(result)),
+	)
+	LookAgain => (
+		model,
+		if (model.held.is_empty()) Tea.none() else Tea.send(given.ask(model.held), |result| JobLines(result)),
+	)
+	SaveFirst => match model.held.first() {
+		Ok(file) => (model, Tea.send(Files.save_file(file, { suggested_name: "Saved ${file.name()}" }), |result| Saved(result)))
+		Err(_) => (model, Tea.none())
 	}
-	take = |{ files, refused, .. }| [
-		cells.held.set({ files, looks: 1 }),
-		cells.lines.update(|lines| lines.append("Given ${files.len().to_str()}, refused ${refused.to_str()}")),
-	]
+	RememberFirst => match model.held.first() {
+		Ok(file) => (model, Tea.send(Files.remember("first", file), |result| Remembered(result)))
+		Err(_) => (model, Tea.none())
+	}
+	OpenRemembered => (model, Tea.send(Files.remembered("first"), |result| Reopened(result)))
+	JobLines(Ok(more)) => (append_lines(model, more), Tea.none())
+	JobLines(Err(_)) => (append_lines(model, ["The job was lost"]), Tea.none())
+	ReadBackDone(Ok(line)) => (append_lines(model, [line]), Tea.none())
+	ReadBackDone(Err(_)) => (append_lines(model, ["The job was lost"]), Tea.none())
+	Saved(Ok(Saved(file))) => (model, Tea.send(read_back.ask(file), |result| ReadBackDone(result)))
+	Saved(Ok(Canceled)) => (append_lines(model, ["Not saved"]), Tea.none())
+	Saved(Err(problem)) => (append_lines(model, ["Not saved: ${Str.inspect(problem)}"]), Tea.none())
+	Remembered(result) => (append_lines(model, ["Remembered: ${Str.inspect(result)}"]), Tea.none())
+	Reopened(Ok(file)) => ({ ..model, held: [file] }, Tea.send(given.ask([file]), |result| JobLines(result)))
+	Reopened(Err(problem)) => (append_lines(model, ["Not opened again: ${Str.inspect(problem)}"]), Tea.none())
+}
+
+view : Model -> Tea.View(Msg)
+view = |model|
 	Ui.vstack(
 		{ spacing: 10, align: Fill, width: AtLeast(640) },
 		[
 			Ui.text("Press each button from the top. Look Again uses the files that were given last.", {}),
-			Ui.button("Look at Own Places", { on_press: Engine.handle(|_| [cells.looks.update(|looks| looks + 1)]) }),
-			Ui.button("Ask Local Server", { on_press: Engine.handle(|_| [cells.calls.update(|calls| calls + 1)]) }),
-			Ui.file_button("Choose Files…", { selection: MultipleFiles, on_files: Engine.handle(take) }),
-			Ui.drop_zone({ on_drop: Engine.handle(take) }, Ui.text("Drop files here", {})),
-			Ui.button("Look Again", { on_press: Engine.handle(|_| [cells.held.update(|held| { ..held, looks: held.looks + 1 })]) }),
-			Ui.button(
-				"Save First File…",
-				{
-					on_press: Engine.handle_by(
-						cells.held.signal(),
-						|{ files, .. }, _| match files.first() {
-							Ok(file) => [
-								cells.save.update(
-									|before| Save(
-										file,
-										match before {
-											Save(_, count) => count + 1
-											NotAsked => 1
-										},
-									),
-								),
-							]
-							Err(_) => []
-						},
-					),
-				},
-			),
-			Ui.button("Remember First File", { on_press: Engine.handle_by(cells.held.signal(), |{ files, .. }, _| [cells.remembering.set(files.take_first(1))]) }),
-			Ui.button("Open Remembered File", { on_press: Engine.handle(|_| [cells.reopens.update(|count| count + 1)]) }),
-			Ui.text(cells.lines.signal().map(|lines| Str.join_with(lines, "\n")), {}),
-			Engine.watch_changes(cells.looks.signal(), |looks| if (looks == 0) [] else [own.ask({})], Engine.react(|_, result| add(result))),
-			Engine.watch_changes(cells.calls.signal(), |calls| if (calls == 0) [] else [server.ask({})], Engine.react(|_, result| add(result))),
-			Engine.watch_changes(cells.held.signal(), |{ files, .. }| if (files.is_empty()) [] else [given.ask(files)], Engine.react(|_, result| add(result))),
-			Engine.watch_changes(
-				cells.save.signal(),
-				|save| match save {
-					Save(file, _) => [Files.save_file(file, { suggested_name: "Saved ${file.name()}" })]
-					NotAsked => []
-				},
-				Engine.react(
-					|_, result| match result {
-						Ok(Saved(file)) => [cells.saved.set([file])]
-						Ok(Canceled) => [cells.lines.update(|lines| lines.append("Not saved"))]
-						Err(problem) => [cells.lines.update(|lines| lines.append("Not saved: ${Str.inspect(problem)}"))]
-					},
-				),
-			),
-			Engine.watch_changes(
-				cells.remembering.signal(),
-				|files| files.map(|file| Files.remember("first", file)),
-				Engine.react(|_, result| [cells.lines.update(|lines| lines.append("Remembered: ${Str.inspect(result)}"))]),
-			),
-			Engine.watch_changes(
-				cells.reopens.signal(),
-				|count| if (count == 0) [] else [Files.remembered("first")],
-				Engine.react(
-					|_, result| match result {
-						Ok(file) => [cells.held.update(|held| { files: [file], looks: held.looks + 1 })]
-						Err(problem) => [cells.lines.update(|lines| lines.append("Not opened again: ${Str.inspect(problem)}"))]
-					},
-				),
-			),
-			Engine.watch_changes(cells.saved.signal(), |files| files.map(|file| read_back.ask(file)), Engine.react(|_, result| add(result.map_ok(|line| [line])))),
+			Ui.button("Look at Own Places", { on_press: LookOwn }),
+			Ui.button("Ask Local Server", { on_press: AskServer }),
+			Ui.file_button("Choose Files…", { selection: MultipleFiles, on_files: |received| Take(received) }),
+			Ui.drop_zone({ on_drop: |received| Take(received) }, Ui.text("Drop files here", {})),
+			Ui.button("Look Again", { on_press: LookAgain }),
+			Ui.button("Save First File…", { on_press: SaveFirst }),
+			Ui.button("Remember First File", { on_press: RememberFirst }),
+			Ui.button("Open Remembered File", { on_press: OpenRemembered }),
+			Ui.text(Str.join_with(model.lines, "\n"), {}),
 		],
 	)
-}

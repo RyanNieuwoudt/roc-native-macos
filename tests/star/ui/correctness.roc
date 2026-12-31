@@ -3,10 +3,11 @@ app [target] {
 	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst",
 }
 
-import pf.Engine
+import pf.Signals
+import pf.Program
 import pf.ProgramCore
 import pf.ServiceWire
-import pf.Ui
+import pf.SignalsUi as Ui
 import star.Fuzz
 import star.Star
 
@@ -79,8 +80,8 @@ target = Star.suite([
 shortcut_ok : List(U8) -> Bool
 shortcut_ok = |sample| {
 	chords = sample.map(chord)
-	program = ProgramCore.program(|| Ui.shortcut(chords, { on_key: Engine.handle(|_| []) }))
-	(_, commands, _) = (ProgramCore.driver(program).init)([])
+	program = ProgramCore.program(|| Ui.shortcut(chords, { on_key: Signals.handle(|_| []) }))
+	(_, commands, _) = (Program.driver(program).init)([])
 	word = Str.join_with(sample.map(chord_word), "")
 	name = ServiceWire.put_str([0, 8, 1, 0, 0, 0].concat(List.repeat(0, 13)), "ui-shortcut").append(0)
 	keymap = ServiceWire.put_str([21, 1, 0, 0, 0, 4], word)
@@ -88,7 +89,7 @@ shortcut_ok = |sample| {
 	commands == name.concat(keymap).concat(listener)
 }
 
-chord : U8 -> Engine.Chord
+chord : U8 -> Signals.Chord
 chord = |bits| {
 	key = chord_key(bits)
 	base = if (bits % 2 == 1) Ui.control(key) else Ui.plain_key(key)

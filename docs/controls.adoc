@@ -32,7 +32,9 @@ The test chooses “Active” by its label and checks that the finished
 task disappears while the open one remains.
 
 For a menu whose labels also serve as keys, pass
-`choices: Engine.const(Ui.choices(["Small", "Large"]))` to `Ui.dropdown`.
+`choices: Ui.choices(["Small", "Large"])` in `TeaUi` (or
+`choices: Engine.const(Ui.choices(["Small", "Large"]))` in `SignalsUi`,
+where `Engine` is `pf.Signals as Engine`).
 
 The choices are a signal, so a menu can list what the app has loaded:
 
@@ -86,14 +88,15 @@ minimum while the Details popover stays open. The checkboxes carry
 whether a task has each value. The fields keep a valid date and time
 while disabled.
 
-The picker handlers save the selected values with the task. A reminder needs
+The picker handlers emit messages back to To-Do's outer TEA `Model`. A reminder needs
 a day, so turning it on also sets the next day that has its time ahead. See
 xref:desktop.adoc#remind-the-person[Remind the person of something] for what
-happens then.
+happens then. These pickers live inside To-Do's Signals island
+(`src/TaskListIsland.roc`).
 
 [source,roc]
 ----
-include::../examples/todos/src/main.roc[tag=todo-pickers]
+include::../examples/todos/src/TaskListIsland.roc[tag=todo-pickers]
 ----
 
 [#write-dates-and-numbers]
@@ -106,11 +109,11 @@ beside today's date, and shows when a task is due:
 [specs="examples/todos/tests/specs/region.scm"]
 [source,roc]
 ----
-include::../examples/todos/src/main.roc[tag=due-text]
+include::../examples/todos/src/TaskListIsland.roc[tag=due-text]
 ----
 
 The user can choose another region while the app is open. The window's `on_activate` handler of To-Do
-asks for `Engine.environment({})`, so the rows change once the user comes back from System Settings. The date
+asks for `App.environment({})`, so the rows change once the user comes back from System Settings. The date
 and time pickers follow by themselves. An app that shows few dates can pass `boot.region` to its view,
 as Release Explorer does. Its texts then keep that region until the user opens the app again.
 
@@ -144,9 +147,9 @@ the individual band sliders.
 include::../examples/media-player/src/Panels.roc[tag=eq-group]
 ----
 
-Keep the expanded state in a cell. Pass the cell's signal as `expanded` and
-write the new Boolean in `on_toggle`. Pass the body as a zero-argument
-function. Music keeps the disclosure state local to each section.
+Pass the expanded state as `expanded` and emit the new Boolean from
+`on_toggle`. Pass the body as a zero-argument function. Music keeps each
+section's open flag in `Model.window.open_sections` (`Store.section_open`).
 
 [specs="examples/media-player/tests/specs/eq.scm"]
 [source,roc]
@@ -154,9 +157,9 @@ function. Music keeps the disclosure state local to each section.
 include::../examples/media-player/src/Widgets.roc[tag=section-disclosure]
 ----
 
-Closing a section disposes its body and the body's local state. Keep values
-that should survive closing, such as the EQ settings, in an outer state or
-the store.
+Closing a section unmounts its body (and, in a Signals app, disposes the body's
+local state). Keep values that should survive closing, such as the EQ settings,
+in the model or store.
 
 [#show-a-measured-level]
 == Show a measured level
@@ -206,10 +209,10 @@ Contacts needs a name for a card:
 include::../examples/contacts/src/Editor.roc[tag=contact-save]
 ----
 
-`focusing` is an outbox of the store that sends `Focus` with the field's
-`focus_name`.
+`focusing` is an outbox of Contacts' Signals store (`pf.Signals`) that sends
+`Focus` with the field's `focus_name`.
 
-The message is a row of the grid that `Engine.when` inserts below the field.
+The message is a row of the grid that `Signals.when` (`Engine.when`) inserts below the field.
 `Ui.announce` posts the message for VoiceOver as the row appears, and again for each new
 `seq`. Contacts counts the refused saves for that. `Ui.tooltip` around the field gives it the same
 text as its accessibility help:

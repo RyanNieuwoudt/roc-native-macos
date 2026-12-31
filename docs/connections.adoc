@@ -161,8 +161,9 @@ endif::[]
 ----
 include::../examples/release-explorer/src/main.roc[tag=release-request]
 ----
-. Use a single `watch_latest` site. Each submission increments a serial,
-  even for the same project. The new value cancels any earlier transfer
+. Use a single `Tea.latest` key (`"fetch"`, or a single `Signals.watch_latest`
+  site in a Signals app). Each submission increments a serial,
+  even for the same project. The new command cancels any earlier transfer
   and prevents an older worker result from replacing the new list.
 +
 [source,roc]
@@ -198,13 +199,13 @@ that returned a list. Only their names enter local storage.
 [#upload-file]
 == Upload a file
 
-`Engine.upload` sends a file as the body of an HTTP request, and the page never has its bytes. The
+`Http.upload` (`pf.Http`) sends a file as the body of an HTTP request, and the page never has its bytes. The
 file can be one that the person chose or dropped, one that a job built with `Files.build!`, or a part that
 `slice` made. Large text, such as a JSON document, goes the same way: have a job build a file of it.
 
 . Declare `Grants.http` for the server. The app needs `Grants.files` too for `Ui.file_button`.
-. Keep the file in the value that the request watches, and ask for the upload in its plan. Here the handler of
-  `Ui.file_button` puts the file there, and the server stores it under its URL, so the method is `PUT`.
+. Start the request with `Tea.latest_with_progress` (or `Signals.watch_latest` in a Signals app). Here the handler of
+  `Ui.file_button` chooses the file, and the server stores it under its URL, so the method is `PUT`.
 +
 [source,roc]
 ----
@@ -212,9 +213,9 @@ include::../tests/apps/http/src/main.roc[tag=http-upload]
 ----
 . Read the answer as that of any other request. For `FileUnreadable`, ask the person to choose the file again:
   it has changed since the app got it, and nothing was sent.
-. To show how far it is, listen with `with_progress`, as for a download. `transfer.direction` is
+. To show how far it is, listen with `Tea.latest_with_progress` (or `with_progress` in Signals), as for a download. `transfer.direction` is
   `Sending` until the server has the file. The first report comes at once, with 0 bytes.
-. Quit doesn't wait for an upload, as for no other request. If the file must not be lost, let `Engine.guard_leave` read true until
+. Quit doesn't wait for an upload, as for no other request. If the file must not be lost, let `Tea.guard_leave` (or `Signals.guard_leave`) return true until
   the answer has come. Quit then asks xref:services.adoc#app-termination[as for an unsaved change].
 
 The host copies the file before it sends it. For a part, or a file on another disk, that takes time and room on

@@ -1,13 +1,13 @@
-import engine.Engine
-import engine.EngineHost
+import engine.Engine as Upstream
+import Effect
 
 ## Binary service operands for the macOS platform after the engine's generic
 ## service envelope.
 ServiceWire := [].{
 
 	## A lifecycle command has no operands or handles.
-	app_command : U16 -> Engine.Command
-	app_command = |kind| EngineHost.service_command({ kind, payload: [], handles: [] })
+	app_command : U16 -> Effect.Command
+	app_command = |kind| Effect.service_command({ kind, payload: [], handles: [] })
 
 	## An HTTP method token, excluding CONNECT, TRACE and TRACK.
 	Method :: Str.{
@@ -100,12 +100,11 @@ ServiceWire := [].{
 	## Prefix a UTF-8 string with its 32-bit byte length.
 	put_str : List(U8), Str -> List(U8)
 	put_str = |bytes, value| {
-		text = value.to_utf8()
-		if text.len() > 4294967295 {
+		len = value.count_utf8_bytes()
+		if len > 4294967295 {
 			crash "contract: service text exceeds wire width"
 		}
-		count = text.len().to_u32_wrap()
-		ServiceWire.put_u32(bytes, count).concat(text)
+		Json.append_json_string_bytes(ServiceWire.put_u32(bytes, len.to_u32_wrap()), value)
 	}
 
 	## Binary wire decoding error for service operands.
@@ -165,7 +164,7 @@ ServiceWire := [].{
 	}
 
 	## Append the timeout, the network policy bytes and the longest body.
-	request_policy : List(U8), { timeout : [Unlimited, Ms(Engine.Milliseconds)], cache : Cache, credentials : Credentials, max_bytes : U64 } -> List(U8)
+	request_policy : List(U8), { timeout : [Unlimited, Ms(Upstream.Milliseconds)], cache : Cache, credentials : Credentials, max_bytes : U64 } -> List(U8)
 	request_policy = |bytes, { timeout, cache, credentials, max_bytes }| {
 		ms = match timeout {
 			Unlimited => 0

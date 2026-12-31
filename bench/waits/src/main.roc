@@ -1,10 +1,11 @@
 app [grants, main] { pf: platform "../../../platform/main.roc" }
 
-import pf.Engine exposing [File]
-import pf.Files
+import pf.App
+import pf.Files exposing [File]
 import pf.Grants
+import pf.Signals
+import pf.SignalsUi as Ui
 import pf.System
-import pf.Ui
 import pf.Worker
 
 grants = Grants.use([Grants.workers])
@@ -13,12 +14,12 @@ size_key = "waits-jobs"
 
 ## Each button starts as many jobs as the boot storage says, all at once, so
 ## that specs of three sizes show what one more job costs (README.adoc).
-main : Engine.Program(_)
+main : App.Program(_)
 main =
-	Engine.program_store({ storage_keys: [size_key], max_inflight: 4096 }, |_boot| store, |boot| view(size_of(boot)))
+	Signals.program_store({ storage_keys: [size_key], max_inflight: 4096 }, |_boot| store, |boot| view(size_of(boot)))
 		.with_workers([wait.registration(), nap.registration(), endless.registration(), hold.registration(), make.registration(), read.registration(), keep.registration()])
 
-size_of = |boot| U64.from_str(Engine.boot_storage(boot, size_key) ?? "") ?? 16
+size_of = |boot| U64.from_str(App.boot_storage(boot, size_key) ?? "") ?? 16
 
 Problem : [WrongContext, NotWritten, NotRead]
 
@@ -118,18 +119,18 @@ Scene : [Nothing, Waiting, Mixed, Holding, Napping, Making, Reading(File), Keepi
 
 Answer : [Napped, AllRun, Ended, Made(File), Read(U64)]
 
-store = Engine.store(Bench, { scene: Engine.cell(Nothing), naps: Engine.cell(0.U64), reads: Engine.cell(0.U64), told: Engine.cell("Ready") }.Engine.Cells)
+store = Signals.store(Bench, { scene: Signals.cell(Nothing), naps: Signals.cell(0.U64), reads: Signals.cell(0.U64), told: Signals.cell("Ready") }.Signals.Cells)
 
 # TODO(open-top-level)
 cells : {
-	scene : Engine.Cell(_, Scene),
-	naps : Engine.Cell(_, U64),
-	reads : Engine.Cell(_, U64),
-	told : Engine.Cell(_, Str),
+	scene : Signals.Cell(_, Scene),
+	naps : Signals.Cell(_, U64),
+	reads : Signals.Cell(_, U64),
+	told : Signals.Cell(_, Str),
 }
 cells = store.cells()
 
-view : U64 -> Engine.Elem(Engine.StoreRoot(_))
+view : U64 -> Signals.Elem(Signals.StoreRoot(_))
 view = |size|
 	Ui.vstack(
 		{ padding: All(16), align: Fill },
@@ -144,14 +145,14 @@ view = |size|
 			Ui.text(cells.naps.signal().map(|n| "Naps: ${n.to_str()}"), {}),
 			Ui.text(cells.reads.signal().map(|n| "Reads: ${n.to_str()}"), {}),
 			Ui.text(cells.told.signal(), {}),
-			Engine.watch_latest(cells.scene.signal(), |scene| plan(scene, size), Engine.react(answered)),
+			Signals.watch_latest(cells.scene.signal(), |scene| plan(scene, size), Signals.react(answered)),
 		],
 	)
 
-ask_for = |scene| Engine.handle(|_| [cells.scene.set(scene), cells.naps.set(0)])
+ask_for = |scene| Signals.handle(|_| [cells.scene.set(scene), cells.naps.set(0)])
 
 ## With `size // 8 + 1` places, one stays free for those that wait.
-plan : Scene, U64 -> List(Engine.Ask(Answer, Worker.Error(Problem)))
+plan : Scene, U64 -> List(Signals.Ask(Answer, Worker.Error(Problem)))
 plan = |scene, size| match scene {
 	Nothing => []
 	Waiting => List.repeat(asked(wait, minute, Ended), size).append(asked(wait, all_run, AllRun))
@@ -166,10 +167,10 @@ plan = |scene, size| match scene {
 	Reading(file) => List.repeat(read.ask(file).map_ok(|count| Read(count)), size)
 }
 
-asked : Worker.Task(U64, U64, Problem), U64, Answer -> Engine.Ask(Answer, Worker.Error(Problem))
+asked : Worker.Task(U64, U64, Problem), U64, Answer -> Signals.Ask(Answer, Worker.Error(Problem))
 asked = |task, input, answer| task.ask(input).map_ok(|_| answer)
 
-answered : Scene, Try(Answer, Worker.Error(Problem)) -> List(Engine.Write(_))
+answered : Scene, Try(Answer, Worker.Error(Problem)) -> List(Signals.Write(_))
 answered = |_, result| match result {
 	Ok(Napped) => [cells.naps.update(|n| n + 1)]
 	Ok(Made(file)) => [cells.scene.set(Reading(file))]

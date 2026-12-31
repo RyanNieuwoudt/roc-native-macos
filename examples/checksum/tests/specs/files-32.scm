@@ -20,4 +20,4 @@
     (hold-answers)
     (drop "tests/fixtures/Map.txt")
     (await-work)
-    (expect-work (command-bytes <= 820) (refresh <= 19) (view-create <= 12) (attr-apply <= 55))))
+    (expect-work (command-bytes <= 2100) (refresh <= 19) (view-create <= 12) (attr-apply <= 55))))

@@ -1,9 +1,13 @@
 app [main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 
-main : Engine.Program(_)
-main = Engine.program_store({}, |_| store, |_| Ui.text("Grant probe", {}))
+Msg : [NoOp]
 
-store = Engine.store(Probe, { a: Engine.cell(0.U64), b: Engine.cell(0.U64) }.Engine.Cells)
+main : Tea.Program({}, Msg)
+main = Tea.program({
+	init: || ({}, Tea.none()),
+	update: |state, _| (state, Tea.none()),
+	view: |_| Ui.text("Grant probe", {}),
+})

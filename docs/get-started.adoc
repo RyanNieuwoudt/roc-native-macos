@@ -77,10 +77,10 @@ xref:windows.adoc#ask-before-a-destructive-action[Ask before a destructive actio
 ----
 my-app/
   README.md          what Music does and where to start changing it
-  src/main.roc       the program: its store, window and workers
+  src/main.roc       the program: TEA lifecycle, subscriptions, workers and synced effects
   src/Build.roc      typed values imported from the selected build variant
-  src/Store.roc      shared state, and the decisions that change it
-  src/Player.roc     the window, composed from the store and the panels
+  src/Store.roc      immutable Model, Msg and pure transitions returning { model, out }
+  src/Player.roc     the window, composed from the model and the panels
   src/Commands.roc   Playback and View menu items
   src/Words.roc      the lyrics over the picture, and reading lyric files
   src/Panels.roc     the queue and EQ panels
@@ -117,8 +117,8 @@ how to ship it without the default song.
 Roc owns the player's queue, controls, presets and lyrics; the platform
 owns decoding, the EQ's processing, the audio clock, the measurements and
 the drawing. Only `src/Media.roc` and `src/Visual.roc` speak to those:
-`Media` sends `Audio` commands from an outbox and hears its events and
-status (whose position times the lyrics), and `Visual` turns a preset's
+`Media` turns `Audio` commands into `Tea.Cmd` values via `Audio.send` and hears its events and
+status (whose position times the lyrics) through `Tea.sub`, and `Visual` turns a preset's
 scene (`logic/Scene.roc`) into a display-paced `Ui.surface` with a trail,
 under a `Ui.overlay` whose foreground holds the lyrics, so the words never
 enter the trail. The surface reads the measurements (`audio.waveform`,
@@ -173,28 +173,38 @@ lyrics setting and clears Read all so the current line follows playback.
 include::../examples/media-player/src/Store.roc[tag=lyrics-toggle]
 ----
 
-A view runs once when the window opens. An event runs a handler that returns
-writes. The engine applies the writes and wakes the views that read the
-changed cells.
+Music uses the platform's TEA paradigm (`pf.Tea` and `pf.TeaUi`):
+`Tea.program_boot` mounts `init`, `update`, `view` and `subscriptions`.
+An event produces a `Store.Msg`, `update` computes the next `Store.Model`
+plus any `Tea.Cmd(Store.Msg)`, and `view` describes the window from that model.
 
-* State more than one part of the window shares lives in the store
-  (`src/Store.roc`): the queue, the player, the EQ, the preset library, the
-  editor's draft and the lyrics choice. It changes only through decisions,
-  pure functions that return writes, tested with
-  `Store.store.after(writes).read(cell)`.
-* State one piece of the view cares about is local to it, in
-  `Engine.state(initial, |s| ...)`, as a folding section's is; it starts
-  again when that piece is rebuilt.
-* A value that follows from state is not state: `signal.map(...)`, or
-  `Engine.derive` when it is costly or read in several places.
-* Effects (reading a lyric file, saving, a worker job, a player command) are
-  asked for by sites that watch a signal (`Engine.watch_latest`,
-  `Engine.watch_changes`, `Engine.on_post`), and their answers come back as
-  writes (`Engine.react`). Decisions post player commands to the `media`
-  outbox with `Store.send`, and `Media.sender` sends them.
+* State lives in one immutable `Store.Model` (`src/Store.roc`): the queue,
+  the player, the EQ, the preset library, the editor's draft, the lyrics
+  choice, and UI state such as open disclosure sections and pending alerts.
+  Decisions are pure functions returning either a new `Model` or a `Step`
+  (`{ model, out }`), tested directly with `expect`.
+* Values derived from the model are plain functions (or cached on the model,
+  like `drawn`, when building them is costly).
+* Effects (reading a lyric file, saving storage, a worker job, a player
+  command, focusing a control) run as `Tea.Cmd` values emitted from `update`
+  (`Tea.exec`, `Tea.send`, `Tea.latest`, `Tea.cancel`) and as `Tea.Sub`
+  streams returned from `subscriptions` (`Tea.sub`, `Tea.guard_leave`).
+  Decisions emit typed `Store.Out` values; `main.roc` runs them through
+  `Audio.send`, `Storage.local_set`, `Files.*` and `Worker.Task`, and keeps
+  keyed workers, remembered files and the lyric cue timer in sync with the
+  model.
 * Rules that need no window go in `logic/`. Use `expect` and
   `roc run macos star --check` to check them. The modules in
   `src/` import that package.
+
+Most apps follow this TEA model. When a single screen needs fine-grained
+reactive list or table updates—like `examples/todos` with
+`SignalsUi.ordered_list`—embed a Signals island inside TEA with
+`Tea.island`, `Tea.island_store` and `Tea.emit_to_tea`. For complex reactive
+apps that prefer signals and stores throughout, import `pf.Signals` and
+`pf.SignalsUi` directly (as `examples/contacts` does). Both paradigms share
+`pf.Look`, `pf.App`, `pf.Effect`, `pf.Clock`, `pf.Http`, `pf.Storage`,
+`pf.Files` and the other service modules.
 
 The rules the player keeps:: Each lives in one place. The lyrics choice
 belongs to the player, and survives changing song or preset and a relaunch

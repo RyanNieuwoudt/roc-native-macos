@@ -1,4 +1,4 @@
-import Engine exposing [Table]
+import Signals exposing [Table]
 import time.GregorianDate
 
 ## Only staged for tests. A generic builder alone would accept a date from

@@ -1,4 +1,4 @@
-import Engine
+import Look
 import RowNumbers
 
 ## The selected rows of a list whose rows stay in a worker (`Ui.paged_list`).
@@ -64,7 +64,7 @@ RowSet(q) :: {
 	Lines : { version : U64, total : U64, lines : List(Line) }
 
 	## A gesture on a `paged_list`, with the lines that the list then held.
-	Gesture(q) :: { number : U64, gesture : Engine.Gesture, from : From, question : q, version : U64, look : Look }
+	Gesture(q) :: { number : U64, gesture : Look.Gesture, from : From, question : q, version : U64, look : PageLook }
 
 	## What the worker made of the gestures. `RowsChanged` says that one was a click
 	## on a row that had not loaded, and the rows have changed since. Nobody can
@@ -75,7 +75,7 @@ RowSet(q) :: {
 	## Read a gesture as the list sends it. Any order but 0 says that the lines
 	## have changed places since the user saw them. `row` is then the row that the
 	## user saw, if the list held it.
-	gesture : { asked : Engine.AskedGesture, row : [Row(U64), NoRow] }, { question : q, version : U64, total : U64, start : U64, lines : List(Line) } -> RowSet.Gesture(q)
+	gesture : { asked : Look.AskedGesture, row : [Row(U64), NoRow] }, { question : q, version : U64, total : U64, start : U64, lines : List(Line) } -> RowSet.Gesture(q)
 	gesture = |{ asked: { number, order, gesture: made }, row }, { question, version, total, start, lines }| {
 		from = match row {
 			_ if order == 0 => Here
@@ -324,7 +324,7 @@ RowSet(q) :: {
 	}
 
 	## The rows that a double-click or Return opened, in the last gesture or the last
-	## answer of the worker. Watch it with `Engine.watch_changes`. The number tells
+	## answer of the worker. Watch it with `Signals.watch_changes`. The number tells
 	## two of them on one row apart.
 	opened : RowSet(q) -> List({ number : U64, row : U64 })
 	opened = |set| set.opened
@@ -361,10 +361,10 @@ From : [Here, Moved(U64), Lost]
 ## What a gesture saw at the places that it names.
 Seen : [Seen(List([Known(Spot), Unknown(U64)])), Moved(U64), Lost]
 
-Asked(q) : { number : U64, gesture : Engine.Gesture, question : q, version : U64, total : U64, seen : Seen }
+Asked(q) : { number : U64, gesture : Look.Gesture, question : q, version : U64, total : U64, seen : Seen }
 
 ## The lines from `start` on, of `total` in the order that the list shows.
-Look : { start : U64, total : U64, lines : List(RowSet.Line) }
+PageLook : { start : U64, total : U64, lines : List(RowSet.Line) }
 
 State : { rows : RowNumbers, ends : Ends }
 
@@ -385,7 +385,7 @@ Kind : [Selected, Free, Title]
 Start : [From(U64), Gap(U64), Edge]
 
 ## The places that a gesture names.
-places_of : Engine.Gesture -> List(U64)
+places_of : Look.Gesture -> List(U64)
 places_of = |gesture| match gesture {
 	Only(place) | Toggle(place) | ToggleAlone(place) | Extend(place) | Activate(At(place)) | Lift(place) => [place]
 	Drag({ from, to }) => [from, to]
@@ -408,7 +408,7 @@ all_lines! = |{ question, version, total }, lines!| {
 
 ## Whether a gesture starts from the last one, and that was a click that came to
 ## nothing.
-is_astray : Ends, Engine.Gesture -> Bool
+is_astray : Ends, Look.Gesture -> Bool
 is_astray = |ends, gesture| ends == Astray and (
 	match gesture {
 		Extend(_) | Step(_) | ToggleFocus | Activate(Focus) | Show => Bool.True
@@ -426,7 +426,7 @@ same_order = |order, question, version| match order {
 ## The lines that most likely decide a gesture, and more of them if those did not: a
 ## few around the places that it is about. A range that is whole changes only between
 ## its last end and the new one, however long it is.
-near_of : Engine.Gesture, Seen, Bool, Ends -> List({ start : U64, count : U64 })
+near_of : Look.Gesture, Seen, Bool, Ends -> List({ start : U64, count : U64 })
 near_of = |gesture, seen, same, ends| {
 	margin = 64.U64
 	near = |places| match places {
@@ -456,7 +456,7 @@ near_of = |gesture, seen, same, ends| {
 
 ## A gesture with the places that its rows have in these lines. A place whose row
 ## had not loaded means a row only in the version that the user saw.
-moved_with : Engine.Gesture, Seen, Bool, Look -> Try(Engine.Gesture, [NoRow])
+moved_with : Look.Gesture, Seen, Bool, PageLook -> Try(Look.Gesture, [NoRow])
 moved_with = |gesture, seen, same, look| match seen {
 	Lost => Err(NoRow)
 	Moved(row) => match place_of(look, row) {
@@ -481,7 +481,7 @@ moved_with = |gesture, seen, same, look| match seen {
 	}
 }
 
-with_places : Engine.Gesture, List(U64) -> Engine.Gesture
+with_places : Look.Gesture, List(U64) -> Look.Gesture
 with_places = |gesture, places| match (gesture, places) {
 	(Only(_), [place]) => Only(place)
 	(Toggle(_), [place]) => Toggle(place)
@@ -500,7 +500,7 @@ unsteady = |ends| match ends {
 	NoEnds | Astray => ends
 }
 
-applied_one : RowSet(q), { number : U64, gesture : Engine.Gesture, question : q, version : U64 }, Look -> Try(RowSet(q), [Unread])
+applied_one : RowSet(q), { number : U64, gesture : Look.Gesture, question : q, version : U64 }, PageLook -> Try(RowSet(q), [Unread])
 	where [q.is_eq : q, q -> Bool]
 applied_one = |set, { number, gesture, question, version }, look| {
 	same = same_order(set.order, question, version)
@@ -581,7 +581,7 @@ changed = |rows, change| match change {
 
 ## What a gesture does, by the rules of the engine's selectable tables. `same`
 ## says that the places of the ends are of the order in `look`.
-decided : State, Engine.Gesture, Bool, Look -> Try(Done, [Unread])
+decided : State, Look.Gesture, Bool, PageLook -> Try(Done, [Unread])
 decided = |state, gesture, same, look| match gesture {
 	Nothing => Ok(still({ rows: RowNumbers.none(), ends: NoEnds }))
 	Everything => if look.lines.len() == look.total {
@@ -634,7 +634,7 @@ decided = |state, gesture, same, look| match gesture {
 }
 
 ## What Return opens: the row at the focus, or else the last selected row that is shown.
-opened_spot : State, Bool, Look -> Try([Opened(Spot), NoRow], [Unread])
+opened_spot : State, Bool, PageLook -> Try([Opened(Spot), NoRow], [Unread])
 opened_spot = |state, same, look| {
 	at_focus = match state.ends {
 		Ends({ focus, .. }) if state.rows.contains(focus.row) => match now(focus.row, focus.place, same, look)? {
@@ -656,11 +656,11 @@ opened_spot = |state, same, look| {
 still : State -> Done
 still = |state| { state, place: NoPlace, opens: Nothing }
 
-line_at : Look, U64 -> Try(RowSet.Line, [Unread])
+line_at : PageLook, U64 -> Try(RowSet.Line, [Unread])
 line_at = |{ start, lines, .. }, place| if (place < start) Err(Unread) else lines.get(place - start).map_err(|_| Unread)
 
 ## The row at a place that is known to have one.
-spot_at : Look, U64 -> Try(Spot, [Unread])
+spot_at : PageLook, U64 -> Try(Spot, [Unread])
 spot_at = |look, place| match line_at(look, place)? {
 	Row(row) => Ok({ row, place })
 	Heading => crash "internal: RowSet: a heading at an end of a range"
@@ -672,7 +672,7 @@ kind_of = |rows, line| match line {
 	Row(row) => if (rows.contains(row)) Selected else Free
 }
 
-kind_at : RowNumbers, Look, U64 -> Try(Kind, [Unread])
+kind_at : RowNumbers, PageLook, U64 -> Try(Kind, [Unread])
 kind_at = |rows, look, place| Ok(kind_of(rows, line_at(look, place)?))
 
 rows_of : List(RowSet.Line) -> List(U64)
@@ -690,13 +690,13 @@ rows_of = |lines| {
 }
 
 ## Where a row is, if the list shows it.
-place_of : Look, U64 -> Try(Place, [Unread])
+place_of : PageLook, U64 -> Try(Place, [Unread])
 place_of = |{ start, total, lines }, wanted| match lines.find_first_index(|line| line == Row(wanted)) {
 	Ok(index) => Ok(At(start + index))
 	Err(_) => if (lines.len() == total) Ok(NoPlace) else Err(Unread)
 }
 
-rows_in : Look, { from : U64, to : U64 } -> Try(List(U64), [Unread])
+rows_in : PageLook, { from : U64, to : U64 } -> Try(List(U64), [Unread])
 rows_in = |{ start, lines, .. }, { from, to }| if from >= to {
 	Ok([])
 } else if from < start or to > start + lines.len() {
@@ -705,7 +705,7 @@ rows_in = |{ start, lines, .. }, { from, to }| if from >= to {
 	Ok(rows_of(lines.sublist({ start: from - start, len: to - from })))
 }
 
-only_at : State, U64, Look -> Try(Done, [Unread])
+only_at : State, U64, PageLook -> Try(Done, [Unread])
 only_at = |state, place, look| match line_at(look, place)? {
 	Heading => Ok(still(state))
 	Row(row) => {
@@ -716,7 +716,7 @@ only_at = |state, place, look| match line_at(look, place)? {
 
 ## The rows between two places, and no others. The range starts at the one
 ## nearest to `from` and ends at the one nearest to `to`.
-swept : State, { from : U64, to : U64 }, Look -> Try(Done, [Unread])
+swept : State, { from : U64, to : U64 }, PageLook -> Try(Done, [Unread])
 swept = |state, { from, to }, look| {
 	low = U64.min(from, to)
 	picked = rows_in(look, { from: low, to: U64.min(U64.max(from, to) + 1, look.total) })?
@@ -734,7 +734,7 @@ swept = |state, { from, to }, look| {
 	}
 }
 
-toggled : State, U64, Look -> Try(Done, [Unread])
+toggled : State, U64, PageLook -> Try(Done, [Unread])
 toggled = |state, place, look| match line_at(look, place)? {
 	Row(row) if state.rows.contains(row) => {
 		# A range that went up goes on at the first block while it keeps the row
@@ -751,7 +751,7 @@ toggled = |state, place, look| match line_at(look, place)? {
 }
 
 ## A range starts at a row, beside the rows that are selected already.
-begun : State, U64, Look -> Try(Done, [Unread])
+begun : State, U64, PageLook -> Try(Done, [Unread])
 begun = |state, place, look| match line_at(look, place)? {
 	Heading => Ok(still(state))
 	Row(row) => {
@@ -768,7 +768,7 @@ taken_out = |state, { row, place }, was| {
 
 ## Where the row is that the user went to last, or else the last selected row
 ## that is shown.
-focus_place : State, Bool, Look -> Try(Place, [Unread])
+focus_place : State, Bool, PageLook -> Try(Place, [Unread])
 focus_place = |state, same, look| {
 	at_focus = match state.ends {
 		Ends({ focus, .. }) if focus.was != Chosen or state.rows.contains(focus.row) => now(focus.row, focus.place, same, look)?
@@ -783,13 +783,13 @@ focus_place = |state, same, look| {
 	}
 }
 
-now : U64, U64, Bool, Look -> Try(Place, [Unread])
+now : U64, U64, Bool, PageLook -> Try(Place, [Unread])
 now = |row, place, same, look| if (same) Ok(At(place)) else place_of(look, row)
 
 ## The selected rows from `place` outward, as far as their block goes: the place
 ## of the last one, the lines that the block has there, and the place of the row
 ## that ends it, or of the end of the list. A heading doesn't end a block.
-run_from : U64, Way, RowNumbers, Look -> Try({ any : Bool, last : U64, lines : { from : U64, to : U64 }, end : U64 }, [Unread])
+run_from : U64, Way, RowNumbers, PageLook -> Try({ any : Bool, last : U64, lines : { from : U64, to : U64 }, end : U64 }, [Unread])
 run_from = |place, way, rows, look| {
 	var $any = Bool.False
 	var $last = place
@@ -813,7 +813,7 @@ run_from = |place, way, rows, look| {
 
 ## The row that is `count`th from `place` on, itself included, among those of one
 ## of these kinds, or the last such row before the list ends.
-next_from : U64, Way, U64, List(Kind), RowNumbers, Look -> Try(Place, [Unread])
+next_from : U64, Way, U64, List(Kind), RowNumbers, PageLook -> Try(Place, [Unread])
 next_from = |place, way, wanted, kinds, rows, look| {
 	var $found = NoPlace
 	var $left = wanted
@@ -835,7 +835,7 @@ next_from = |place, way, wanted, kinds, rows, look| {
 Block : { first : Spot, last : Spot }
 
 ## The places of the selected rows that the list shows, if `look` holds them all.
-shown : State, Look -> Try(List(U64), [Unread])
+shown : State, PageLook -> Try(List(U64), [Unread])
 shown = |{ rows, .. }, { start, total, lines }| {
 	var $places = []
 	var $at = start
@@ -849,7 +849,7 @@ shown = |{ rows, .. }, { start, total, lines }| {
 }
 
 ## Where the first or the last block of selected rows starts and ends.
-block_at : [BesideFirst, BesideLast], State, Look -> Try([Block(Block), NoBlock], [Unread])
+block_at : [BesideFirst, BesideLast], State, PageLook -> Try([Block(Block), NoBlock], [Unread])
 block_at = |which, state, look| {
 	places = if (state.rows.count() == 0) [] else shown(state, look)?
 	match (if (which == BesideFirst) places.first() else places.last()) {
@@ -863,7 +863,7 @@ block_at = |which, state, look| {
 }
 
 ## The selected row that is nearest below a place, or else nearest above it.
-nearest : U64, State, Look -> Try(Place, [Unread])
+nearest : U64, State, PageLook -> Try(Place, [Unread])
 nearest = |place, state, look| {
 	places = shown(state, look)?
 	Ok(
@@ -877,7 +877,7 @@ nearest = |place, state, look| {
 	)
 }
 
-started : State, Bool, Look -> Try(Start, [Unread])
+started : State, Bool, PageLook -> Try(Start, [Unread])
 started = |state, same, look| {
 	block = |which| match block_at(which, state, look)? {
 		Block({ first, last }) => Ok(From(if (which == BesideFirst) first.place else last.place))
@@ -895,7 +895,7 @@ started = |state, same, look| {
 }
 
 ## The place `by` rows on from `from`, or the nearest one that can be selected.
-stepped : Start, I64, RowNumbers, Look -> Try(Place, [Unread])
+stepped : Start, I64, RowNumbers, PageLook -> Try(Place, [Unread])
 stepped = |from, by, rows, look| {
 	total = look.total
 	if total == 0 or by == 0 {
@@ -924,7 +924,7 @@ alone = |spot| { anchor: spot, focus: spot, clear: { from: spot.place, to: spot.
 ## A Shift-click makes a range from the anchor to `place`. Without one it starts
 ## at the selected row nearest to the row just taken out, or at the last one, or
 ## at the first row if none is selected.
-clicked : State, U64, Bool, Look -> Try(Done, [Unread])
+clicked : State, U64, Bool, PageLook -> Try(Done, [Unread])
 clicked = |state, place, same, look| {
 	last = || match block_at(BesideLast, state, look)? {
 		Block(block) => Ok(Range(alone(block.last)))
@@ -968,7 +968,7 @@ clicked = |state, place, same, look| {
 
 ## A selected row right beside the place of a row that left or isn't selected
 ## any more, first looked for in the direction `first`.
-beside : U64, Place, Way, State, Look -> Try(Place, [Unread])
+beside : U64, Place, Way, State, PageLook -> Try(Place, [Unread])
 beside = |was_at, found, first, state, look| {
 	(at, below) = match found {
 		At(place) => (place, place + 1)
@@ -988,7 +988,7 @@ beside = |was_at, found, first, state, look| {
 
 ## A step that extends moves one edge of a block of selected rows. No other row
 ## leaves the selection: a block that the range meets joins it.
-grown : State, I64, Bool, Look -> Try(Done, [Unread])
+grown : State, I64, Bool, PageLook -> Try(Done, [Unread])
 grown = |state, by, same, look| match state.ends {
 	NoEnds | Astray => grown_block(BesideLast, Edge, by, state, look)
 	Ends({ focus: { was: BesideFirst, .. }, .. }) => grown_block(BesideFirst, Edge, by, state, look)
@@ -1035,7 +1035,7 @@ between : U64, U64 -> { from : U64, to : U64 }
 between = |a, b| { from: U64.min(a, b), to: U64.max(a, b) }
 
 ## Where a range goes on whose focus row left.
-resumed : U64, Place, Place, Bool, State, Look -> Try(Place, [Unread])
+resumed : U64, Place, Place, Bool, State, PageLook -> Try(Place, [Unread])
 resumed = |here, at, from, up, state, look| {
 	edge = match from {
 		At(place) => At(run_from(place, if (up) Up else Down, state.rows, look)?.last)
@@ -1046,7 +1046,7 @@ resumed = |here, at, from, up, state, look| {
 
 ## Move an edge of the first or the last block. Without one, a range starts a
 ## step from `otherwise`.
-grown_block : [BesideFirst, BesideLast], Start, I64, State, Look -> Try(Done, [Unread])
+grown_block : [BesideFirst, BesideLast], Start, I64, State, PageLook -> Try(Done, [Unread])
 grown_block = |which, otherwise, by, state, look| match block_at(which, state, look)? {
 	Block({ first, last }) => {
 		(anchor, focus) = if (which == BesideFirst) (last, first) else (first, last)
@@ -1059,7 +1059,7 @@ grown_block = |which, otherwise, by, state, look| match block_at(which, state, l
 }
 
 ## Move the edge of the block around a range at which its focus is.
-grown_range : Span, I64, State, Look -> Try(Done, [Unread])
+grown_range : Span, I64, State, PageLook -> Try(Done, [Unread])
 grown_range = |range, by, state, look| {
 	(low, high) = if (range.anchor.place <= range.focus.place) (range.anchor, range.focus) else (range.focus, range.anchor)
 	first = if (low.place == 0 or range.clear.from < low.place) low else {
@@ -1085,7 +1085,7 @@ grown_range = |range, by, state, look| {
 
 ## A row that was taken out at `at` stays out, and a range starts at the next
 ## one.
-grown_apart : Start, U64, I64, State, Look -> Try(Done, [Unread])
+grown_apart : Start, U64, I64, State, PageLook -> Try(Done, [Unread])
 grown_apart = |start, at, by, state, look| {
 	way = if (by < 0) Up else Down
 	match stepped(start, if (way == Up) -1 else 1, state.rows, look)? {
@@ -1110,7 +1110,7 @@ grown_apart = |start, at, by, state, look| {
 
 ## Move the focus of a range `by` rows. A step past the anchor keeps the rows it
 ## goes over, so the other end becomes the anchor.
-moved : Span, I64, State, Look -> Try(Done, [Unread])
+moved : Span, I64, State, PageLook -> Try(Done, [Unread])
 moved = |range, by, state, look| match stepped(From(range.focus.place), by, state.rows, look)? {
 	NoPlace => Ok(still(state))
 	At(place) => {
@@ -1122,7 +1122,7 @@ moved = |range, by, state, look| match stepped(From(range.focus.place), by, stat
 }
 
 ## Move the focus of a range to the place that a step `by` rows reached.
-moved_to : Span, U64, Bool, I64, State, Look -> Try(Done, [Unread])
+moved_to : Span, U64, Bool, I64, State, PageLook -> Try(Done, [Unread])
 moved_to = |{ anchor, focus, clear }, reached, more, by, state, look| {
 	way = if (by < 0) Up else Down
 	passes = more or (focus.place > anchor.place and reached < anchor.place) or (focus.place < anchor.place and reached > anchor.place)
@@ -1146,7 +1146,7 @@ moved_to = |{ anchor, focus, clear }, reached, more, by, state, look| {
 
 ## A range from its anchor to `place`, in place of the blocks that hold
 ## either. The rows of the last range that stay in this one are not touched.
-extended : State, Span, U64, Look -> Try(Done, [Unread])
+extended : State, Span, U64, PageLook -> Try(Done, [Unread])
 extended = |state, { anchor, focus, clear }, place, look| {
 	low = U64.min(anchor.place, place)
 	high = U64.max(anchor.place, place)
@@ -1181,7 +1181,7 @@ extended = |state, { anchor, focus, clear }, place, look| {
 	Ok({ state: { rows, ends }, place: At(place), opens: Nothing })
 }
 
-rows_at : List({ from : U64, to : U64 }), Look -> Try(List(U64), [Unread])
+rows_at : List({ from : U64, to : U64 }), PageLook -> Try(List(U64), [Unread])
 rows_at = |spans, look| {
 	var $rows = []
 	for span in spans {

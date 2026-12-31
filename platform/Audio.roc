@@ -1,7 +1,7 @@
 import engine.EngineHost
-import ServiceWire
+import Effect
 import FileInternal
-import Engine
+import ServiceWire
 
 ## One local audio file played natively: a transport, a 10-band EQ and
 ## opt-in measurements of the signal (docs/services.adoc, "Audio").
@@ -62,7 +62,7 @@ Audio := [].{
 	## that is not a number is ignored, and a band other than 0 to 9 is a
 	## fatal error of the host.
 	Command : [
-		Load({ track : U64, file : Engine.File }),
+		Load({ track : U64, file : FileInternal.File }),
 		LoadAsset({ track : U64, path : Str }),
 		Play,
 		Resume,
@@ -154,23 +154,23 @@ Audio := [].{
 	## A subscription may be refused, or receive a malformed frame.
 	AudioError : [Refused, Malformed]
 
-	## A command for an effect plan. The service carries any file handle
-	## separately from the command bytes.
-	send : Command -> Engine.Ask(output, error)
-	send = |command| Engine.command(EngineHost.service_command(encode(command)))
+	## A fire-and-forget command for the audio service. The service carries
+	## any file handle separately from the command bytes.
+	send : Command -> Effect.Command
+	send = |command| Effect.service_command(encode(command))
 
 	## Session events, in order, for as long as the site lives.
-	events : () -> Engine.Ask(Event, AudioError)
+	events : () -> Effect.Ask(Event, AudioError)
 	events = || subscribe(341, [], read_event)
 
 	## The transport's status, now and at least every `every_ms` (16 to
 	## 60000) while playing.
-	status : { every_ms : U32 } -> Engine.Ask(Status, AudioError)
+	status : { every_ms : U32 } -> Effect.Ask(Status, AudioError)
 	status = |p| subscribe(342, ServiceWire.put_u32([], p.every_ms), read_status)
 
 	## Measurements while playing, at most every `every_ms` (16 to 60000).
 	## The first subscription turns measuring on, and the last turns it off.
-	analysis : { every_ms : U32 } -> Engine.Ask(Snapshot, AudioError)
+	analysis : { every_ms : U32 } -> Effect.Ask(Snapshot, AudioError)
 	analysis = |p| subscribe(343, ServiceWire.put_u32([], p.every_ms), read_snapshot)
 
 	## The EQ bands' centre frequencies in Hz, one octave wide each. A band
@@ -214,8 +214,8 @@ encode = |command| {
 	{ kind: 340, payload, handles: [] }
 }
 
-subscribe : U16, List(U8), (List(U8) -> Try(a, Audio.AudioError)) -> Engine.Ask(a, Audio.AudioError)
-subscribe = |kind, payload, read| EngineHost.service_ask(
+subscribe : U16, List(U8), (List(U8) -> Try(a, Audio.AudioError)) -> Effect.Ask(a, Audio.AudioError)
+subscribe = |kind, payload, read| Effect.ask(
 	{
 		kind,
 		payload,

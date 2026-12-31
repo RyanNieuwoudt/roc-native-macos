@@ -1,9 +1,10 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
 import pf.Charts
-import pf.Engine
 import pf.Grants
-import pf.Ui
+import pf.Layout
+import pf.Tea
+import pf.TeaUi as Ui
 
 grants = Grants.none
 
@@ -11,31 +12,90 @@ grants = Grants.none
 ## numbers, one with as many bars as there can be, one that is refused, lines with titles,
 ## a line with too many samples to step through with VoiceOver, and two whose size depends
 ## on their place.
-main : Engine.Program(_)
-main = Engine.program(
-	|| Engine.state(
-		"Two years",
-		|shown| Ui.vstack(
-			{ spacing: 12, align: Fill, width: Fill, height: Fill },
-			[
-				Ui.segmented(shown.signal(), { label: "Data", choices: Engine.const(Ui.choices(["Two years", "Nothing", "Many", "Refused", "Lines", "Long", "Sizes"])), on_change: shown.set_value(|_, chosen| chosen) }),
-				Ui.text(shown.signal().map(|name| Str.inspect(chart(name).map_ok(|_| "a chart"))), {}),
-				Engine.when(
-					shown.signal().map(|name| name == "Sizes"),
-					sizes,
-					|| Charts.view(shown.signal().map(|name| chart(name) ?? nothing), { height: Fixed(220) }),
-				),
-			],
+main : Tea.Program(Model, Msg)
+main = Tea.program({ init, update, view })
+
+Model : {
+	shown : Str,
+	main_size : Layout.Size,
+	main_hover : Ui.SurfaceHover,
+	small_size : Layout.Size,
+	small_hover : Ui.SurfaceHover,
+	fill_size : Layout.Size,
+	fill_hover : Ui.SurfaceHover,
+}
+
+Msg : [
+	Choose(Str),
+	MainSize(Layout.Size),
+	MainHover(Ui.SurfaceHover),
+	SmallSize(Layout.Size),
+	SmallHover(Ui.SurfaceHover),
+	FillSize(Layout.Size),
+	FillHover(Ui.SurfaceHover),
+]
+
+no_size : Layout.Size
+no_size = { width: 0, height: 0 }
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || (
+	{
+		shown: "Two years",
+		main_size: no_size,
+		main_hover: Outside,
+		small_size: no_size,
+		small_hover: Outside,
+		fill_size: no_size,
+		fill_hover: Outside,
+	},
+	Tea.none(),
+)
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	Choose(chosen) => ({ ..model, shown: chosen, main_hover: Outside, small_hover: Outside, fill_hover: Outside }, Tea.none())
+	MainSize(size) => ({ ..model, main_size: size }, Tea.none())
+	MainHover(hover) => ({ ..model, main_hover: hover }, Tea.none())
+	SmallSize(size) => ({ ..model, small_size: size }, Tea.none())
+	SmallHover(hover) => ({ ..model, small_hover: hover }, Tea.none())
+	FillSize(size) => ({ ..model, fill_size: size }, Tea.none())
+	FillHover(hover) => ({ ..model, fill_hover: hover }, Tea.none())
+}
+
+view : Model -> Tea.View(Msg)
+view = |model| Ui.vstack(
+	{ spacing: 12, align: Fill, width: Fill, height: Fill },
+	[
+		Ui.segmented(
+			model.shown,
+			{ label: "Data", choices: Ui.choices(["Two years", "Nothing", "Many", "Refused", "Lines", "Long", "Sizes"]), on_change: |c| Choose(c) },
 		),
-	),
+		Ui.text(Str.inspect(chart(model.shown).map_ok(|_| "a chart")), {}),
+		if model.shown == "Sizes" {
+			sizes(model)
+		} else {
+			Charts.tea_view(
+				chart(model.shown) ?? nothing,
+				{ size: model.main_size, hover: model.main_hover, on_size: |s| MainSize(s), on_hover: |h| MainHover(h), height: Fixed(220) },
+			)
+		},
+	],
 )
 
 ## One chart leaves the row to its neighbour, and the other takes the height that is left.
-sizes = || Ui.vstack(
+sizes : Model -> Tea.View(Msg)
+sizes = |model| Ui.vstack(
 	{ spacing: 12, align: Fill, width: Fill, height: Fill },
 	[
-		Ui.hstack({ spacing: 12 }, [Charts.view(Engine.const(nothing), { width: Fixed(200), height: Fixed(100) }), Ui.text("Beside the chart", {})]),
-		Charts.view(Engine.const(nothing), { height: Fill }),
+		Ui.hstack(
+			{ spacing: 12 },
+			[
+				Charts.tea_view(nothing, { size: model.small_size, hover: model.small_hover, on_size: |s| SmallSize(s), on_hover: |h| SmallHover(h), width: Fixed(200), height: Fixed(100) }),
+				Ui.text("Beside the chart", {}),
+			],
+		),
+		Charts.tea_view(nothing, { size: model.fill_size, hover: model.fill_hover, on_size: |s| FillSize(s), on_hover: |h| FillHover(h), height: Fill }),
 	],
 )
 

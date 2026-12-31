@@ -1,12 +1,14 @@
 import pf.Audio
-import pf.Engine exposing [Elem, File, Signal]
+import pf.Files exposing [File]
 import logic.Eq
 
 ## Translate between the queue and the platform's `Audio` session.
-## `Store.send` posts commands to the outbox, and `Media.sender` sends them.
-## `Media.session` delivers playback events to `Store.heard` and status updates to
-## `Store.followed`. The `track` on a load is the queue generation, so
-## those decisions can ignore replies for a song the listener left.
+## `Store` emits `Media.Command` values, which `main.roc` sends with
+## `Tea.exec(Audio.send(command))`. Subscriptions in `main.roc` deliver
+## playback events to `Store.heard`, status updates to `Store.followed`
+## and `Store.output_heard`, and measurements to the level meter. The
+## `track` on a load is the queue generation, so those decisions can
+## ignore replies for a song the listener left.
 ##
 ## `main.roc` requests the audio grant. The surface reads the host's audio
 ## measurements directly.
@@ -94,106 +96,6 @@ Media := [].{
 		output: { name: "", uid: "" },
 		eq: { processing: Equalized, preamp_db: 0, gains_db: [] },
 	}
-
-	## Sends each command that the app posts, for as long as it runs.
-	sender : () -> Engine.Sender(_, Command)
-	sender = || Engine.on_post(|command| [Audio.send(command)], Engine.ignore({}))
-
-	## The sites that load the first song and hear events and status: place them
-	## once in the window. `opening` is what the player is told when the
-	## window opens (loading the song the queue starts with), `reading` what
-	## the decisions need (the store's cells they read), `heard` the decision
-	## for an event and `followed` the one for a status.
-	session : { opening : List(Command), reading : Signal(ctx, s), heard : (s, Event -> List(Engine.Write(st))), followed : (s, Status -> List(Engine.Write(st))) } -> List(Elem(ctx))
-		where [ctx.store : () -> Engine.Reach(ctx, st)]
-	session = |{ opening, reading, heard, followed }| [
-		Engine.watch(Engine.const({}), |_| opening.map(Audio.send), Engine.ignore({})),
-		Engine.watch(
-			Engine.const({}),
-			|_| [Audio.events()],
-			Engine.react_by(
-				reading,
-				|r, _, answer|
-					match answer {
-						Ok(event) => heard(r, event)
-						Err(_) => []
-					},
-			),
-		),
-		Engine.watch(
-			Engine.const({}),
-			|_| [Audio.status({ every_ms: Media.status_ms })],
-			Engine.react_by(
-				reading,
-				|r, _, answer|
-					match answer {
-						Ok(status) => followed(r, status)
-						Err(_) => []
-					},
-			),
-		),
-	]
-
-	## Keep the session measuring while a song plays. Its subscription feeds
-	## the meter and keeps the drawing surface's native sources fed in specs
-	## that use a manual audio clock.
-	measuring : { player : Signal(ctx, Player), heard : ({ track : U64, db : I64 } -> List(Engine.Write(st))) } -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, st)]
-	measuring = |{ player, heard }|
-		Engine.watch_latest(
-			player.map(|p| p.status == Playing),
-			|on| if (on) [Audio.analysis({ every_ms: 100 })] else [],
-			Engine.react(
-				|_, result| match result {
-					Ok(sample) => heard({ track: sample.track, db: (sample.rms_db - 0.5).to_i64_wrap() })
-					Err(_) => []
-				},
-			),
-		)
-
-	## The site that follows which output is playing, for picture sync: a
-	## status about once a second, each to `heard` (`Store.output_heard`),
-	## which sends the offset kept for that output when it is not the one
-	## that applies.
-	output : { reading : Signal(ctx, s), heard : (s, Status -> List(Engine.Write(st))) } -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, st)]
-	output = |{ reading, heard }|
-		Engine.watch(
-			Engine.const({}),
-			|_| [Audio.status({ every_ms: 1000 })],
-			Engine.react_by(
-				reading,
-				|r, _, answer|
-					match answer {
-						Ok(status) => heard(r, status)
-						Err(_) => []
-					},
-			),
-		)
-
-	## A timer for the next lyric line: while playing, it fires when the
-	## position should reach `at` (the next cue's start), so a line changes
-	## on time however coarse the status reports are; the next status then
-	## confirms the position. `None` sets nothing.
-	boundary : { player : Signal(ctx, Player), at : Signal(ctx, [None, At(U64)]), reading : Signal(ctx, s), followed : (s, Status -> List(Engine.Write(st))) } -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, st)]
-	boundary = |{ player, at, reading, followed }|
-		Engine.watch_latest(
-			{ p: player, at }.Signal.map(|both| Media.wait(both.p, both.at)),
-			|pending|
-				match pending {
-					Wait({ ms, .. }) => [Engine.timer(ms.to_u32_wrap())]
-					NoWait => []
-				},
-			Engine.react_by(
-				reading,
-				|r, pending, _|
-					match pending {
-						Wait({ until, player: p, .. }) => followed(r, Media.status_at(p, until))
-						NoWait => []
-					},
-			),
-		)
 
 	## How long to wait for the position to reach `at`, while playing.
 	wait : Player, [None, At(U64)] -> [NoWait, Wait({ ms : U64, until : U64, player : Player })]

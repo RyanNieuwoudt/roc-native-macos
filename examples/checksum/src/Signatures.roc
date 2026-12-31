@@ -2,8 +2,9 @@
 ## to compare with, so these files get no row.
 import logic.Signature
 import pf.Cmd
-import pf.Engine exposing [Elem, File, Signal]
-import pf.Ui
+import pf.Files exposing [File]
+import pf.Tea exposing [View]
+import pf.TeaUi as Ui
 import pf.Worker
 
 ## The task, and how the window shows its answers.
@@ -13,15 +14,15 @@ Signatures := [].{
 	Signed : { name : Str, answer : Signature.Answer }
 
 	## The answers scroll, so that many of them leave the results in sight.
-	answers : Signal(ctx, List(Signed)) -> Elem(ctx)
-	answers = |found| Engine.when(
-		found.map(|all| all.is_empty()),
-		|| Ui.empty(),
-		|| Ui.scroll(
+	answers : List(Signed) -> View(msg)
+	answers = |found| if found.is_empty() {
+		Ui.empty()
+	} else {
+		Ui.scroll(
 			{ height: Fixed(72), width: Fill },
-			Ui.text(found.map(|all| Str.join_with(all.map(|one| Signature.line(one.name, one.answer)), "\n")), { width: Fill, style: Caption1, overflow: Wrap }),
-		),
-	)
+			Ui.text(Str.join_with(found.map(|one| Signature.line(one.name, one.answer)), "\n"), { width: Fill, style: Caption1, overflow: Wrap }),
+		)
+	}
 
 	# tag::check-signature[]
 	## Ask whether this Mac would open each file. macOS reads all of a file, which can take

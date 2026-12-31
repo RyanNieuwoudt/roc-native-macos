@@ -1,17 +1,18 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
+import pf.Signals
+import pf.App
 import pf.Grants
-import pf.Ui
+import pf.SignalsUi as Ui
 
 grants = Grants.none
 
 # TODO(omitted-signals)
-main : Engine.Program(_)
-main = Engine.program(
+main : App.Program(_)
+main = Signals.program(
 	||
 		Ui.list(
-			{ sort: Engine.const(Unsorted), label: "Column count check", columns: Columns([{ key: "one", heading: "One" }, { key: "two", heading: "Two" }]) },
-			Ui.row({ selected: Engine.const(Unselected), on_select: Engine.does([]) }, [Ui.text("Too few cells", {})]),
+			{ sort: Signals.const(Unsorted), label: "Column count check", columns: Columns([{ key: "one", heading: "One" }, { key: "two", heading: "Two" }]) },
+			Ui.row({ selected: Signals.const(Unselected), on_select: Signals.does([]) }, [Ui.text("Too few cells", {})]),
 		),
 )

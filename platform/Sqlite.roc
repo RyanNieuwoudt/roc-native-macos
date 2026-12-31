@@ -1,6 +1,5 @@
 import engine.EngineHost
 import engine.WireCodec
-import Engine
 import FileInternal
 import HandleWire
 import ServiceWire
@@ -195,7 +194,7 @@ Sqlite := [].{
 	## A whole file that a person picked or dropped, read-only. A range, and a
 	## file that a job or a response made, answer `InvalidFile`. SQLite makes no
 	## file beside a copy that came without its `-wal` file.
-	open_readonly_file! : Engine.File => Try(Db, OpenError)
+	open_readonly_file! : FileInternal.File => Try(Db, OpenError)
 	open_readonly_file! = |file| {
 		{ token, start, len } = FileInternal.file_ref(file)
 		open!([2] |> ServiceWire.put_u64(token) |> ServiceWire.put_u64(start) |> ServiceWire.put_u64(len))

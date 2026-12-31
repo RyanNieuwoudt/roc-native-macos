@@ -1,12 +1,16 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
 import pf.Grants
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 
 grants = Grants.none
 
-main : Engine.Program(_)
-main = Engine.program_store({}, |_| store, |_| Ui.vstack({}, [Ui.text("Grant probe", {}), Ui.file_button("Choose…", { on_files: Engine.handle(|_| []) })]))
+Msg : [Picked]
 
-store = Engine.store(Probe, { a: Engine.cell(0.U64), b: Engine.cell(0.U64) }.Engine.Cells)
+main : Tea.Program({}, Msg)
+main = Tea.program({
+	init: || ({}, Tea.none()),
+	update: |state, _| (state, Tea.none()),
+	view: |_| Ui.vstack({}, [Ui.text("Grant probe", {}), Ui.file_button("Choose…", { on_files: |_| Picked })]),
+})

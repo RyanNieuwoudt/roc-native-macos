@@ -1,5 +1,5 @@
 import engine.EngineHost
-import Engine
+import Effect
 import FileInternal
 import GrantHost
 import ServiceWire
@@ -21,12 +21,12 @@ Workspace := [].{
 	## ASCII first, as in `mailto:ada@example.com?subject=Two%20words`. `NotOpened`:
 	## macOS found no app for it, or could not open it. `Refused`: the page has too many
 	## requests in flight. One that `Engine.on_post` sends waits instead.
-	open_url : Str -> Engine.Ask({}, [NotGranted, InvalidUrl, NotOpened, Refused])
+	open_url : Str -> Effect.Ask({}, [NotGranted, InvalidUrl, NotOpened, Refused])
 	open_url = |url|
 		if is_url(url) {
-			EngineHost.service_ask(request(url_kind, ServiceWire.put_str([], url), [], None), url_outcome)
+			Effect.ask(request(url_kind, ServiceWire.put_str([], url), [], None), url_outcome)
 		} else {
-			EngineHost.service_ask(request(url_kind, [], [], Refused([])), |_| Err(InvalidUrl))
+			Effect.ask(request(url_kind, [], [], Refused([])), |_| Err(InvalidUrl))
 		}
 
 	## Open a file in its default app, as a double-click in Finder does. The app lists
@@ -40,8 +40,8 @@ Workspace := [].{
 	## `Files.stored` or `Files.asset` gave it, or it is a pasted picture or a promised file, so the person has no such file. Save it with
 	## `Files.save_file`, and open the file in its answer. The others are those of
 	## `open_url`.
-	open_file : Engine.File -> Engine.Ask({}, [NotGranted, FileGone, NotSaved, NotOpened, Refused])
-	open_file = |file| EngineHost.service_ask(request(file_kind, [], [handle(file)], None), file_outcome)
+	open_file : FileInternal.File -> Effect.Ask({}, [NotGranted, FileGone, NotSaved, NotOpened, Refused])
+	open_file = |file| Effect.ask(request(file_kind, [], [handle(file)], None), file_outcome)
 
 	## Show 1 to 256 files in Finder, selected in their folders. The app lists
 	## `Grants.files`. The files are found as `open_file` finds them.
@@ -49,14 +49,14 @@ Workspace := [].{
 	## `missing` counts the files that are not shown because they are gone or were never
 	## saved. When none can be shown, the answer is `FileGone`, or `NotSaved` when the
 	## person had none of them.
-	show_in_finder : List(Engine.File) -> Engine.Ask({ missing : U64 }, [NotGranted, NoFiles, TooManyFiles, FileGone, NotSaved, Refused])
+	show_in_finder : List(FileInternal.File) -> Effect.Ask({ missing : U64 }, [NotGranted, NoFiles, TooManyFiles, FileGone, NotSaved, Refused])
 	show_in_finder = |files|
 		if files.is_empty() {
-			EngineHost.service_ask(request(show_kind, [], [], Refused([])), |_| Err(NoFiles))
+			Effect.ask(request(show_kind, [], [], Refused([])), |_| Err(NoFiles))
 		} else if files.len() > max_files {
-			EngineHost.service_ask(request(show_kind, [], [], Refused([])), |_| Err(TooManyFiles))
+			Effect.ask(request(show_kind, [], [], Refused([])), |_| Err(TooManyFiles))
 		} else {
-			EngineHost.service_ask(request(show_kind, [], files.map(handle), None), show_outcome)
+			Effect.ask(request(show_kind, [], files.map(handle), None), show_outcome)
 		}
 }
 

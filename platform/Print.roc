@@ -1,6 +1,6 @@
 import engine.EngineHost
+import Effect
 import Effects
-import Engine
 import FileInternal
 import ServiceWire
 
@@ -114,7 +114,7 @@ Print := [].{
 	## With `with_progress` on the reaction, the first report comes when the person has
 	## pressed Print. The next ones have the number of the page made last in `done`. The
 	## request can be cancelled only before the first.
-	show : Print.Document, Print.ShowProps -> Engine.Ask(Print.Answer, Print.ShowError)
+	show : Print.Document, Print.ShowProps -> Effect.Ask(Print.Answer, Print.ShowError)
 	show = |document, Print.ShowProps.({ title, orientation })| {
 		way = match orientation {
 			Portrait => 0
@@ -122,9 +122,9 @@ Print := [].{
 		}
 		head = ServiceWire.put_str([way], title)
 		match document {
-			Short(bytes) => EngineHost.service_ask(request(head.concat(bytes), [], None), outcome)
-			Built(file) => EngineHost.service_ask(request(head, [FileInternal.file_range(file).handle], None), outcome)
-			TooLong => EngineHost.service_ask(request([], [], Refused([])), |_| Err(TooLarge))
+			Short(bytes) => Effect.ask(request(head.concat(bytes), [], None), outcome)
+			Built(file) => Effect.ask(request(head, [FileInternal.file_range(file).handle], None), outcome)
+			TooLong => Effect.ask(request([], [], Refused([])), |_| Err(TooLarge))
 		}
 	}
 }

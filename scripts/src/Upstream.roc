@@ -27,7 +27,7 @@ Upstream := [].{
 		{ path: "docs/test.adoc", texts: ["\"add a todo\"", "add-a-todo"] },
 		{ path: "docs/windows.adoc", texts: ["tag=todo-window"] },
 		{ path: "examples/todos/", texts: ["todo", "Todo"] },
-		{ path: "platform/Engine.roc", texts: ["todo", "Todo"] },
+		{ path: "platform/Signals.roc", texts: ["todo", "Todo"] },
 		{ path: "scripts/check_all.roc", texts: ["`TODO(name)`", "\"todo\""] },
 		{ path: "plans/", texts: ["`TODO`", "\"todo\"", "todo_list", "|key, todo|", "todo_row(key, todo)", "title(todo)", "a TODO that"] },
 	]

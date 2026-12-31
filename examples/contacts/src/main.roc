@@ -10,13 +10,14 @@ app [grants, main] {
 import logic.Cards
 import logic.Desk
 import pf.App
-import pf.Engine exposing [Elem, File, Signal, Table]
+import pf.Files exposing [File]
 import pf.Format
-import pf.Files
 import pf.Grants
-import pf.RowSet
 import pf.Print
-import pf.Ui
+import pf.RowSet
+import pf.Signals exposing [Elem, Signal, Table]
+import pf.SignalsUi as Ui
+import pf.Storage
 import pf.Worker
 import Directory
 import Editor
@@ -33,20 +34,20 @@ expect Grants.check(grants) == Ok({})
 ## The committed cards stay in the database. The page holds the rows near those
 ## in sight and the card beside them, and `Desk` says what to ask for next.
 ## A form edits a draft. So the page stays quick however many people there are.
-main : Engine.Program(_)
-main = Engine.program_store({ storage_keys: ["book"] }, start, |boot| view(boot.region))
+main : App.Program(_)
+main = Signals.program_store({ storage_keys: ["book"] }, start, |boot| view(boot.region))
 	.with_workers([Shelf.ask.registration(), Shelf.import_cards.registration(), Shelf.export_file.registration(), Shelf.drop_file.registration()])
 
 ## The number of the book is 1 until a person starts a new one beside a
 ## damaged one.
-start : Engine.Boot -> Engine.Store(_, _)
-start = |boot| State.store.with_initial(State.cells.book, U64.from_str(Engine.boot_storage(boot, "book") ?? "") ?? 1).sending(senders(boot.region))
+start : App.Boot -> Signals.Store(_, _)
+start = |boot| State.store.with_initial(State.cells.book, U64.from_str(App.boot_storage(boot, "book") ?? "") ?? 1).sending(senders(boot.region))
 
-view : Format.Region -> Elem(Engine.StoreRoot(_))
+view : Format.Region -> Elem(Signals.StoreRoot(_))
 view = |region| Ui.windows(
 	[
 		# The directory has the whole menu bar. Without it, an open card can still be printed.
-		Engine.when(State.cells.directory_open.signal(), || directory_window(region), || Ui.menu_bar({ file: [print_item()] }, [])),
+		Signals.when(State.cells.directory_open.signal(), || directory_window(region), || Ui.menu_bar({ file: [print_item()] }, [])),
 		Editor.windows(),
 	].concat(effect_sites()),
 )
@@ -57,18 +58,18 @@ view = |region| Ui.windows(
 ## A quit asks the windows that are `edited`. This one is not while a card has
 ## changes, so the cards come first: what they save on the way can still fail, and
 ## the alert here says so. A close with open questions and changed cards takes the same way.
-directory_window : Format.Region -> Elem(Engine.StoreRoot(_))
+directory_window : Format.Region -> Elem(Signals.StoreRoot(_))
 directory_window = |region|
 	Ui.window(
 		{
-			title: Engine.const(Title("Contacts")),
+			title: Signals.const(Title("Contacts")),
 			focus_name: Named("directory"),
-			on_activate: Handle(Engine.handle(|_| [State.cells.cards.update(|cards| cards.step(Leave))])),
+			on_activate: Handle(Signals.handle(|_| [State.cells.cards.update(|cards| cards.step(Leave))])),
 			startup: { size: Size({ width: 1080, height: 620 }) },
 			status_bar: StatusBar(status_bar(region)),
 			edited: open_questions().map2(State.has_changes(), |questions, typed| !questions.is_empty() and !typed),
 			close: Handle(
-				Engine.handle_by(
+				Signals.handle_by(
 					open_questions().map2(State.has_changes(), |questions, typed| { questions, typed }),
 					|{ questions, typed }, _| if (questions.is_empty()) [State.cells.directory_open.set(Bool.False)] else if (typed) State.leave(App.quit()) else [State.cells.leaving.set(Presented)],
 				),
@@ -86,7 +87,7 @@ directory_window = |region|
 # tag::contact-content[]
 ## The people beside the card, under the toolbar. A vCard can be dropped anywhere
 ## on them. The menu bar has the commands too.
-content : Format.Region -> Elem(Engine.StoreRoot(_))
+content : Format.Region -> Elem(Signals.StoreRoot(_))
 content = |region|
 	Ui.vstack(
 		{ align: Fill },
@@ -105,7 +106,7 @@ content = |region|
 						{
 							label: "Search contacts",
 							placeholder: "Name, company or city",
-							on_input: Engine.handle(|typed| State.at_desk(|desk| desk.search(typed))),
+							on_input: Signals.handle(|typed| State.at_desk(|desk| desk.search(typed))),
 						},
 					),
 					# end::contact-search[]
@@ -118,14 +119,14 @@ content = |region|
 						Ui.menu_separator(),
 						Ui.menu_action({
 							title: "Import…",
-							on_run: Engine.handle(|_| [State.cells.panel_open.set(Bool.True), State.cells.picking.post({})]),
+							on_run: Signals.handle(|_| [State.cells.panel_open.set(Bool.True), State.cells.picking.post({})]),
 							# One import at a time, and no second panel. A dropped file hears why it must wait.
 							enabled: State.cells.desk.signal().map2(State.cells.panel_open.signal(), |desk, is_open| desk.is_numbered() and !desk.is_importing() and !is_open),
 						}),
-						Ui.menu_action({ title: "Export vCard…", on_run: Engine.handle(|_| request_export(VCardFile)) }),
+						Ui.menu_action({ title: "Export vCard…", on_run: Signals.handle(|_| request_export(VCardFile)) }),
 						# What a drag of the selected people gives, for the keyboard.
 						Ui.menu_action({ title: "Export Selected…", on_run: export_selected(), enabled: has_card() }),
-						Ui.menu_action({ title: "Export CSV…", on_run: Engine.handle(|_| request_export(CsvFile)) }),
+						Ui.menu_action({ title: "Export CSV…", on_run: Signals.handle(|_| request_export(CsvFile)) }),
 						Ui.menu_separator(),
 						print_item(),
 					],
@@ -135,7 +136,7 @@ content = |region|
 			# The Delete key and Edit > Delete, only while this window is in front.
 			Ui.edit_command(Delete, { on_run: Directory.delete_chosen(), enabled: has_card() }),
 			Ui.drop_zone(
-				{ on_drop: Engine.handle_by(at_import(), receive), padding: Zero, outline: WhileDragging, height: Fill },
+				{ on_drop: Signals.handle_by(at_import(), receive), padding: Zero, outline: WhileDragging, height: Fill },
 				Ui.split(
 					{ opening_primary: 560, min_primary: 300, min_secondary: 240, remember: Remember("contacts-card") },
 					{ primary: Directory.table(), secondary: Directory.card(region) },
@@ -153,14 +154,14 @@ content = |region|
 # tag::contact-print[]
 ## Print the card in front as it is, or the list as the person sees it now. A list
 ## can be long, so a job describes it.
-print_item : () -> Elem(Engine.StoreRoot(_))
+print_item : () -> Elem(Signals.StoreRoot(_))
 print_item = || {
 	at = State.cells.cards.signal().map2(State.cells.drafts.signal(), |cards, drafts| { target: cards.for_print(), drafts })
 	Ui.menu_action({
 		title: "Print…",
 		key: Key(Ui.command_key("p")),
 		enabled: at.map(|{ target, .. }| target != Nothing),
-		on_run: Engine.handle_by(
+		on_run: Signals.handle_by(
 			at,
 			|{ target, drafts }, _| match target {
 				Card(id) => drafts.get(Cards.name(Contact(id))).map_ok(|form| [State.print(Editor.on_paper(form))]) ?? []
@@ -175,50 +176,50 @@ print_item = || {
 
 ## Whether the page shows somebody who is selected.
 has_card : () -> Signal(ctx, Bool)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
+	where [ctx.store : () -> Signals.Reach(ctx, _)]
 has_card = || State.shown().map(|{ card, .. }| card != Nobody)
 
 ## How many people the list has, and what the files came to.
-status_bar : Format.Region -> Elem(Engine.StoreRoot(_))
+status_bar : Format.Region -> Elem(Signals.StoreRoot(_))
 status_bar = |region| Ui.hstack(
 	{ spacing: 8, align: Center, width: Fill },
 	[
 		Ui.text(State.shown().map(|{ is_ready, people, total, .. }| if (is_ready) "${Format.integer(people, region)} of ${Format.integer(total, region)}" else ""), { style: Caption1, color: SecondaryLabel, digits: Monospaced }),
 		# tag::import-bar[]
 		# Only this bar reads the cell, so a report draws nothing else.
-		Engine.when(State.cells.read.signal().map(|read| read != Idle), || Ui.progress_bar(State.cells.read.signal(), { label: "Import", size: Small, width: Fixed(160) }), Ui.empty),
+		Signals.when(State.cells.read.signal().map(|read| read != Idle), || Ui.progress_bar(State.cells.read.signal(), { label: "Import", size: Small, width: Fixed(160) }), Ui.empty),
 		# end::import-bar[]
-		Engine.when(
-			{ desk: State.cells.desk.signal(), papers: State.cells.papers.signal(), now: State.cells.printing.signal() }.Engine.Signal.map(|{ desk, papers, now }| desk.is_printing() or papers.len() > State.on_the_way(papers, now).len()),
+		Signals.when(
+			{ desk: State.cells.desk.signal(), papers: State.cells.papers.signal(), now: State.cells.printing.signal() }.Signals.Signal.map(|{ desk, papers, now }| desk.is_printing() or papers.len() > State.on_the_way(papers, now).len()),
 			|| Ui.hstack(
 				{ spacing: 8, align: Center },
 				[
 					Ui.text("Preparing the pages…", { style: Caption1 }),
-					Ui.button("Stop", { on_press: Engine.handle_by(State.cells.papers.signal().map2(State.cells.printing.signal(), |papers, now| (papers, now)), |(papers, now), _| stop_printing(papers, now)), size: Small }),
+					Ui.button("Stop", { on_press: Signals.handle_by(State.cells.papers.signal().map2(State.cells.printing.signal(), |papers, now| (papers, now)), |(papers, now), _| stop_printing(papers, now)), size: Small }),
 				],
 			),
 			Ui.empty,
 		),
 		# Nobody can take these pages back, so there is no Stop.
-		Engine.when(State.cells.printing.signal().map(|now| now != NotYet), || Ui.text(State.cells.printing.signal().map(pages_text), { style: Caption1, digits: Monospaced }), Ui.empty),
+		Signals.when(State.cells.printing.signal().map(|now| now != NotYet), || Ui.text(State.cells.printing.signal().map(pages_text), { style: Caption1, digits: Monospaced }), Ui.empty),
 		Ui.text(State.cells.notice.signal(), { style: Caption1, overflow: Wrap, width: Fill }),
-		Engine.when(State.cells.unsure.signal().map(State.is_unsure), || Ui.button("Import Again", { on_press: Engine.handle_by(State.cells.unsure.signal(), |ended, _| import_again(ended)), size: Small }), Ui.empty),
+		Signals.when(State.cells.unsure.signal().map(State.is_unsure), || Ui.button("Import Again", { on_press: Signals.handle_by(State.cells.unsure.signal(), |ended, _| import_again(ended)), size: Small }), Ui.empty),
 	],
 )
 
 ## Say what waits and what failed. An edit stays at the desk until the book has
 ## it, so nothing is lost when the disk is full.
-desk_notes : () -> Elem(Engine.StoreRoot(_))
+desk_notes : () -> Elem(Signals.StoreRoot(_))
 desk_notes = || {
 	note = State.cells.desk.signal().map(note_of)
-	Engine.when(
+	Signals.when(
 		note.map(|{ text, .. }| !text.is_empty()),
 		|| Ui.hstack(
 			{ spacing: 8, align: Center, padding: All(8) },
 			[
 				Ui.text(note.map(|{ text, .. }| text), { style: Caption1, overflow: Wrap, width: Fill }),
-				Engine.when(note.map(|{ offer, .. }| offer == Again), || Ui.button("Try Again", { on_press: Engine.handle(|_| State.at_desk(|desk| desk.again())), size: Small }), Ui.empty),
-				Engine.when(note.map(|{ offer, .. }| offer == NewBook), || Ui.button("Start a New Address Book", { on_press: Engine.handle(|_| [State.cells.book.update(|number| number + 1)].concat(State.at_desk(|desk| desk.start_over(State.alone)))), size: Small }), Ui.empty),
+				Signals.when(note.map(|{ offer, .. }| offer == Again), || Ui.button("Try Again", { on_press: Signals.handle(|_| State.at_desk(|desk| desk.again())), size: Small }), Ui.empty),
+				Signals.when(note.map(|{ offer, .. }| offer == NewBook), || Ui.button("Start a New Address Book", { on_press: Signals.handle(|_| [State.cells.book.update(|number| number + 1)].concat(State.at_desk(|desk| desk.start_over(State.alone)))), size: Small }), Ui.empty),
 			],
 		),
 		Ui.empty,
@@ -242,7 +243,7 @@ note_of = |desk| {
 ## What the person must read before the app may end: edits that failed, and an
 ## import of which nobody knows whether it happened.
 open_questions : () -> Signal(ctx, List({ text : Str, detail : Str }))
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
+	where [ctx.store : () -> Signals.Reach(ctx, _)]
 open_questions = || State.cells.desk.signal().map2(
 	State.cells.unsure.signal(),
 	|desk, unsure| {
@@ -255,7 +256,7 @@ open_questions = || State.cells.desk.signal().map2(
 ## Shown when the person closes the directory or quits with open questions. Quit
 ## Anyway answers for the directory as it is then. If somebody typed in a card
 ## since, the card asks, and if its save fails, this alert asks once more.
-unsaved_alert : () -> Elem(Engine.StoreRoot(_))
+unsaved_alert : () -> Elem(Signals.StoreRoot(_))
 unsaved_alert = || Ui.alert(
 	open_questions().map(|questions| Str.join_with(questions.map(|{ text, .. }| text), " ")),
 	{
@@ -263,8 +264,8 @@ unsaved_alert = || Ui.alert(
 		detail: open_questions().map(|questions| Str.join_with(questions.map(|{ detail, .. }| detail), " ")),
 		style: Warning,
 		buttons: [
-			{ title: "Don’t Quit", role: Cancel, on_press: Engine.handle(|_| State.leave(App.cancel_quit())) },
-			{ title: "Quit Anyway", role: Destructive, on_press: Engine.handle(|_| State.leave(App.continue_quit())) },
+			{ title: "Don’t Quit", role: Cancel, on_press: Signals.handle(|_| State.leave(App.cancel_quit())) },
+			{ title: "Quit Anyway", role: Destructive, on_press: Signals.handle(|_| State.leave(App.continue_quit())) },
 		],
 	},
 )
@@ -272,22 +273,22 @@ unsaved_alert = || Ui.alert(
 # tag::contact-worker-sites[]
 ## Keep the effect sites mounted even when the directory closes ahead of an
 ## editor. `ask` has the database while it runs, and its answer brings it back.
-effect_sites : () -> List(Elem(Engine.StoreRoot(_)))
+effect_sites : () -> List(Elem(Signals.StoreRoot(_)))
 effect_sites = || [
 	# The jobs save what waits, and a quit waits for them. This is for what
 	# failed or nobody knows, and for what is typed in an open card.
-	Engine.guard_leave({ desk: State.cells.desk.signal(), questions: open_questions(), typed: State.has_changes() }.Engine.Signal.map(|{ desk, questions, typed }| desk.waiting() > 0 or !questions.is_empty() or typed)),
-	Engine.watch_latest(
-		{ job: State.cells.desk.signal().map(|desk| desk.job()), book: State.cells.book.signal() }.Engine.Signal,
+	Signals.guard_leave({ desk: State.cells.desk.signal(), questions: open_questions(), typed: State.has_changes() }.Signals.Signal.map(|{ desk, questions, typed }| desk.waiting() > 0 or !questions.is_empty() or typed)),
+	Signals.watch_latest(
+		{ job: State.cells.desk.signal().map(|desk| desk.job()), book: State.cells.book.signal() }.Signals.Signal,
 		|{ job, book }| match job {
 			NoJob => []
 			Job({ request, .. }) => [Shelf.ask.ask({ name: Shelf.name_of(book), request })]
 		},
-		Engine.react_by(State.cells.cards.signal().map2(State.cells.desk.signal(), |cards, desk| (cards, desk)), |(cards, desk), _, result| answered(cards, desk, result)),
+		Signals.react_by(State.cells.cards.signal().map2(State.cells.desk.signal(), |cards, desk| (cards, desk)), |(cards, desk), _, result| answered(cards, desk, result)),
 	),
-	Engine.watch_changes(State.cells.book.signal(), |number| [Engine.command(Engine.storage_set(Local, { key: "book", value: number.to_str() }))], Engine.ignore({})),
-	Engine.watch_latest(
-		{ export: State.cells.desk.signal().map(|desk| desk.exporting()), book: State.cells.book.signal() }.Engine.Signal,
+	Signals.watch_changes(State.cells.book.signal(), |number| [Signals.command(Storage.set(Local, { key: "book", value: number.to_str() }))], Signals.ignore({})),
+	Signals.watch_latest(
+		{ export: State.cells.desk.signal().map(|desk| desk.exporting()), book: State.cells.book.signal() }.Signals.Signal,
 		|{ export, book }| match export {
 			NoExport => []
 			Export({ file, .. }) => {
@@ -298,20 +299,20 @@ effect_sites = || [
 				[task.ask({ name: Shelf.name_of(book), export: file })]
 			}
 		},
-		Engine.react_by(State.cells.drops.signal(), |drops, { export, .. }, answer| exported(drops, export, answer)),
+		Signals.react_by(State.cells.drops.signal(), |drops, { export, .. }, answer| exported(drops, export, answer)),
 	),
 	# One print after the other. `Print.show` measures the document before its panel
 	# opens, and Stop takes it out of `papers`, which cancels that. It says how far the
 	# pages are once the person has pressed Print.
 	# tag::print-site[]
-	Engine.watch_latest(
+	Signals.watch_latest(
 		State.cells.papers.signal().map(|papers| papers.first()),
 		|first| match first {
 			Ok({ paper: { document, title, orientation, .. }, .. }) => [Print.show(document, { title, orientation })]
 			Err(_) => []
 		},
-		Engine.react(|first, answer| printed(first.map_ok(|{ paper, .. }| paper.notice) ?? "", answer))
-			.with_progress({ every_ms: 100 }, Engine.react_progress(|_, { done, total, .. }| [State.cells.printing.set(Page({ done, total }))])),
+		Signals.react(|first, answer| printed(first.map_ok(|{ paper, .. }| paper.notice) ?? "", answer))
+			.with_progress({ every_ms: 100 }, Signals.react_progress(|_, { done, total, .. }| [State.cells.printing.set(Page({ done, total }))])),
 	),
 	# end::print-site[]
 ]
@@ -320,14 +321,14 @@ effect_sites = || [
 
 # tag::contact-senders[]
 ## What sends each outbox, for as long as the app runs.
-senders : Format.Region -> List(Engine.StoreSender(_))
+senders : Format.Region -> List(Signals.StoreSender(_))
 senders = |region| [
-	State.cells.focusing.sent_by(Engine.on_post(|name| [Engine.command(Focus(name))], Engine.ignore({}))),
-	State.cells.quitting.sent_by(Engine.on_post(|command| [Engine.command(command)], Engine.ignore({}))),
+	State.cells.focusing.sent_by(Signals.on_post(|name| [Signals.command(Focus(name))], Signals.ignore({}))),
+	State.cells.quitting.sent_by(Signals.on_post(|command| [Signals.command(command)], Signals.ignore({}))),
 	State.cells.picking.sent_by(
-		Engine.on_post(
+		Signals.on_post(
 			|_| [Files.pick_files({ filters: ["vcf"] })],
-			Engine.react_by(
+			Signals.react_by(
 				at_import(),
 				|held, _, answer| [State.cells.panel_open.set(Bool.False)].concat(
 					match answer {
@@ -341,21 +342,21 @@ senders = |region| [
 	),
 	# tag::import-site[]
 	State.cells.importing.sent_by(
-		Engine.on_post_by(
+		Signals.on_post_by(
 			State.cells.book.signal(),
 			|book, { file, first }| [Shelf.import_cards.ask({ name: Shelf.name_of(book), file, first })],
-			Engine.react(|asked, answer| imported(region, asked, answer))
-				.with_progress({ every_ms: 100 }, Engine.react_progress(|_, { done, total, .. }| [State.cells.read.set(share_of(done, total))])),
+			Signals.react(|asked, answer| imported(region, asked, answer))
+				.with_progress({ every_ms: 100 }, Signals.react_progress(|_, { done, total, .. }| [State.cells.read.set(share_of(done, total))])),
 		),
 	),
 	# end::import-site[]
 	State.cells.saving.sent_by(
-		Engine.on_post(
+		Signals.on_post(
 			|file| [Files.save_file(file, { suggested_name: file.name() })],
-			Engine.react_by(State.cells.left_out.signal(), |left_out, _, answer| saved(left_out, answer)),
+			Signals.react_by(State.cells.left_out.signal(), |left_out, _, answer| saved(left_out, answer)),
 		),
 	),
-	State.cells.dropping.sent_by(Engine.on_post(|{ place, made, .. }| [Files.finish_drop(place, made)], Engine.react(dropped))),
+	State.cells.dropping.sent_by(Signals.on_post(|{ place, made, .. }| [Files.finish_drop(place, made)], Signals.react(dropped))),
 ]
 
 # end::contact-senders[]
@@ -363,7 +364,7 @@ senders = |region| [
 ## Take the rows and the database back, and send what came up meanwhile. A job
 ## that ended without the database has closed it, and the next one opens it.
 ## When something failed the directory says so, also if only cards were open.
-answered : Cards, State.People, Try(Shelf.Answer, Worker.Error(Shelf.Failure)) -> List(Engine.Write(_))
+answered : Cards, State.People, Try(Shelf.Answer, Worker.Error(Shelf.Failure)) -> List(Signals.Write(_))
 answered = |cards, desk, result| {
 	(after, more) = match result {
 		Ok(answer) => (
@@ -389,13 +390,13 @@ answered = |cards, desk, result| {
 }
 
 at_import : () -> Signal(ctx, { desk : State.People, unsure : State.Outcome })
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
+	where [ctx.store : () -> Signals.Reach(ctx, _)]
 at_import = || State.cells.desk.signal().map2(State.cells.unsure.signal(), |desk, unsure| { desk, unsure })
 
 ## Send one picked or dropped file at a time to the import job. A stopped or
 ## failed import leaves the book as it was. While nobody knows how the last one
 ## ended there is no other: with the same file it would add everybody twice.
-receive : { desk : State.People, unsure : State.Outcome }, Engine.Received -> List(Engine.Write(_))
+receive : { desk : State.People, unsure : State.Outcome }, Files.Received -> List(Signals.Write(_))
 receive = |{ desk, unsure }, { files, refused, .. }|
 	if !desk.is_numbered() {
 		[State.cells.notice.set("The address book is still opening. Import the file again in a moment.")]
@@ -418,7 +419,7 @@ receive = |{ desk, unsure }, { files, refused, .. }|
 
 ## The rows are read again once, with all the new people. A job that ended
 ## without an answer can have kept them, so the page offers to ask again.
-imported : Format.Region, State.Import, Try(U64, Worker.Error(Shelf.ImportError)) -> List(Engine.Write(_))
+imported : Format.Region, State.Import, Try(U64, Worker.Error(Shelf.ImportError)) -> List(Signals.Write(_))
 imported = |region, asked, answer| {
 	# A job that did not look at the book leaves the question of an earlier one.
 	(text, ended) = match answer {
@@ -445,7 +446,7 @@ still_open = |before| match before {
 	_ => before
 }
 
-import_again : State.Outcome -> List(Engine.Write(_))
+import_again : State.Outcome -> List(Signals.Write(_))
 import_again = |ended| match ended {
 	Unsure(asked) => State.at_desk(|desk| desk.import_again()).concat([State.cells.importing.post(asked), State.cells.unsure.set(AskedAgain(asked)), State.cells.read.set(Indeterminate), State.cells.notice.set("Importing vCard…")])
 	_ => []
@@ -463,15 +464,15 @@ import_problem = |error| match error {
 }
 
 ## Queue the chosen format and show that the export is in progress.
-request_export : [VCardFile, CsvFile, Pages] -> List(Engine.Write(_))
+request_export : [VCardFile, CsvFile, Pages] -> List(Signals.Write(_))
 request_export = |kind| start_export({ kind, whom: Everyone, goes_to: Panel })
 
-start_export : Desk.Export(Shelf.Chosen) -> List(Engine.Write(_))
+start_export : Desk.Export(Shelf.Chosen) -> List(Signals.Write(_))
 start_export = |export| State.at_desk(|desk| desk.export(export)).append(State.cells.notice.set("Preparing export…"))
 
-export_selected : () -> Engine.HandlerOf(ctx, payload)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
-export_selected = || Engine.handle_by(
+export_selected : () -> Signals.HandlerOf(ctx, payload)
+	where [ctx.store : () -> Signals.Reach(ctx, _)]
+export_selected = || Signals.handle_by(
 	State.cells.desk.signal(),
 	|desk, _| match desk.chosen().rows() {
 		Ok(rows) => start_export({ kind: VCardFile, whom: Some({ chosen: RowSet.none().only(rows), question: desk.wanted().question }), goes_to: Panel })
@@ -480,7 +481,7 @@ export_selected = || Engine.handle_by(
 )
 
 ## Hand on what the job made, or show the build failure.
-exported : State.Drops, Desk.Exporting(Shelf.Chosen), Try(Shelf.Exported, Worker.Error(Shelf.ExportError)) -> List(Engine.Write(_))
+exported : State.Drops, Desk.Exporting(Shelf.Chosen), Try(Shelf.Exported, Worker.Error(Shelf.ExportError)) -> List(Signals.Write(_))
 exported = |drops, export, answer| State.at_desk(|desk| desk.export_over()).concat(
 	match export {
 		Export({ file: { kind: Pages, .. }, .. }) => on_paper(answer)
@@ -490,7 +491,7 @@ exported = |drops, export, answer| State.at_desk(|desk| desk.export_over()).conc
 
 ## Hand a document to the print panel. Who is missing on paper is said beside the
 ## panel, so the person can still cancel.
-on_paper : Try(Shelf.Exported, Worker.Error(Shelf.ExportError)) -> List(Engine.Write(_))
+on_paper : Try(Shelf.Exported, Worker.Error(Shelf.ExportError)) -> List(Signals.Write(_))
 on_paper = |answer| match answer {
 	Ok({ made: Document(document), left_out: { contacts: left_out, .. } }) => {
 		notice = if (left_out == 0) "" else if (left_out == 1) "The pages lack 1 contact that could not be read." else "The pages lack ${left_out.to_str()} contacts that could not be read."
@@ -521,15 +522,15 @@ no_print : Str
 no_print = "macOS could not print. Try again or choose another printer."
 
 ## The directory comes forward and says so, also when a card was printed.
-not_printed : Str -> List(Engine.Write(_))
+not_printed : Str -> List(Signals.Write(_))
 not_printed = |why| [State.cells.notice.set(why), State.cells.directory_open.set(Bool.True), State.cells.focusing.post("directory")]
 
 ## Take away these notices of papers and what else is said of prints, but no other notice.
-without_notices : List(Str) -> Engine.Write(_)
+without_notices : List(Str) -> Signals.Write(_)
 without_notices = |notices| State.cells.notice.update(|now| if (notices.concat([long_list, long_card, no_room, not_prepared, no_print]).contains(now)) "" else now)
 
 ## Stop ends every print that macOS does not have yet, and says no more about it.
-stop_printing : List({ number : U64, paper : State.Paper }), State.Printing -> List(Engine.Write(_))
+stop_printing : List({ number : U64, paper : State.Paper }), State.Printing -> List(Signals.Write(_))
 stop_printing = |papers, now| {
 	kept = State.on_the_way(papers, now)
 	still_true = kept.map(|{ paper, .. }| paper.notice)
@@ -549,7 +550,7 @@ expect pages_text(Page({ done: 3, total: Known(12) })) == "Printing page 3 of 12
 
 ## A print that went well, or that the person cancelled, takes only the notices of
 ## prints away.
-printed : Str, Try(Print.Answer, Print.ShowError) -> List(Engine.Write(_))
+printed : Str, Try(Print.Answer, Print.ShowError) -> List(Signals.Write(_))
 printed = |notice, answer| [State.cells.papers.update(|waiting| waiting.drop_first(1)), State.cells.printing.set(NotYet)].concat(
 	match answer {
 		Ok(_) => [without_notices([notice])]
@@ -561,7 +562,7 @@ printed = |notice, answer| [State.cells.papers.update(|waiting| waiting.drop_fir
 ## Hand a built file to the page's save queue or to the drop that waits for it, or
 ## show the build failure. Finder says nothing when there is no file, so the app
 ## does.
-as_file : State.Drops, Desk.Exporting(Shelf.Chosen), Try(Shelf.Exported, Worker.Error(Shelf.ExportError)) -> List(Engine.Write(_))
+as_file : State.Drops, Desk.Exporting(Shelf.Chosen), Try(Shelf.Exported, Worker.Error(Shelf.ExportError)) -> List(Signals.Write(_))
 as_file = |{ last, places }, export, answer| {
 	(made, left_out, said) = match answer {
 		Ok({ made: File(file), left_out: lost }) => (Ok(file), lost, "")
@@ -594,7 +595,7 @@ expect exported_text("A.vcf", { contacts: 1, photos: 0 }) == "Exported A.vcf wit
 expect exported_text("A.vcf", { contacts: 2, photos: 1 }) == "Exported A.vcf without 1 photo and 2 contacts that could not be read."
 
 ## Say whether the dropped file is there. A failed export has said so already.
-dropped : State.Dropped, Try({}, Files.FinishDropError) -> List(Engine.Write(_))
+dropped : State.Dropped, Try({}, Files.FinishDropError) -> List(Signals.Write(_))
 dropped = |{ made, left_out, .. }, answer| match (made, answer) {
 	(Err(NoFile), _) => []
 	(_, Ok({})) => [State.cells.notice.set(exported_text("Contacts.vcf", left_out))]
@@ -604,7 +605,7 @@ dropped = |{ made, left_out, .. }, answer| match (made, answer) {
 }
 
 ## Say whether the user's file was saved, and what to do if it was not.
-saved : Desk.LeftOut, Try(Files.SaveResult, Files.SaveError) -> List(Engine.Write(_))
+saved : Desk.LeftOut, Try(Files.SaveResult, Files.SaveError) -> List(Signals.Write(_))
 saved = |left_out, answer| match answer {
 	Ok(Saved(file)) => [State.cells.notice.set(exported_text(file.name(), left_out))]
 	Ok(Canceled) => []

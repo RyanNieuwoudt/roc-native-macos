@@ -1,19 +1,21 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
+import pf.Effect
+import pf.Files
 import pf.Grants
 import pf.Sqlite
 import pf.System
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Worker
 
 grants = Grants.use([Grants.workers, Grants.sqlite, Grants.files])
 
 ## Databases in worker jobs: the app's own, one in memory and a file that a
 ## person opened.
-main : Engine.Program(_)
+main : Tea.Program(Model, Msg)
 main =
-	Engine.program_store({}, |_boot| store, |_boot| view())
+	Tea.program({ init, update, view })
 		.with_workers([
 			visit.registration(),
 			read_file.registration(),
@@ -71,7 +73,7 @@ create_schema! = |db| {
 # end::visit[]
 
 ## Read a file that a person opened, and try to change it.
-read_file : Worker.Task(Engine.File, List(Str), Problem)
+read_file : Worker.Task(Files.File, List(Str), Problem)
 read_file = Worker.task({
 	name: "roc-native-macos.fixture/sqlite/read-file",
 	run!: |file| {
@@ -450,7 +452,7 @@ keep = Worker.task({
 })
 
 ## The same with a database that a person dropped. Its rows keep others from writing.
-keep_file : Worker.Task(Engine.File, Kept, Problem)
+keep_file : Worker.Task(Files.File, Kept, Problem)
 keep_file = Worker.task({
 	name: "roc-native-macos.fixture/sqlite/keep-file",
 	run!: |file| {
@@ -506,145 +508,174 @@ endless_kept = Worker.task({
 
 # ------------------------------------------------------------------ the page
 
-Scene : [Nothing, Visiting, Reading(Engine.File), Cells, Refusals, Limits, Endless, Preparing, Copying, Passing, Streaming, Transacting, Filling(U64), Writing, Computing]
+Scene : [Nothing, Visiting, Reading(Files.File), Cells, Refusals, Limits, Endless, Preparing, Copying, Passing, Streaming, Transacting, Filling(U64), Writing, Computing]
 
 ## A job that writes beside one that keeps the database busy. The first look
 ## finds the busy one, the second answers while the other waits, and then the
 ## busy one is stopped. A visitor writes beside whatever computes.
 Beside : [Nobody, FirstLook, SecondLook, Transaction, Visitor]
 
-## More databases that the page keeps, and how many jobs it asked to open
-## four more.
-Hoard : { dbs : List(Sqlite.Db), asked : U64 }
-
-## The database that the page keeps, the copy that it sent last, and what it
-## asks now.
-Keeping : { db : Place, sent : Place, ask : KeptAsk }
-
 Place : [Nowhere, Here(Sqlite.Db)]
 
-KeptAsk : [Rest, Keep, KeepFile(Engine.File), AskIt(Sqlite.Db), Endlessly(Sqlite.Db)]
-
-store = Engine.store(
-	Databases,
-	{
-		scene: Engine.cell(Nothing),
-		asked: Engine.cell(0.U64),
-		told: Engine.cell([]),
-		beside: Engine.cell(Nobody),
-		keeping: Engine.cell({ db: Nowhere, sent: Nowhere, ask: Rest }),
-		hoard: Engine.cell({ dbs: [], asked: 0 }),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-cells : {
-	scene : Engine.Cell(_, Scene),
-	asked : Engine.Cell(_, U64),
-	told : Engine.Cell(_, List(Str)),
-	beside : Engine.Cell(_, Beside),
-	keeping : Engine.Cell(_, Keeping),
-	hoard : Engine.Cell(_, Hoard),
+Model : {
+	scene : Scene,
+	scene_slots : U64,
+	told : List(Str),
+	beside : Beside,
+	db : Place,
+	sent : Place,
+	hoard : List(Sqlite.Db),
 }
-cells = store.cells()
 
-view : () -> Engine.Elem(Engine.StoreRoot(_))
-view = ||
+Msg : [
+	Ask(Scene),
+	OpenDatabase(Files.Received),
+	Cancel,
+	SetBeside(Beside),
+	KeepDb,
+	DropKeep(Files.Received),
+	AskIt,
+	AskEndlessly,
+	AskSent,
+	LetGo,
+	KeepFour,
+	LetAllGo,
+	Answered(Try(List(Str), Worker.Error(Problem))),
+	GivenBack(Try(Kept, Worker.Error(Problem))),
+	Hoarded(Try(List(Sqlite.Db), Worker.Error(Problem))),
+	Looked(Try(Beside, Worker.Error(Problem))),
+]
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || ({ scene: Nothing, scene_slots: 0, told: [], beside: Nobody, db: Nowhere, sent: Nowhere, hoard: [] }, Tea.none())
+
+start_scene : Model, Scene -> (Model, Tea.Cmd(Msg))
+start_scene = |model, scene| {
+	asks = plan(scene)
+	var $cmds = []
+	for slot in (asks.len()).until(model.scene_slots) {
+		$cmds = $cmds.append(Tea.cancel("scene-${slot.to_str()}"))
+	}
+	starts = asks.map_with_index(|ask, slot| Tea.latest("scene-${slot.to_str()}", ask, |result| Answered(result)))
+	({ ..model, scene, scene_slots: asks.len(), told: [] }, Tea.batch($cmds.concat(starts)))
+}
+
+beside_cmds : Beside, Beside -> List(Tea.Cmd(Msg))
+beside_cmds = |old, new| {
+	holder_cmds = if holder(old) != holder(new) {
+		match holding(holder(new)) {
+			[] => [Tea.cancel("holder")]
+			[ask] => [Tea.latest("holder", ask, |result| Answered(result))]
+			_ => [Tea.cancel("holder")]
+		}
+	} else {
+		[]
+	}
+	look_cmds = if old != new {
+		if (new == Nobody or new == Transaction or new == Visitor) [Tea.cancel("look")] else [Tea.latest("look", look.ask({}).map_ok(|_| new), |result| Looked(result))]
+	} else {
+		[]
+	}
+	holder_cmds.concat(look_cmds)
+}
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	Ask(scene) => start_scene(model, scene)
+	OpenDatabase({ files, .. }) => match files.first() {
+		Ok(file) => start_scene(model, Reading(file))
+		Err(_) => (model, Tea.none())
+	}
+	Cancel => {
+		(cleared, scene_cmd) = start_scene(model, Nothing)
+		extra = beside_cmds(cleared.beside, Nobody).append(Tea.cancel("keeping"))
+		({ ..cleared, beside: Nobody }, Tea.batch([scene_cmd].concat(extra)))
+	}
+	SetBeside(next_beside) => ({ ..model, beside: next_beside }, Tea.batch(beside_cmds(model.beside, next_beside)))
+	KeepDb => (model, Tea.latest("keeping", keep.ask({}), |result| GivenBack(result)))
+	DropKeep({ files, .. }) => match files.first() {
+		Ok(file) => (model, Tea.latest("keeping", keep_file.ask(file), |result| GivenBack(result)))
+		Err(_) => (model, Tea.none())
+	}
+	AskIt => match model.db {
+		Nowhere => (model, Tea.none())
+		Here(db) => ({ ..model, sent: Here(db) }, Tea.latest("keeping", ask_kept.ask(db), |result| GivenBack(result)))
+	}
+	AskEndlessly => match model.db {
+		Nowhere => (model, Tea.none())
+		Here(db) => ({ ..model, sent: Here(db) }, Tea.latest("keeping", endless_kept.ask(db), |result| GivenBack(result)))
+	}
+	AskSent => match model.sent {
+		Nowhere => (model, Tea.none())
+		Here(db) => (model, Tea.latest("keeping", ask_kept.ask(db), |result| GivenBack(result)))
+	}
+	LetGo => ({ ..model, db: Nowhere, sent: Nowhere }, Tea.cancel("keeping"))
+	KeepFour => (model, Tea.latest("hoard", keep_four.ask({}), |result| Hoarded(result)))
+	LetAllGo => ({ ..model, hoard: [] }, Tea.cancel("hoard"))
+	Answered(result) => (
+		{
+			..model,
+			told: match result {
+				Ok(lines) => lines
+				Err(Failed(Query(StillBusy({ waited_ms })))) => ["Busy for ${(waited_ms // 1000).to_str()} seconds"]
+				Err(problem) => [Str.inspect(problem)]
+			},
+		},
+		Tea.none(),
+	)
+	GivenBack(Ok({ db, lines })) => ({ ..model, db: Here(db), told: lines }, Tea.none())
+	GivenBack(Err(problem)) => ({ ..model, told: [Str.inspect(problem)] }, Tea.none())
+	Hoarded(Ok(dbs)) => ({ ..model, hoard: model.hoard.concat(dbs), told: ["Four more"] }, Tea.none())
+	Hoarded(Err(problem)) => ({ ..model, told: [Str.inspect(problem)] }, Tea.none())
+	Looked(Ok(FirstLook)) => {
+		(started, scene_cmd) = start_scene(model, Visiting)
+		b_cmds = beside_cmds(started.beside, SecondLook)
+		({ ..started, beside: SecondLook }, Tea.batch([scene_cmd].concat(b_cmds)))
+	}
+	Looked(Ok(_)) => ({ ..model, beside: Nobody }, Tea.batch(beside_cmds(model.beside, Nobody)))
+	Looked(Err(problem)) => ({ ..model, told: [Str.inspect(problem)] }, Tea.none())
+}
+
+view : Model -> Tea.View(Msg)
+view = |model|
 	Ui.vstack(
 		{ padding: All(16), align: Fill },
 		[
-			Ui.button("Visit", { on_press: ask_for(Visiting) }),
-			Ui.button("Cells", { on_press: ask_for(Cells) }),
-			Ui.button("Refusals", { on_press: ask_for(Refusals) }),
-			Ui.button("Limits", { on_press: ask_for(Limits) }),
-			Ui.button("In a preparation", { on_press: ask_for(Preparing) }),
-			Ui.button("Endless query", { on_press: ask_for(Endless) }),
-			Ui.button("Cancel", { on_press: Engine.handle(|_| asking(Nothing).append(cells.beside.set(Nobody)).append(cells.keeping.update(|kept| { ..kept, ask: Rest }))) }),
-			Ui.file_button(
-				"Open a database",
-				{
-					on_files: Engine.handle(
-						|{ files, .. }| match files.first() {
-							Ok(file) => asking(Reading(file))
-							Err(_) => []
-						},
-					),
-				},
-			),
-			Ui.button("Copy", { on_press: ask_for(Copying) }),
-			Ui.button("Visit for this run", { on_press: ask_for(Passing) }),
-			Ui.button("Streams", { on_press: ask_for(Streaming) }),
-			Ui.button("Transactions", { on_press: ask_for(Transacting) }),
-			Ui.button("Fill 1 MiB", { on_press: ask_for(Filling(1)) }),
-			Ui.button("Fill 16 MiB", { on_press: ask_for(Filling(16)) }),
-			Ui.button("Write a large note", { on_press: ask_for(Writing) }),
-			Ui.button("Compute in a transaction", { on_press: ask_for(Computing) }),
-			Ui.button("Visit beside them", { on_press: Engine.handle(|_| [cells.beside.set(Visitor)]) }),
-			Ui.button("Hold a transaction", { on_press: Engine.handle(|_| [cells.beside.set(Transaction)]) }),
-			Ui.button("Write beside a writer", { on_press: Engine.handle(|_| [cells.beside.set(FirstLook)]) }),
-			Ui.button("Keep a database", { on_press: Engine.handle(|_| [cells.keeping.update(|kept| { ..kept, ask: Keep })]) }),
-			Ui.drop_zone(
-				{
-					on_drop: Engine.handle(
-						|{ files, .. }| match files.first() {
-							Ok(file) => [cells.keeping.update(|kept| { ..kept, ask: KeepFile(file) })]
-							Err(_) => []
-						},
-					),
-				},
-				Ui.text("Drop a database here to keep it", {}),
-			),
-			Ui.button("Ask it", { on_press: Engine.handle(|_| [cells.keeping.update(|kept| send(kept, kept.db, |db| AskIt(db)))]) }),
-			Ui.button("Ask it without end", { on_press: Engine.handle(|_| [cells.keeping.update(|kept| send(kept, kept.db, |db| Endlessly(db)))]) }),
-			Ui.button("Ask the copy that was sent", { on_press: Engine.handle(|_| [cells.keeping.update(|kept| send(kept, kept.sent, |db| AskIt(db)))]) }),
-			Ui.button("Let it go", { on_press: Engine.handle(|_| [cells.keeping.set({ db: Nowhere, sent: Nowhere, ask: Rest })]) }),
-			Ui.button("Keep four more", { on_press: Engine.handle(|_| [cells.hoard.update(|hoard| { ..hoard, asked: hoard.asked + 1 })]) }),
-			Ui.button("Let them all go", { on_press: Engine.handle(|_| [cells.hoard.set({ dbs: [], asked: 0 })]) }),
-			Ui.text(cells.told.signal().map(|lines| Str.join_with(lines, "\n")), { overflow: Wrap }),
-			Engine.watch_latest(cells.scene.signal().map2(cells.asked.signal(), |scene, asked| { scene, asked }), |{ scene, .. }| plan(scene), Engine.react(answered)),
-			Engine.watch_latest(cells.keeping.signal().map(|kept| kept.ask), keeping, Engine.react(given_back)),
-			Engine.watch_latest(cells.hoard.signal().map(|hoard| hoard.asked), |asked| if (asked == 0) [] else [keep_four.ask({})], Engine.react(hoarded)),
-			Engine.watch_latest(cells.beside.signal().map(holder), |holds| holding(holds), Engine.react(answered)),
-			Engine.watch_latest(cells.beside.signal(), |beside| if (beside == Nobody or beside == Transaction or beside == Visitor) [] else [look.ask({}).map_ok(|_| beside)], Engine.react(looked)),
+			Ui.button("Visit", { on_press: Ask(Visiting) }),
+			Ui.button("Cells", { on_press: Ask(Cells) }),
+			Ui.button("Refusals", { on_press: Ask(Refusals) }),
+			Ui.button("Limits", { on_press: Ask(Limits) }),
+			Ui.button("In a preparation", { on_press: Ask(Preparing) }),
+			Ui.button("Endless query", { on_press: Ask(Endless) }),
+			Ui.button("Cancel", { on_press: Cancel }),
+			Ui.file_button("Open a database", { on_files: |received| OpenDatabase(received) }),
+			Ui.button("Copy", { on_press: Ask(Copying) }),
+			Ui.button("Visit for this run", { on_press: Ask(Passing) }),
+			Ui.button("Streams", { on_press: Ask(Streaming) }),
+			Ui.button("Transactions", { on_press: Ask(Transacting) }),
+			Ui.button("Fill 1 MiB", { on_press: Ask(Filling(1)) }),
+			Ui.button("Fill 16 MiB", { on_press: Ask(Filling(16)) }),
+			Ui.button("Write a large note", { on_press: Ask(Writing) }),
+			Ui.button("Compute in a transaction", { on_press: Ask(Computing) }),
+			Ui.button("Visit beside them", { on_press: SetBeside(Visitor) }),
+			Ui.button("Hold a transaction", { on_press: SetBeside(Transaction) }),
+			Ui.button("Write beside a writer", { on_press: SetBeside(FirstLook) }),
+			Ui.button("Keep a database", { on_press: KeepDb }),
+			Ui.drop_zone({ on_drop: |received| DropKeep(received) }, Ui.text("Drop a database here to keep it", {})),
+			Ui.button("Ask it", { on_press: AskIt }),
+			Ui.button("Ask it without end", { on_press: AskEndlessly }),
+			Ui.button("Ask the copy that was sent", { on_press: AskSent }),
+			Ui.button("Let it go", { on_press: LetGo }),
+			Ui.button("Keep four more", { on_press: KeepFour }),
+			Ui.button("Let them all go", { on_press: LetAllGo }),
+			Ui.text(Str.join_with(model.told, "\n"), { overflow: Wrap }),
 		],
 	)
 
-send : Keeping, Place, (Sqlite.Db -> KeptAsk) -> Keeping
-send = |kept, from, ask| match from {
-	Nowhere => kept
-	Here(db) => { ..kept, sent: Here(db), ask: ask(db) }
-}
-
-keeping : KeptAsk -> List(Engine.Ask(Kept, Worker.Error(Problem)))
-keeping = |ask| match ask {
-	Rest => []
-	Keep => [keep.ask({})]
-	KeepFile(file) => [keep_file.ask(file)]
-	AskIt(db) => [ask_kept.ask(db)]
-	Endlessly(db) => [endless_kept.ask(db)]
-}
-
-## The answer brings the database back.
-given_back : _, Try(Kept, Worker.Error(Problem)) -> List(Engine.Write(_))
-given_back = |_, result| match result {
-	Ok({ db, lines }) => [cells.keeping.update(|kept| { ..kept, db: Here(db), ask: Rest }), cells.told.set(lines)]
-	Err(problem) => [cells.keeping.update(|kept| { ..kept, ask: Rest }), cells.told.set([Str.inspect(problem)])]
-}
-
-hoarded : _, Try(List(Sqlite.Db), Worker.Error(Problem)) -> List(Engine.Write(_))
-hoarded = |_, result| match result {
-	Ok(dbs) => [cells.hoard.update(|hoard| { ..hoard, dbs: hoard.dbs.concat(dbs) }), cells.told.set(["Four more"])]
-	Err(problem) => [cells.told.set([Str.inspect(problem)])]
-}
-
-ask_for = |scene| Engine.handle(|_| asking(scene))
-
-asking = |scene| [cells.scene.set(scene), cells.asked.update(|n| n + 1), cells.told.set([])]
-
-visiting : () -> List(Engine.Ask(List(Str), Worker.Error(Problem)))
+visiting : () -> List(Effect.Ask(List(Str), Worker.Error(Problem)))
 visiting = || [visit.ask({}).map_ok(|rows| rows.to_list().map(|row| Str.inspect(row)))]
 
-plan : Scene -> List(Engine.Ask(List(Str), Worker.Error(Problem)))
+plan : Scene -> List(Effect.Ask(List(Str), Worker.Error(Problem)))
 plan = |scene| match scene {
 	Nothing => []
 	Visiting => visiting()
@@ -664,17 +695,6 @@ plan = |scene| match scene {
 	Preparing => [ask_prepared.ask({ init: Value({}), input: {} })]
 }
 
-answered : _, Try(List(Str), Worker.Error(Problem)) -> List(Engine.Write(_))
-answered = |_, result| [
-	cells.told.set(
-		match result {
-			Ok(lines) => lines
-			Err(Failed(Query(StillBusy({ waited_ms })))) => ["Busy for ${(waited_ms // 1000).to_str()} seconds"]
-			Err(problem) => [Str.inspect(problem)]
-		},
-	),
-]
-
 holder : Beside -> [None, Writer, Sleeper, Caller]
 holder = |beside| match beside {
 	Nobody => None
@@ -683,17 +703,10 @@ holder = |beside| match beside {
 	_ => Writer
 }
 
-holding : [None, Writer, Sleeper, Caller] -> List(Engine.Ask(List(Str), Worker.Error(Problem)))
+holding : [None, Writer, Sleeper, Caller] -> List(Effect.Ask(List(Str), Worker.Error(Problem)))
 holding = |holds| match holds {
 	None => []
 	Writer => [hold.ask({})]
 	Sleeper => [held.ask({})]
 	Caller => visiting()
-}
-
-looked : _, Try(Beside, Worker.Error(Problem)) -> List(Engine.Write(_))
-looked = |_, result| match result {
-	Ok(FirstLook) => asking(Visiting).append(cells.beside.set(SecondLook))
-	Ok(_) => [cells.beside.set(Nobody)]
-	Err(problem) => [cells.told.set([Str.inspect(problem)])]
 }

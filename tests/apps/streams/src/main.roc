@@ -1,17 +1,17 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
 import pf.Grants
 import pf.System
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Worker
 
 grants = Grants.use([Grants.workers])
 
 ## Streams that end, fail, wait and never end, and what the page was given.
-main : Engine.Program(_)
+main : Tea.Program(Model, Msg)
 main =
-	Engine.program_store({}, |_boot| store, |_boot| view())
+	Tea.program({ init, update, view })
 		.with_workers([count.registration(), ticks.registration(), endless.registration(), large.registration()])
 
 Problem : [NoStart, Broken(U64), WrongContext]
@@ -59,69 +59,69 @@ Scene : [Nothing, Counting(Counting), Ticking, Endless, Sending(U64)]
 ## leaves it behind for good.
 Seen : { next : U64, frames : U64 }
 
-store = Engine.store(
-	Streams,
-	{
-		scene: Engine.cell(Nothing),
-		seen: Engine.cell({ next: 0, frames: 0 }),
-		state: Engine.cell("Idle"),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-cells : {
-	scene : Engine.Cell(_, Scene),
-	seen : Engine.Cell(_, Seen),
-	state : Engine.Cell(_, Str),
+Model : {
+	scene : Scene,
+	seen : Seen,
+	state : Str,
 }
-cells = store.cells()
 
-view : () -> Engine.Elem(Engine.StoreRoot(_))
-view = || Ui.vstack(
+Msg : [
+	AskFor(Scene),
+	Received(Try(Worker.Frame(U64), Worker.StreamError(Problem))),
+]
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || ({ scene: Nothing, seen: { next: 0, frames: 0 }, state: "Idle" }, Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	AskFor(scene) => {
+		next_model = { scene, seen: { next: 0, frames: 0 }, state: if (scene == Nothing) "Idle" else "Open" }
+		cmd = match scene {
+			Nothing => Tea.cancel("scene")
+			Counting(wanted) => Tea.latest("scene", count.ask(wanted), |res| Received(res))
+			Ticking => Tea.latest("scene", ticks.ask(3), |res| Received(res))
+			Endless => Tea.latest("scene", endless.ask({}), |res| Received(res))
+			Sending(size) => Tea.latest("scene", large.ask(size).map_ok(sizes), |res| Received(res))
+		}
+		(next_model, cmd)
+	}
+	Received(result) => match result {
+		Ok(Updates(updates)) =>
+			({ ..model, seen: { next: updates.fold(model.seen.next, |next, n| if (n == next) next + 1 else next), frames: model.seen.frames + 1 } }, Tea.none())
+		Ok(Ended) => ({ ..model, state: "Ended" }, Tea.none())
+		Err(NotStarted(_)) => ({ ..model, state: "Not started" }, Tea.none())
+		Err(Failed(Broken(n))) => ({ ..model, state: "Broken at ${n.to_str()}" }, Tea.none())
+		Err(Lost(Contract)) => ({ ..model, state: "Refused by contract" }, Tea.none())
+		Err(_) => ({ ..model, state: "Lost" }, Tea.none())
+	}
+}
+
+view : Model -> Tea.View(Msg)
+view = |model| Ui.vstack(
 	{ padding: All(16), align: Fill },
 	[
-		Ui.button("Count to 3", { on_press: ask_for(counting(3)) }),
-		Ui.button("Count to 256", { on_press: ask_for(counting(256)) }),
-		Ui.button("Count to 1024", { on_press: ask_for(counting(1024)) }),
-		Ui.button("Count to 4096", { on_press: ask_for(counting(4096)) }),
-		Ui.button("Never start", { on_press: ask_for(counting(0)) }),
-		Ui.button("Break after 2", { on_press: ask_for(Counting({ wanted: 9, broken_at: At(2) })) }),
-		Ui.button("Three ticks", { on_press: ask_for(Ticking) }),
-		Ui.button("Never end", { on_press: ask_for(Endless) }),
-		Ui.button("Send 64 KiB", { on_press: ask_for(Sending(65_000)) }),
-		Ui.button("Send more", { on_press: ask_for(Sending(65_536)) }),
-		Ui.button("Stop", { on_press: ask_for(Nothing) }),
-		Ui.text(cells.seen.signal().map(|{ next, .. }| "Seen: ${next.to_str()}"), {}),
-		Ui.text(cells.state.signal(), {}),
-		Engine.watch_latest(cells.scene.signal(), plan, Engine.react(received)),
+		Ui.button("Count to 3", { on_press: AskFor(counting(3)) }),
+		Ui.button("Count to 256", { on_press: AskFor(counting(256)) }),
+		Ui.button("Count to 1024", { on_press: AskFor(counting(1024)) }),
+		Ui.button("Count to 4096", { on_press: AskFor(counting(4096)) }),
+		Ui.button("Never start", { on_press: AskFor(counting(0)) }),
+		Ui.button("Break after 2", { on_press: AskFor(Counting({ wanted: 9, broken_at: At(2) })) }),
+		Ui.button("Three ticks", { on_press: AskFor(Ticking) }),
+		Ui.button("Never end", { on_press: AskFor(Endless) }),
+		Ui.button("Send 64 KiB", { on_press: AskFor(Sending(65_000)) }),
+		Ui.button("Send more", { on_press: AskFor(Sending(65_536)) }),
+		Ui.button("Stop", { on_press: AskFor(Nothing) }),
+		Ui.text("Seen: ${model.seen.next.to_str()}", {}),
+		Ui.text(model.state, {}),
 	],
 )
 
+counting : U64 -> Scene
 counting = |wanted| Counting({ wanted, broken_at: Never })
-
-ask_for = |scene| Engine.handle(|_| [cells.scene.set(scene), cells.seen.set({ next: 0, frames: 0 }), cells.state.set(if (scene == Nothing) "Idle" else "Open")])
-
-plan : Scene -> List(Engine.Ask(Worker.Frame(U64), Worker.StreamError(Problem)))
-plan = |scene| match scene {
-	Nothing => []
-	Counting(wanted) => [count.ask(wanted)]
-	Ticking => [ticks.ask(3)]
-	Endless => [endless.ask({})]
-	Sending(size) => [large.ask(size).map_ok(sizes)]
-}
 
 sizes : Worker.Frame(Str) -> Worker.Frame(U64)
 sizes = |frame| match frame {
 	Updates(updates) => Updates(updates.map(|text| if (text.count_utf8_bytes() == 65_000) 0 else 1))
 	Ended => Ended
-}
-
-received : Scene, Try(Worker.Frame(U64), Worker.StreamError(Problem)) -> List(Engine.Write(_))
-received = |_, result| match result {
-	Ok(Updates(updates)) => [cells.seen.update(|seen| { next: updates.fold(seen.next, |next, n| if (n == next) next + 1 else next), frames: seen.frames + 1 })]
-	Ok(Ended) => [cells.state.set("Ended")]
-	Err(NotStarted(_)) => [cells.state.set("Not started")]
-	Err(Failed(Broken(n))) => [cells.state.set("Broken at ${n.to_str()}")]
-	Err(Lost(Contract)) => [cells.state.set("Refused by contract")]
-	Err(_) => [cells.state.set("Lost")]
 }

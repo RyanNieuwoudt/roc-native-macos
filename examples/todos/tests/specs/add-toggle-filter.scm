@@ -84,21 +84,23 @@
                              (vstack :views 2
                                (segmented :items ("All" "Active" "Done") :selected "Done" :tint adaptive:5a62e0:6068e2)
                                (checkbox "Mark all as done" :checked mixed :tint adaptive:5a62e0:6068e2)))
-                           (list :rows 2 :with-views 2 :height 414 :visible-from 0 :visible-to 1 :background adaptive:fcfdff:181c2c :border none :grid "solid none" :grid-tint adaptive:c9d6ef:36405e :tint adaptive:5a62e0:6068e2
-                             (row :views 4
-                               (checkbox "Buy milk" :checked #t :tint adaptive:5a62e0:6068e2)
-                               (editable-text "Buy milk" :tint adaptive:5a62e0:6068e2)
-                               (tooltip "Remove Buy milk"
-                                 (button "Remove Buy milk"))
-                               (popover :presentation dismissed
-                                 (button "Details for Buy milk")))
-                             (row :views 4
-                               (checkbox "Read a chapter" :checked #t :tint adaptive:5a62e0:6068e2)
-                               (editable-text "Read a chapter" :tint adaptive:5a62e0:6068e2)
-                               (tooltip "Remove Read a chapter"
-                                 (button "Remove Read a chapter"))
-                               (popover :presentation dismissed
-                                 (button "Details for Read a chapter")))))
+                           (vstack :views 1
+                             (vstack :views 1
+                               (list :rows 2 :with-views 2 :height 414 :visible-from 0 :visible-to 1 :background adaptive:fcfdff:181c2c :border none :grid "solid none" :grid-tint adaptive:c9d6ef:36405e :tint adaptive:5a62e0:6068e2
+                                 (row :views 4
+                                   (checkbox "Buy milk" :checked #t :tint adaptive:5a62e0:6068e2)
+                                   (editable-text "Buy milk" :tint adaptive:5a62e0:6068e2)
+                                   (tooltip "Remove Buy milk"
+                                     (button "Remove Buy milk"))
+                                   (popover :presentation dismissed
+                                     (button "Details for Buy milk")))
+                                 (row :views 4
+                                   (checkbox "Read a chapter" :checked #t :tint adaptive:5a62e0:6068e2)
+                                   (editable-text "Read a chapter" :tint adaptive:5a62e0:6068e2)
+                                   (tooltip "Remove Read a chapter"
+                                     (button "Remove Read a chapter"))
+                                   (popover :presentation dismissed
+                                     (button "Details for Read a chapter")))))))
                          (box :border "sides:1 0 0 0:adaptive:c9d6ef:36405e" :fill clear
                            (hstack :views 8
                              (text "3 of 5 left" :color adaptive:59627f:a6b0ce :design monospaced-digits :text-style subheadline)

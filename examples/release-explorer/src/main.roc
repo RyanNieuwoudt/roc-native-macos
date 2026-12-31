@@ -11,11 +11,14 @@ app [grants, main] {
 import logic.Outcome
 import logic.Repo
 import logic.Release
-import pf.Engine exposing [Elem, File, Signal]
-import pf.Format
+import pf.App
 import pf.Files
+import pf.Format
 import pf.Grants
-import pf.Ui
+import pf.Http
+import pf.Storage
+import pf.Tea exposing [Cmd, View]
+import pf.TeaUi as Ui
 import pf.Worker
 import pf.Workspace
 import time.FixedOffset
@@ -41,124 +44,183 @@ grants = Grants.use([Grants.http({ origins: [api_origin] }), Grants.workers, Gra
 ## The app needs only the configured API origin and a decoder worker.
 expect Grants.check(grants) == Ok({}) and (uses_github(api_origin) or api_origin == "http://127.0.0.1:8737")
 
-## A single watch owns the request, decoding job and optional clock sample.
+## Each phase owns the active request under `job_key`.
 ## Each new submission changes the serial even for two identical loads.
-Job : [Idle, Fetch({ serial : U64, project : Repo, token : Str }), Decode({ project : Repo, body : File }), Reset({ headers : Outcome.Headers, signed_in : Bool })]
+Job : [
+	Idle,
+	Fetch({ serial : U64, project : Repo, token : Str }),
+	Decode({ serial : U64, project : Repo, body : Files.File }),
+	Reset({ serial : U64, headers : Outcome.Headers, signed_in : Bool }),
+]
 
-Reply : [Received(Engine.Response), Decoded({ items : List(Release), page : File }), Clock(I64)]
+## Where the user is, which decides on what day a release came out and how to write it.
+Place : { zone : App.Zone, region : Format.Region }
 
-Entry : { name : Str, token : Str, serial : U64 }
+Model : {
+	base : Str,
+	place : Place,
+	name : Str,
+	token : Str,
+	recent : List(Str),
+	serial : U64,
+	job : Job,
+	progress : Ui.Progress,
+	items : List(Release),
+	selected : U64,
+	message : Str,
+	retry : Bool,
+	untouched : Bool,
+	unopened : Str,
+}
 
-main : Engine.Program(_)
+Msg : [
+	NameChanged(Str),
+	TokenChanged(Str),
+	Submit,
+	SelectRelease(U64),
+	OpenUrl(Str),
+	UrlOpened(Try({}, [NotGranted, InvalidUrl, NotOpened, Refused])),
+	Opened(Try({ project : Str, items : List(Release) }, Worker.Error([NoPage]))),
+	DownloadProgress(U64, Tea.ProgressInfo),
+	Fetched(U64, Try(Http.Response, Http.HttpFailure)),
+	Decoded(U64, Try({ items : List(Release), page : Files.File }, Worker.Error([Unreadable, TooLarge, NotJson, NotReleases]))),
+	ClockSampled(U64, Try(App.Boot, App.EnvironmentError)),
+	Stored,
+]
+
+job_key : Str
+job_key = "fetch"
+
+latest_key : Str
+latest_key = "latest"
+
+main : Tea.Program(Model, Msg)
 main = browser(api_origin)
 
-browser : Str -> Engine.Program(_)
-browser = |base| Engine.program_store(
+browser : Str -> Tea.Program(Model, Msg)
+browser = |base| Tea.program_boot(
 	# A release can be older than the year of time-zone changes that an app gets by default.
 	{ storage_keys: ["recent"], zone_days: 7305, env_vars: if (base == github) ["RELEASE_EXPLORER_GITHUB_TOKEN"] else [] },
-	|boot| start(boot).sending([browsing]),
-	|boot| view(base, { zone: boot.zone, region: boot.region }, Engine.boot_storage(boot, "recent").is_ok()),
-).with_workers([decoder.registration(), opener.registration()])
-
-store = Engine.store(
-	ReleaseExplorer,
 	{
-		name: Engine.cell("roc-lang/roc"),
-		token: Engine.cell(""),
-		recent: Engine.cell([]),
-		serial: Engine.cell(0.U64),
-		job: Engine.cell(Idle),
-		progress: Engine.cell(Indeterminate),
-		items: Engine.cell([]),
-		selected: Engine.cell(0.U64),
-		message: Engine.cell("Enter an owner and repository, then press Return."),
-		retry: Engine.cell(Bool.False),
-		latest: Engine.cell(NoPage),
-		untouched: Engine.cell(Bool.True),
-		pages: Engine.outbox_cell({}),
-		unopened: Engine.cell(""),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-## Handlers and views share these cells.
-## Give every cell its type here. An empty list, outbox or tag leaves the
-## type open, and Roc then builds the whole store again at each reference
-## to `cells` instead of once at compile time.
-cells : {
-	name : Engine.Cell(_, Str),
-	token : Engine.Cell(_, Str),
-	recent : Engine.Cell(_, List(Str)),
-	serial : Engine.Cell(_, U64),
-	job : Engine.Cell(_, Job),
-	progress : Engine.Cell(_, Ui.Progress),
-	items : Engine.Cell(_, List(Release)),
-	selected : Engine.Cell(_, U64),
-	message : Engine.Cell(_, Str),
-	retry : Engine.Cell(_, Bool),
-	latest : Engine.Cell(_, [NoPage, Page(File)]),
-	untouched : Engine.Cell(_, Bool),
-	pages : Engine.OutboxCell(_, Str),
-	unopened : Engine.Cell(_, Str),
-}
-cells = store.cells()
-
-# tag::view-on-github[]
-## Open the page of a release in the person's browser. The browser comes forward, so
-## only a failure needs a message.
-browsing : Engine.StoreSender(_)
-browsing = cells.pages.sent_by(
-	Engine.on_post(
-		|page| [Workspace.open_url(page)],
-		Engine.react(
-			|_, answer| match answer {
-				Ok({}) => []
-				Err(_) => [cells.unopened.set("Not opened. Look for it on github.com.")]
-			},
-		),
-	),
-)
-
-view_on_github : Signal(Engine.StoreRoot(_), Release) -> Elem(Engine.StoreRoot(_))
-view_on_github = |release| Ui.button(
-	"View on GitHub",
-	{
-		on_press: Engine.handle_by(release, |r, _| [cells.unopened.set(""), cells.pages.post(r.page)]),
-		enabled: release.map(|r| !r.page.is_empty()),
-		size: Small,
-		icon: Symbol("arrow.up.right.square"),
+		init: |boot| init(base, boot),
+		update,
+		view,
+		subscriptions: |_| Tea.no_sub(),
 	},
-)
-
-# end::view-on-github[]
+).with_workers([decoder.registration(), opener.registration()])
 
 ## Only validated repository names go into storage. A token stays in
 ## memory for this run and is sent only to the GitHub API.
-start : Engine.Boot -> Engine.Store(_, _)
-start = |boot| {
-	history = Repo.restore(Engine.boot_storage(boot, "recent") ?? "")
-	token = Engine.boot_env(boot, "RELEASE_EXPLORER_GITHUB_TOKEN") ?? ""
-	store.with_initial(cells.recent, history).with_initial(cells.token, token)
+init : Str, App.Boot -> (Model, Cmd(Msg))
+init = |base, boot| {
+	stored_recent = App.boot_storage(boot, "recent")
+	history = Repo.restore(stored_recent ?? "")
+	token = App.boot_env(boot, "RELEASE_EXPLORER_GITHUB_TOKEN") ?? ""
+	model : Model
+	model = {
+		base,
+		place: { zone: boot.zone, region: boot.region },
+		name: "roc-lang/roc",
+		token,
+		recent: history,
+		serial: 0,
+		job: Idle,
+		progress: Indeterminate,
+		items: [],
+		selected: 0,
+		message: "Enter an owner and repository, then press Return.",
+		retry: Bool.False,
+		untouched: Bool.True,
+		unopened: "",
+	}
+	# The first launch has nothing to open.
+	cmd = if (stored_recent.is_ok()) Tea.send(opener.ask({}), |answer| Opened(answer)) else Tea.none()
+	(model, cmd)
 }
+
+# tag::release-watch[]
+## Handle UI events, request replies, and cancellations. Starting a new load
+## replaces `job_key`, cancelling any prior fetch, decode, or clock sample.
+update : Model, Msg -> (Model, Cmd(Msg))
+update = |model, msg| match msg {
+	NameChanged(name) => ({ ..model, name, untouched: Bool.False }, Tea.none())
+	TokenChanged(token) => ({ ..model, token, untouched: Bool.False }, Tea.none())
+	Submit => submit(model)
+	SelectRelease(id) => ({ ..model, selected: id, unopened: "" }, Tea.none())
+	OpenUrl(page) => ({ ..model, unopened: "" }, Tea.send(Workspace.open_url(page), |answer| UrlOpened(answer)))
+	UrlOpened(Ok({})) => (model, Tea.none())
+	UrlOpened(Err(_)) => ({ ..model, unopened: "Not opened. Look for it on github.com." }, Tea.none())
+	Opened(answer) => opened(model, answer)
+	DownloadProgress(serial, sample) =>
+		match model.job {
+			Fetch({ serial: active, .. }) if active == serial =>
+				({ ..model, progress: Outcome.download(sample.done, sample.total) }, Tea.none())
+			_ => (model, Tea.none())
+		}
+	Fetched(serial, result) =>
+		match model.job {
+			Fetch({ serial: active, project, token }) if active == serial =>
+				fetched(model, serial, project, token, result)
+			_ => (model, Tea.none())
+		}
+	Decoded(serial, result) =>
+		match model.job {
+			Decode({ serial: active, project, .. }) if active == serial =>
+				decoded(model, project, result)
+			_ => (model, Tea.none())
+		}
+	ClockSampled(serial, answer) =>
+		match model.job {
+			Reset({ serial: active, headers, signed_in }) if active == serial => {
+				now = match answer {
+					Ok(fresh) if fresh.now_ms >= 0 => fresh.now_ms.to_u64_wrap() // 1000
+					_ => 18446744073709551615
+				}
+				ended(model, Outcome.sentence({ status_or_error: Limit({ headers, signed_in }), now_epoch_s: now }), [])
+			}
+			_ => (model, Tea.none())
+		}
+	Stored => (model, Tea.none())
+}
+
+# end::release-watch[]
 
 ## Validate the untrimmed field. A typo clears any earlier result and
 ## cancels the job so an old response cannot cover the explanation.
-load : Entry -> List(Engine.Write(_))
-load = |entry| {
-	clear = [cells.untouched.set(Bool.False), cells.items.set([]), cells.unopened.set(""), cells.retry.set(Bool.False), cells.progress.set(Indeterminate)]
-	match Repo.parse(entry.name) {
-		Err(_) => clear.concat([cells.job.set(Idle), cells.message.set("Enter a repository as owner/name, for example roc-lang/roc.")])
+submit : Model -> (Model, Cmd(Msg))
+submit = |model| {
+	cleared = { ..model, untouched: Bool.False, items: [], unopened: "", retry: Bool.False, progress: Indeterminate }
+	match Repo.parse(model.name) {
+		Err(_) => (
+			{ ..cleared, job: Idle, message: "Enter a repository as owner/name, for example roc-lang/roc." },
+			Tea.cancel(job_key),
+		)
 		Ok(project) => {
-			serial = entry.serial + 1
-			token = entry.token.trim()
+			serial = model.serial + 1
+			token = model.token.trim()
 			if !token.to_utf8().all(|b| b >= 33 and b <= 126) {
-				return clear.concat([cells.job.set(Idle), cells.message.set("Remove spaces and line breaks from the token, or leave it blank.")])
+				return (
+					{ ..cleared, job: Idle, message: "Remove spaces and line breaks from the token, or leave it blank." },
+					Tea.cancel(job_key),
+				)
 			}
-			clear.concat([
-				cells.serial.set(serial),
-				cells.job.set(Fetch({ serial, project, token })),
-				cells.message.set("Loading ${project.to_str()}…"),
-			])
+			(
+				{
+					..cleared,
+					serial,
+					job: Fetch({ serial, project, token }),
+					message: "Loading ${project.to_str()}…",
+				},
+				Tea.latest_with_progress(
+					job_key,
+					request(model.base, project, token),
+					{
+						every_ms: 100,
+						on_progress: |sample| DownloadProgress(serial, sample),
+						on_result: |result| Fetched(serial, result),
+					},
+				),
+			)
 		}
 	}
 }
@@ -166,10 +228,10 @@ load = |entry| {
 # tag::release-request[]
 ## Construct one GET from a validated repository. No user-entered URL
 ## can change the origin. The fixture variant serves one captured page.
-request : Str, Repo, Str -> Engine.Ask(Engine.Response, Engine.HttpFailure)
+request : Str, Repo, Str -> _
 request = |base, project, token| {
 	url = if (base == github) project.to_url() else "${base}/roc-releases.json"
-	Engine.http({ url, headers: request_headers(base, token), timeout: Ms(10000), cache: NoStore })
+	Http.http({ url, headers: request_headers(base, token), timeout: Ms(10000), cache: NoStore })
 }
 
 ## Send the optional token only to the GitHub API.
@@ -191,7 +253,7 @@ expect {
 # tag::release-worker[]
 ## A response can be several megabytes, so its body is a file. Only this worker reads
 ## it, and it returns only the typed fields the window displays.
-decoder : Worker.Task({ project : Str, body : File }, { items : List(Release), page : File }, [Unreadable, TooLarge, NotJson, NotReleases])
+decoder : Worker.Task({ project : Str, body : Files.File }, { items : List(Release), page : Files.File }, [Unreadable, TooLarge, NotJson, NotReleases])
 decoder = Worker.task({
 	name: "release-explorer/decode",
 	run!: |{ project, body }| {
@@ -221,32 +283,70 @@ opener = Worker.task({
 	},
 })
 
-latest_key = "latest"
-
 ## Show the stored page unless someone typed or pressed Load before it came.
-opened : Bool, Try({ project : Str, items : List(Release) }, _) -> List(Engine.Write(_))
-opened = |untouched, answer| match answer {
-	Ok({ project, items: [first, .. as rest] }) if untouched => [
-		cells.name.set(project),
-		cells.items.set([first].concat(rest)),
-		cells.selected.set(first.id),
-		cells.message.set("${project}  ·  ${count(rest.len() + 1, "release")} when last loaded"),
-	]
-	_ => []
+opened : Model, Try({ project : Str, items : List(Release) }, Worker.Error([NoPage])) -> (Model, Cmd(Msg))
+opened = |model, answer| match answer {
+	Ok({ project, items: [first, .. as rest] }) if model.untouched => (
+		{
+			..model,
+			name: project,
+			items: [first].concat(rest),
+			selected: first.id,
+			message: "${project}  ·  ${count(rest.len() + 1, "release")} when last loaded",
+		},
+		Tea.none(),
+	)
+	_ => (model, Tea.none())
 }
 
 # tag::release-plan[]
-## Each phase asks for at most one effect. A fresh clock sample avoids
-## using the app's launch time to calculate when a rate limit resets.
-plan : Str, Job -> List(Engine.Ask(Reply, Outcome.Result))
-plan = |base, job| match job {
-	Idle => []
-	Fetch({ project, token, .. }) => [request(base, project, token).map_ok(|response| Received(response)).map_err(transport)]
-	Decode({ project, body }) => [decoder.ask({ project: project.to_str(), body }).map_ok(|page| Decoded(page)).map_err(decode_failure)]
-	Reset(_) => [Engine.environment({}).map_ok(|fresh| Clock(fresh.now_ms)).map_err(|_| Interrupted)]
+## A rate-limit header has meaning only on a refused request. Every
+## other non-success status can be explained without reading the body.
+fetched : Model, U64, Repo, Str, Try(Http.Response, Http.HttpFailure) -> (Model, Cmd(Msg))
+fetched = |model, serial, project, token, result| match result {
+	Ok(response) =>
+		if response.status >= 200 and response.status < 300 {
+			(
+				{ ..model, job: Decode({ serial, project, body: response.body }), message: "Reading the release notes…" },
+				Tea.latest(job_key, decoder.ask({ project: project.to_str(), body: response.body }), |res| Decoded(serial, res)),
+			)
+		} else if Outcome.limited(response.status, response.headers) {
+			(
+				{ ..model, job: Reset({ serial, headers: response.headers, signed_in: !token.is_empty() }) },
+				Tea.latest(job_key, App.environment({}), |res| ClockSampled(serial, res)),
+			)
+		} else {
+			problem(model, Http({ status: response.status, project: project.to_str(), headers: response.headers }), [])
+		}
+	Err(failure) => problem(model, transport(failure), [])
 }
 
-transport : Engine.HttpFailure -> Outcome.Result
+decoded : Model, Repo, Try({ items : List(Release), page : Files.File }, Worker.Error([Unreadable, TooLarge, NotJson, NotReleases])) -> (Model, Cmd(Msg))
+decoded = |model, project, result| match result {
+	Ok({ items, page }) => {
+		next_recent = Repo.remember(model.recent, project)
+		save_recent = Tea.exec(Storage.local_set({ key: "recent", value: Str.join_with(next_recent, "\n") }))
+		updated = { ..model, recent: next_recent }
+		match items.first() {
+			Err(_) => problem(updated, Empty, [save_recent])
+			Ok(first) => (
+				{
+					..updated,
+					items,
+					selected: first.id,
+					job: Idle,
+					message: "${project.to_str()}  ·  ${count(items.len(), "release")}",
+				},
+				# The page is a convenience, so a full disk costs the next launch
+				# its list and is not reported.
+				Tea.batch([save_recent, Tea.send(Files.store(latest_key, page), |_| Stored)]),
+			)
+		}
+	}
+	Err(failure) => problem(model, decode_failure(failure), [])
+}
+
+transport : Http.HttpFailure -> Outcome.Result
 transport = |failure| match failure {
 	Timeout => Timeout
 	Offline | NameNotFound | Unreachable | ConnectionLost => Network
@@ -267,74 +367,53 @@ decode_failure = |failure| match failure {
 
 # end::release-plan[]
 
-## A rate-limit header has meaning only on a refused request. Every
-## other non-success status can be explained without reading the body.
-answered : Job, Try(Reply, Outcome.Result) -> List(Engine.Write(_))
-answered = |job, result| match (job, result) {
-	(Fetch({ project, token, .. }), Ok(Received(response))) => {
-		if response.status >= 200 and response.status < 300 {
-			[cells.job.set(Decode({ project, body: response.body })), cells.message.set("Reading the release notes…")]
-		} else if Outcome.limited(response.status, response.headers) {
-			[cells.job.set(Reset({ headers: response.headers, signed_in: !token.is_empty() }))]
-		} else {
-			problem(Http({ status: response.status, project: project.to_str(), headers: response.headers }))
-		}
-	}
-	(Decode({ project, .. }), Ok(Decoded({ items, page }))) => {
-		remember = cells.recent.update(|names| Repo.remember(names, project))
-		match items.first() {
-			Err(_) => problem(Empty).append(remember)
-			Ok(first) => [remember, cells.latest.set(Page(page)), cells.items.set(items), cells.selected.set(first.id), cells.job.set(Idle), cells.message.set("${project.to_str()}  ·  ${count(items.len(), "release")}")]
-		}
-	}
-	(Reset(info), answer) => {
-		now = match answer {
-			Ok(Clock(ms)) if ms >= 0 => ms.to_u64_wrap() // 1000
-			_ => 18446744073709551615
-		}
-		ended(Outcome.sentence({ status_or_error: Limit(info), now_epoch_s: now }))
-	}
-	(_, Err(failure)) => problem(failure)
-	_ => problem(Interrupted)
-}
+problem : Model, Outcome.Result, List(Cmd(Msg)) -> (Model, Cmd(Msg))
+problem = |model, why, extra| ended(model, Outcome.sentence({ status_or_error: why, now_epoch_s: 0 }), extra)
 
-problem : Outcome.Result -> List(Engine.Write(_))
-problem = |why| ended(Outcome.sentence({ status_or_error: why, now_epoch_s: 0 }))
-
-ended : Str -> List(Engine.Write(_))
-ended = |message| [cells.job.set(Idle), cells.message.set(message), cells.retry.set(Bool.True)]
+ended : Model, Str, List(Cmd(Msg)) -> (Model, Cmd(Msg))
+ended = |model, message, extra| (
+	{ ..model, job: Idle, message, retry: Bool.True },
+	Tea.batch(extra),
+)
 
 count : U64, Str -> Str
 count = |n, noun| if (n == 1) "1 ${noun}" else "${n.to_str()} ${noun}s"
 
-## The byte count belongs to the current GET. A transfer with no
-## Content-Length stays indeterminate until the response arrives.
-receiving : Job, Engine.Transfer -> List(Engine.Write(_))
-receiving = |job, sample| match (job, sample.direction) {
-	(Fetch(_), Receiving) => [cells.progress.set(Outcome.download(sample.done, sample.total))]
-	_ => []
-}
-
-## No load is sent until the user asks for one.
-expect plan(github, Idle).is_empty()
-
 ## The user sees a sentence for transport and worker failures alike.
 expect transport(Timeout) == Timeout and transport(NameNotFound) == Network and transport(Tls(Expired)) == Insecure and transport(TooManyRedirects) == Failed and decode_failure(Failed(NotJson)) == NotJson and decode_failure(Refused) == Interrupted
 
-## Where the user is, which decides on what day a release came out and how to write it.
-Place : { zone : Engine.Zone, region : Format.Region }
+# tag::view-on-github[]
+## Open the page of a release in the person's browser. The browser comes forward, so
+## only a failure needs a message.
+view_on_github : Release -> View(Msg)
+view_on_github = |release| Ui.button(
+	"View on GitHub",
+	{
+		on_press: OpenUrl(release.page),
+		enabled: !release.page.is_empty(),
+		size: Small,
+		icon: Symbol("arrow.up.right.square"),
+	},
+)
+
+# end::view-on-github[]
 
 ## Submit starts or replaces a load. The combo box combines free input
 ## with a dropdown of the last twenty projects that returned a release list.
-view : Str, Place, Bool -> Elem(Engine.StoreRoot(_))
-view = |base, place, loaded_before| {
-	entry = { name: cells.name.signal(), serial: cells.serial.signal(), token: cells.token.signal() }.Signal.map(|v| v)
-	items = cells.items.signal()
-	selection = cells.selected.signal()
-	picked = items.map2(selection, |rows, id| rows.find_first(|item| item.id == id))
-	idle = cells.job.signal().map(|job| job == Idle)
-	message = cells.message.signal()
+view : Model -> View(Msg)
+view = |model| {
+	picked = model.items.find_first(|item| item.id == model.selected)
+	idle = model.job == Idle
 	message_style = { style: Callout, color: SecondaryLabel, width: Fill, overflow: Wrap }
+	spinner_progress = match model.job {
+		Idle => Idle
+		Fetch(_) => model.progress
+		_ => Indeterminate
+	}
+	dock_progress = match model.job {
+		Fetch(_) => model.progress
+		_ => Idle
+	}
 	Ui.vstack(
 		{ spacing: 12, padding: All(16), align: Fill, width: AtLeast(730) },
 		[
@@ -344,47 +423,45 @@ view = |base, place, loaded_before| {
 					Ui.image("shippingbox.fill", { style: Title1, color: Accent }),
 					Ui.text("Release Explorer", { style: Title1, weight: Semibold }),
 					Ui.spacer(),
-					Ui.progress_spinner(
-						cells.job.signal().map2(
-							cells.progress.signal(),
-							|job, progress| match job {
-								Idle => Idle
-								Fetch(_) => progress
-								_ => Indeterminate
-							},
-						),
-						{ label: "Loading releases", size: Small },
-					),
+					Ui.progress_spinner(spinner_progress, { label: "Loading releases", size: Small }),
 					Ui.text("GitHub", { style: Headline, color: SecondaryLabel }),
 				],
 			),
 			Ui.form(
-				{ on_submit: Engine.handle_by(entry, |value, _| load(value)), align: Fill, spacing: 6 },
+				{ on_submit: Handled(Submit), align: Fill, spacing: 6 },
 				[
 					Ui.hstack(
 						{ align: Center, spacing: 8 },
 						[
 							Ui.text("Repository", { weight: Medium }),
 							Ui.combo_box(
-								cells.name.signal(),
+								model.name,
 								{
 									label: "Repository",
 									placeholder: "owner/name",
 									width: Fill,
-									suggestions: cells.recent.signal(),
-									on_input: Engine.handle(|name| [cells.name.set(name), cells.untouched.set(Bool.False)]),
+									suggestions: model.recent,
+									on_input: |name| NameChanged(name),
 								},
 							),
-							if (base == github)
-								Ui.secure_field(cells.token.signal(), { label: "GitHub token", placeholder: "Token (optional)", width: Fixed(160), on_input: Engine.handle(|token| [cells.token.set(token), cells.untouched.set(Bool.False)]) })
+							if (model.base == github)
+								Ui.secure_field(
+									model.token,
+									{
+										label: "GitHub token",
+										placeholder: "Token (optional)",
+										width: Fixed(160),
+										on_input: |token| TokenChanged(token),
+									},
+								)
 							else Ui.empty(),
-							Ui.submit_button(cells.retry.signal().map(|again| if (again) "Retry" else "Load"), { icon: Symbol("arrow.clockwise") }),
+							Ui.submit_button(if (model.retry) "Retry" else "Load", { icon: Symbol("arrow.clockwise") }),
 						],
 					),
 					# Keep the polite status mounted so results speak without interrupting
 					# the user or moving focus. Loading and decoding are visible only.
-					Ui.status_text(idle.map2(message, |ready, text| if (ready) text else ""), { text: message_style }),
-					Engine.when(idle, || Ui.empty(), || Ui.text(message, message_style)),
+					Ui.status_text(if (idle) model.message else "", { text: message_style }),
+					if (idle) Ui.empty() else Ui.text(model.message, message_style),
 				],
 			),
 			Ui.hstack(
@@ -394,48 +471,48 @@ view = |base, place, loaded_before| {
 						{ radius: 10, fill: ControlBackground, width: Fixed(224), height: Fill },
 						Ui.scroll(
 							{ opening_height: 370, padding: All(10), spacing: 9 },
-							Engine.when(
-								items.map(List.is_empty),
-								|| Ui.text("Releases will appear here.", { color: SecondaryLabel, width: Fill, overflow: Wrap }),
-								|| Engine.each(
-									items.map(release_rows),
-									|row| {
-										item = row.item()
-										active = item.map2(cells.selected.signal(), |r, id| r.id == id)
-										Ui.vstack(
-											{ align: Fill, width: Fill, spacing: 4 },
-											[
-												Ui.button(
-													item.map(|r| r.name),
-													{
-														on_press: Engine.handle_by(item, |r, _| [cells.selected.set(r.id), cells.unopened.set("")]),
-														width: Fill,
-													},
-												),
-												Ui.hstack(
-													{ align: Center },
-													[
-														Ui.text(item.map(|r| published(r.published_at, |ms| place.zone.offset_at(ms) ?? 0, place.region)), { style: Caption1, color: SecondaryLabel }),
-														Ui.spacer(),
-														Ui.text(active.map(|yes| if (yes) "Selected" else ""), { style: Caption1, weight: Medium, color: Accent }),
-													],
-												),
-											],
-										)
-									},
-								),
-							),
+							if model.items.is_empty() {
+								Ui.text("Releases will appear here.", { color: SecondaryLabel, width: Fill, overflow: Wrap })
+							} else {
+								Ui.vstack(
+									{ align: Fill, width: Fill, spacing: 9 },
+									model.items.map(
+										|item| {
+											active = item.id == model.selected
+											Ui.vstack(
+												{ align: Fill, width: Fill, spacing: 4, key: Key(item.id.to_str()) },
+												[
+													Ui.button(
+														item.name,
+														{
+															on_press: SelectRelease(item.id),
+															width: Fill,
+														},
+													),
+													Ui.hstack(
+														{ align: Center },
+														[
+															Ui.text(published(item.published_at, |ms| model.place.zone.offset_at(ms) ?? 0, model.place.region), { style: Caption1, color: SecondaryLabel }),
+															Ui.spacer(),
+															Ui.text(if (active) "Selected" else "", { style: Caption1, weight: Medium, color: Accent }),
+														],
+													),
+												],
+											)
+										},
+									),
+								)
+							},
 						),
 					),
 					Ui.box(
 						{ radius: 10, border: Line({ color: Separator, width: 1 }), fill: TextBackground, width: Fill, height: Fill },
 						Ui.scroll(
 							{ opening_height: 370, padding: All(16) },
-							Engine.when(
-								items.map(List.is_empty),
-								|| Ui.text("Choose a release to read its notes and see the available files.", { color: SecondaryLabel, overflow: Wrap, width: Fill }),
-								|| details(place, picked.map(|choice| choice ?? crash "The selected release must belong to the displayed page.")),
-							),
+							match picked {
+								Err(_) => Ui.text("Choose a release to read its notes and see the available files.", { color: SecondaryLabel, overflow: Wrap, width: Fill })
+								Ok(item) => details(model.place, model.unopened, item)
+							},
 						),
 					),
 				],
@@ -443,95 +520,49 @@ view = |base, place, loaded_before| {
 			# tag::release-dock[]
 			# Only the network transfer needs a Dock bar. Decoding, error
 			# handling and cancellation all take the job out of Fetch.
-			Ui.dock_tile({
-				progress: cells.job.signal().map2(
-					cells.progress.signal(),
-					|job, progress|
-						match job {
-							Fetch(_) => progress
-							_ => Idle
-						},
-				),
-			}),
+			Ui.dock_tile({ progress: dock_progress }),
 			# end::release-dock[]
-			# tag::release-watch[]
-			## All phases share this site. Returning to Fetch cancels the
-			## old request and discards a superseded worker's answer.
-			Engine.watch_latest(cells.job.signal(), |job| plan(base, job), Engine.react(answered).with_progress({ every_ms: 100 }, Engine.react_progress(receiving))),
-			# end::release-watch[]
-			# The first launch has nothing to open.
-			Engine.watch(
-				Engine.const({}),
-				|_| if (loaded_before) [opener.ask({})] else [],
-				Engine.react_by(cells.untouched.signal(), |untouched, _, answer| opened(untouched, answer)),
-			),
-			# The page is a convenience, so a full disk costs the next launch
-			# its list and is not reported.
-			Engine.watch_changes(
-				cells.latest.signal(),
-				|latest| match latest {
-					Page(file) => [Files.store(latest_key, file)]
-					NoPage => []
-				},
-				Engine.ignore({}),
-			),
-			Engine.watch_changes(cells.recent.signal(), |names| [Engine.command(Engine.storage_set(Local, { key: "recent", value: Str.join_with(names, "\n") }))], Engine.ignore({})),
 		],
 	)
 }
 
-release_rows : List(Release) -> Engine.Rows(Release)
-release_rows = |items| Engine.Rows.from_list(items, |r| r.id.to_str()) ?? crash "Release.decode requires unique IDs."
-
-Download : { index : U64, file : Release.Asset }
-
-## Both the position and file name identify a download. Identical names
-## within one release still have distinct rows.
-downloads : Release -> Engine.Rows(Download)
-downloads = |release| {
-	rows = release.assets.map_with_index(|file, index| { index, file })
-	Engine.Rows.from_list(rows, |item| "${item.index.to_str()}/${item.file.name}") ?? crash "Asset positions must be unique."
-}
-
-details : Place, Signal(Engine.StoreRoot(_), Release) -> Elem(Engine.StoreRoot(_))
-details = |place, item| {
-	kind = item.map(|r| r.status)
+details : Place, Str, Release -> View(Msg)
+details = |place, unopened, item| {
 	Ui.vstack(
 		{ align: Fill, width: Fill, spacing: 10 },
 		[
-			Ui.text(item.map(|r| r.name), { style: Title2, weight: Bold, overflow: Wrap, width: Fill }),
+			Ui.text(item.name, { style: Title2, weight: Bold, overflow: Wrap, width: Fill }),
 			Ui.hstack(
 				{ align: Center, spacing: 10 },
 				[
-					Ui.box_s(kind.map(badge), Ui.text(kind.map(|s| if (s == Prerelease) "Prerelease" else "Stable"), { style: Caption1, weight: Bold })),
-					Ui.text(item.map(|r| published(r.published_at, |ms| place.zone.offset_at(ms) ?? 0, place.region)), { color: SecondaryLabel }),
-					Ui.text(item.map(|r| r.tag_name), { design: Monospaced, style: Caption1, overflow: TruncateMiddle, squeeze: Yield }),
+					Ui.box(badge(item.status), Ui.text(if (item.status == Prerelease) "Prerelease" else "Stable", { style: Caption1, weight: Bold })),
+					Ui.text(published(item.published_at, |ms| place.zone.offset_at(ms) ?? 0, place.region), { color: SecondaryLabel }),
+					Ui.text(item.tag_name, { design: Monospaced, style: Caption1, overflow: TruncateMiddle, squeeze: Yield }),
 					Ui.spacer(),
-					Ui.status_text(cells.unopened.signal(), { text: { style: Caption1, color: SecondaryLabel } }),
+					Ui.status_text(unopened, { text: { style: Caption1, color: SecondaryLabel } }),
 					view_on_github(item),
 				],
 			),
 			Ui.text("Release notes", { style: Headline }),
-			Ui.text(item.map(|r| if (r.body.trim().is_empty()) "No release notes." else r.body), { width: Fill, overflow: Wrap }),
-			Ui.text(item.map(|r| "Files (${r.assets.len().to_str()})"), { style: Headline }),
-			Engine.when(
-				item.map(|r| r.assets.is_empty()),
-				|| Ui.text("No files attached.", { color: SecondaryLabel }),
-				|| Engine.each(
-					item.map(downloads),
-					|row| {
-						file = row.item().map(|d| d.file)
-						Ui.hstack(
-							{ align: Center, spacing: 6, width: Fill },
+			Ui.text(if (item.body.trim().is_empty()) "No release notes." else item.body, { width: Fill, overflow: Wrap }),
+			Ui.text("Files (${item.assets.len().to_str()})", { style: Headline }),
+			if item.assets.is_empty() {
+				Ui.text("No files attached.", { color: SecondaryLabel })
+			} else {
+				Ui.vstack(
+					{ align: Fill, width: Fill, spacing: 8 },
+					item.assets.map_with_index(
+						|file, index| Ui.hstack(
+							{ align: Center, spacing: 6, width: Fill, key: Key("${index.to_str()}/${file.name}") },
 							[
 								Ui.image("doc.zipper", { color: SecondaryLabel }),
-								Ui.text(file.map(|f| f.name), { width: Fill, overflow: Wrap }),
-								Ui.text(file.map(|f| Format.bytes(f.size_bytes, place.region)), { color: SecondaryLabel, digits: Monospaced, style: Caption1 }),
+								Ui.text(file.name, { width: Fill, overflow: Wrap }),
+								Ui.text(Format.bytes(file.size_bytes, place.region), { color: SecondaryLabel, digits: Monospaced, style: Caption1 }),
 							],
-						)
-					},
-				),
-			),
+						),
+					),
+				)
+			},
 		],
 	)
 }

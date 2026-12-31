@@ -268,7 +268,13 @@ prepare! = || {
 	for name in entries.keep_oks(|path| Path.filename(path).map_ok(Path.display)) {
 		if name.ends_with(".roc") and name != "main.roc" {
 			source = if (["CmdHost.roc", "FolderHost.roc", "Hosted.roc", "JobInputHost.roc", "ProgressHost.roc", "SqliteHost.roc", "StreamHost.roc", "TcpHost.roc", "WaitHost.roc"].contains(name)) "tests/star/host/${name}" else "platform/${name}"
-			Path.copy!(Path.utf8(source), Path.utf8("${dir}/${name}")) ? |_| "Could not stage ${source}."
+			if name == "test.roc" {
+				raw = Path.read_utf8!(Path.utf8(source)) ? |_| "Could not read ${source}."
+				adjusted = raw.replace_each("engine: \"../", "engine: \"../../../")
+				Path.write_utf8!(Path.utf8("${dir}/${name}"), adjusted) ? |_| "Could not stage ${source}."
+			} else {
+				Path.copy!(Path.utf8(source), Path.utf8("${dir}/${name}")) ? |_| "Could not stage ${source}."
+			}
 		}
 	}
 	Ok({})

@@ -1,6 +1,6 @@
-import engine.Engine
 import engine.EngineHost
 import engine.WireCodec
+import Effect
 import Effects
 import FileInternal
 import FolderHost
@@ -147,8 +147,8 @@ FolderInternal := [].{
 	PickFolderError : [NotGranted, NotPermitted, TooManyHandles, Unavailable, Refused]
 
 	## For the platform's `Files.pick_folder`.
-	pick_folder : () -> Engine.Ask(PickFolderResult, PickFolderError)
-	pick_folder = || EngineHost.service_ask(
+	pick_folder : () -> Effect.Ask(PickFolderResult, PickFolderError)
+	pick_folder = || Effect.ask(
 		{
 			kind: 60,
 			payload: [],

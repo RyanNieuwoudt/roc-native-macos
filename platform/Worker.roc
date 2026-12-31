@@ -1,4 +1,6 @@
 import engine.EngineHost
+import Clock
+import Effect
 import WorkerRuntime
 import FileInternal
 import HandleWire
@@ -108,7 +110,7 @@ Worker := [].{
 	TaskProps(input, output, error) := {
 		name : Str,
 		run! : input => Try(output, error),
-		timeout : [Unlimited, Ms(Engine.Milliseconds)] ?? Unlimited,
+		timeout : [Unlimited, Ms(Clock.Milliseconds)] ?? Unlimited,
 		on_dispose : [Stop, Keep] ?? Stop,
 		on_cancel : [Stop, Finish] ?? Stop,
 		memory_limit : MemoryLimit ?? Unlimited,
@@ -140,7 +142,7 @@ Worker := [].{
 		registration = |t| WorkerRuntime.registration(t.name, t.entry!)
 
 		## Ask for a job and carry this task's output reader with its input.
-		ask : Task(input, output, error), input -> Engine.Ask(output, Error(error))
+		ask : Task(input, output, error), input -> Effect.Ask(output, Error(error))
 		ask = |t, input| EngineHost.make_ask(t.request(input), |raw| t.result(raw))
 
 		## The task's name, as the props record gave it: what a request
@@ -239,7 +241,7 @@ Worker := [].{
 	StreamProps(input, update, error) := {
 		name : Str,
 		run! : input => Try(Stream(Try(update, error)), error),
-		timeout : [Unlimited, Ms(Engine.Milliseconds)] ?? Unlimited,
+		timeout : [Unlimited, Ms(Clock.Milliseconds)] ?? Unlimited,
 		memory_limit : MemoryLimit ?? Unlimited,
 		on_quit : [Stop, Finish] ?? Stop,
 	}
@@ -277,7 +279,7 @@ Worker := [].{
 		## Ask for a stream on `input`. Each frame reaches the site's reaction in
 		## order. The stream ends after `Ended` or an `Err`, and disposing the site
 		## stops its job, unless the task says `on_quit: Finish`.
-		ask : StreamTask(input, update, error), input -> Engine.Ask(Frame(update), StreamError(error))
+		ask : StreamTask(input, update, error), input -> Effect.Ask(Frame(update), StreamError(error))
 		ask = |t, input| EngineHost.make_ask(t.request(input), |raw| t.result(raw))
 
 		## The raw request, as `Task.request`. It holds one place of the engine's
@@ -455,7 +457,7 @@ Worker := [].{
 	PreparedTaskProps(state, input, output, error) := {
 		name : Str,
 		run! : (state, input => Try(output, error)),
-		timeout : [Unlimited, Ms(Engine.Milliseconds)] ?? Unlimited,
+		timeout : [Unlimited, Ms(Clock.Milliseconds)] ?? Unlimited,
 		on_dispose : [Stop, Keep] ?? Stop,
 		on_cancel : [Stop, Finish] ?? Stop,
 		memory_limit : MemoryLimit ?? Unlimited,
@@ -515,7 +517,7 @@ Worker := [].{
 		name = |t| t.name
 
 		## Ask over a preparation with this task's own result reader retained.
-		ask : PreparedTask(init, state, input, output, error), Question(init, input) -> Engine.Ask(output, Error(error))
+		ask : PreparedTask(init, state, input, output, error), Question(init, input) -> Effect.Ask(output, Error(error))
 		ask = |t, input| EngineHost.make_ask(t.request(input), |raw| t.result(raw))
 
 		## The raw request to run the task on `input` over the preparation's
@@ -579,7 +581,7 @@ WorkerPreparation(init, state, error) :: {
 	##
 	## The input encodes to at most 64 KiB beside its files, once. A worker
 	## prepares the state at the first question, and again if it has lost it.
-	keep : Worker.Preparation(init, state, error), init -> Engine.Ask(Worker.Kept(init), Worker.KeepError)
+	keep : Worker.Preparation(init, state, error), init -> Effect.Ask(Worker.Kept(init), Worker.KeepError)
 	keep = |p, init| EngineHost.make_ask(p.keep_request(init), |raw| WorkerRuntime.keep_outcome(raw).map_ok(|handle| { handle: handle }))
 
 	## The raw request of `keep`, for pure tests.
@@ -843,7 +845,7 @@ refusal_of = |why| match why {
 }
 
 ## Convert a non-zero millisecond timeout (or `Unlimited`) to wire milliseconds.
-timeout_ms_of : [Unlimited, Ms(Engine.Milliseconds)] -> U32
+timeout_ms_of : [Unlimited, Ms(Clock.Milliseconds)] -> U32
 timeout_ms_of = |timeout| match timeout {
 	Unlimited => 0
 	Ms(ms) => ms.to_u32()

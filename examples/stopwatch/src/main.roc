@@ -8,10 +8,12 @@ import logic.Countdown
 import logic.Laps
 import pf.App
 import pf.Charts
-import pf.Engine exposing [Elem, Signal]
+import pf.Clock as HostClock
 import pf.Grants
+import pf.Layout
 import pf.Notifications
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import Backdrop
 
 ## The timer posts a notification when its time is up. The clocks themselves need no grant.
@@ -23,19 +25,10 @@ grants = Grants.use([Grants.notifications])
 ## the view can show a phase without constructing invalid state.
 ##
 ## Add a third clock mode to ActiveTab and the tab choices and page.
-## Keep state and clock effects outside the tab pages if it must run in the background.
-main : Engine.Program(_)
-main = Engine.program_store({}, |_boot| store.sending([sender]), |_boot| view())
-
-sender = cells.commands.sent_by(
-	Engine.on_post(
-		|wanted| match wanted {
-			Run(command) => [Engine.command(command)]
-			AskToNotify => [Notifications.ask_permission()]
-		},
-		Engine.ignore({}),
-	),
-)
+## Keep state and subscriptions in the root model and subscriptions function
+## so clocks keep running when switching tabs or closing the window.
+main : Tea.Program(Model, Msg)
+main = Tea.program_with({ init, update, view, subscriptions })
 
 WatchState : [Stopped, Running]
 
@@ -47,143 +40,87 @@ Duration : { minutes : Str, seconds : Str }
 
 TimerReading : { clock : Countdown, last : LastSample, duration : Duration }
 
+Model : {
+	elapsed : Watch,
+	watch_state : WatchState,
+	tab : ActiveTab,
+	laps : List(U64),
+	timer : TimerReading,
+	flow : F64,
+	visibility : Ui.WindowVisibility,
+	last_refusal : Str,
+	announce_seq : U64,
+	chart_size : Layout.Size,
+	chart_hover : Ui.SurfaceHover,
+}
+
+Msg : [
+	SelectTab(ActiveTab),
+	ToggleWatch,
+	ResetWatch,
+	RecordLap,
+	WatchTick(Try(I64, [Refused, Unavailable])),
+	WatchKey(Ui.Key),
+	SetMinutes(Str),
+	SetSeconds(Str),
+	SelectPreset(Str),
+	ToggleTimer,
+	ResetTimer,
+	TimerTick(Try(I64, [Refused, Unavailable])),
+	TimerKey(Ui.Key),
+	CloseWindow,
+	ShowWindow,
+	QuitApp,
+	AppEvent(Try(App.Event, [Refused])),
+	ChartResized(Layout.Size),
+	ChartHovered(Ui.SurfaceHover),
+	Ignored,
+]
+
 zero : Watch
 zero = { elapsed_ms: 0, last: Waiting }
 
-initial_tab : ActiveTab
-initial_tab = Stopwatch
-
-initial_watch_state : WatchState
-initial_watch_state = Stopped
-
-waiting : LastSample
-waiting = Waiting
-
 initial_timer : TimerReading
-initial_timer = { clock: Countdown.idle(60_000), last: waiting, duration: { minutes: "1", seconds: "00" } }
+initial_timer = { clock: Countdown.idle(60_000), last: Waiting, duration: { minutes: "1", seconds: "00" } }
 
-store = Engine.store(
-	Clocks,
-	{
-		elapsed: Engine.cell(zero),
-		watch_state: Engine.cell(initial_watch_state),
-		tab: Engine.cell(initial_tab),
-		laps: Engine.cell([]),
-		timer: Engine.cell(initial_timer),
-		flow: Engine.cell(0),
-		visibility: Engine.cell(Visible),
-		commands: Engine.outbox_cell({}),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-## Handlers and views share these cells.
-## Give every cell its type here. An empty list, outbox or tag leaves the
-## type open, and Roc then builds the whole store again at each reference
-## to `cells` instead of once at compile time.
-cells : {
-	elapsed : Engine.Cell(_, Watch),
-	watch_state : Engine.Cell(_, WatchState),
-	tab : Engine.Cell(_, ActiveTab),
-	laps : Engine.Cell(_, List(U64)),
-	timer : Engine.Cell(_, TimerReading),
-	flow : Engine.Cell(_, F64),
-	visibility : Engine.Cell(_, Ui.WindowVisibility),
-	commands : Engine.OutboxCell(_, [Run(Engine.Command), AskToNotify]),
-}
-cells = store.cells()
-
-view : () -> Elem(Engine.StoreRoot(_))
-view = || {
-	selected = cells.tab.signal().map(
-		|tab| match tab {
-			Stopwatch => "Stopwatch"
-			Timer => "Timer"
-		},
-	)
-	clocks_window(
-		Ui.vstack(
-			{ align: Fill, width: AtLeast(430) },
-			[
-				Ui.tabs(
-					selected,
-					{
-						label: "Clock mode",
-						choices: Ui.choices(["Stopwatch", "Timer"]),
-						on_change: Engine.handle(|key| [cells.tab.set(if (key == "Timer") Timer else Stopwatch)]),
-						page: |key| if (key == "Timer") timer_page() else watch_page(),
-					},
-				),
-				clock_effects(),
-				clock_item(),
-				event_effect(),
-				time_is_up(),
-				Engine.watch(Engine.const({}), |_| [Engine.command(Focus("start-stop"))], Engine.ignore({})),
-			],
-		),
-	)
+initial_model : Model
+initial_model = {
+	elapsed: zero,
+	watch_state: Stopped,
+	tab: Stopwatch,
+	laps: [],
+	timer: initial_timer,
+	flow: 0,
+	visibility: Visible,
+	last_refusal: "",
+	announce_seq: 0,
+	chart_size: { width: 0, height: 0 },
+	chart_hover: Outside,
 }
 
-# tag::hide-window[]
-## The app stays in the menu bar when its window closes. A hidden window keeps its views and
-## effects, so the clocks go on.
-clocks_window : Elem(Engine.StoreRoot(_)) -> Elem(Engine.StoreRoot(_))
-clocks_window = |page| Ui.window(
-	{
-		visibility: cells.visibility.signal(),
-		focus_name: Named("clocks"),
-		close: Handle(Engine.handle(|_| [cells.visibility.set(Hidden)])),
-		backdrop: Backdrop(Backdrop.view(cells.flow.signal())),
-	},
-	page,
-)
-
-## The app has no Dock icon, because `macos.json` has `"dock_icon": false`. When the person
-## opens it again from Finder while the window is hidden, that arrives as `Reopened`. A click
-## on the notification of the timer shows the timer.
-event_effect : () -> Elem(Engine.StoreRoot(_))
-event_effect = || Engine.watch(
-	Engine.const({}),
-	|_| [App.events()],
-	Engine.react(
-		|_, event| match event {
-			Ok(Reopened) => show_window()
-			Ok(NotificationClicked(_)) => [cells.tab.set(Timer)].concat(show_window())
-			_ => []
-		},
-	),
-)
-
-## `Focus` also brings back a window that is in the Dock or behind another.
-show_window = || [cells.visibility.set(Visible), cells.commands.post(Run(Focus("clocks")))]
-
-quit = || [cells.commands.post(Run(App.quit()))]
-
-# end::hide-window[]
+init : () -> (Model, Tea.Cmd(Msg))
+init = || (initial_model, Tea.focus("start-stop"))
 
 # tag::clock-effects[]
-## Take a starting timestamp, then sample the clock at the display cadence.
-## The first interval sample also works as a baseline if the snapshot fails.
-clock_requests = |running|
-	if running {
-		[Engine.timer(0), Engine.interval(47)]
+## Keep both clock intervals in the root subscriptions so changing tabs leaves
+## both clocks running. Each interval stops as soon as its clock stops.
+subscriptions : Model -> Tea.Sub(Msg)
+subscriptions = |model| {
+	watch_sub = if model.watch_state == Running {
+		Tea.sub("watch-interval", HostClock.interval(47), |r| WatchTick(r))
 	} else {
-		[]
+		Tea.no_sub()
 	}
-
-## Mount the watchers above the tab pages so changing tabs leaves both
-## clocks running. Each watcher cancels its interval as soon as its clock stops.
-clock_effects : () -> Elem(Engine.StoreRoot(_))
-clock_effects = || {
-	watch_running = cells.watch_state.signal().map(|state| state == Running)
-	timer_running = cells.timer.signal().map(|reading| reading.clock.phase() == Running)
-	Ui.vstack(
-		{},
-		[
-			Engine.watch_latest(watch_running, clock_requests, Engine.react_by(cells.elapsed.signal(), watch_tick)),
-			Engine.watch_latest(timer_running, clock_requests, Engine.react_by(cells.timer.signal(), timer_tick)),
-		],
-	)
+	timer_sub = if model.timer.clock.phase() == Running {
+		Tea.sub("timer-interval", HostClock.interval(47), |r| TimerTick(r))
+	} else {
+		Tea.no_sub()
+	}
+	Tea.sub_many([
+		Tea.sub("app-events", App.events(), |r| AppEvent(r)),
+		watch_sub,
+		timer_sub,
+	])
 }
 
 # end::clock-effects[]
@@ -192,24 +129,231 @@ clock_effects = || {
 ## Tell the person that the time is up, because the window can be closed by then. *Repeat*,
 ## *Reset* and a new duration take the notification back. Without the permission, the window
 ## and the menu bar still say it.
-time_is_up : () -> Elem(Engine.StoreRoot(_))
-time_is_up = || Engine.watch(
-	cells.timer.signal().map(ended),
-	|state| [
-		Notifications.change(
-			match state {
-				Ended(length) => [Put({ tag: "timer", title: "Time's up", body: "The timer of ${length} has ended." })]
-				NotEnded => [Remove("timer")]
-			},
-		),
-	],
-	Engine.ignore({}),
-)
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| {
+	(next, cmd) = step(model, msg)
+	(next, sync_notification(ended(model.timer), ended(next.timer), cmd))
+}
 
-ended : TimerReading -> [Ended(Str), NotEnded]
+EndedState : [Ended(Str), NotEnded]
+
+ended : TimerReading -> EndedState
 ended = |{ clock, .. }| if (clock.phase() == Finished) Ended(Clock.short(clock.target_ms())) else NotEnded
 
+sync_notification : EndedState, EndedState, Tea.Cmd(Msg) -> Tea.Cmd(Msg)
+sync_notification = |before, after, cmd|
+	if before == after {
+		cmd
+	} else {
+		changes = match after {
+			Ended(length) => [Put(Notifications.Post.{ tag: "timer", title: "Time's up", body: "The timer of ${length} has ended." })]
+			NotEnded => [Remove("timer")]
+		}
+		Tea.batch([cmd, Tea.send(Notifications.change(changes), |_| Ignored)])
+	}
+
 # end::time-is-up[]
+
+step : Model, Msg -> (Model, Tea.Cmd(Msg))
+step = |model, msg| match msg {
+	SelectTab(tab) => ({ ..model, tab }, Tea.none())
+	ToggleWatch => toggle_watch(model)
+	ResetWatch => (
+		{ ..model, watch_state: Stopped, elapsed: zero, laps: [] },
+		Tea.cancel("watch-start"),
+	)
+	RecordLap =>
+		if model.watch_state == Running {
+			({ ..model, laps: model.laps.append(model.elapsed.elapsed_ms) }, Tea.none())
+		} else {
+			(model, Tea.none())
+		}
+	WatchTick(result) => (watch_tick(model, result), Tea.none())
+	WatchKey(key) =>
+		if key.heard == Ui.plain_key(" ") {
+			toggle_watch(model)
+		} else if key.heard == Ui.plain_key("l") and model.watch_state == Running {
+			({ ..model, laps: model.laps.append(model.elapsed.elapsed_ms) }, Tea.none())
+		} else if key.heard == Ui.plain_key("Escape") and model.watch_state != Running {
+			({ ..model, watch_state: Stopped, elapsed: zero, laps: [] }, Tea.cancel("watch-start"))
+		} else {
+			(model, Tea.none())
+		}
+	SetMinutes(value) => (set_duration(model, { ..model.timer.duration, minutes: value }), Tea.cancel("timer-start"))
+	SetSeconds(value) => (set_duration(model, { ..model.timer.duration, seconds: value }), Tea.cancel("timer-start"))
+	SelectPreset(minutes) => (set_duration(model, { minutes, seconds: "00" }), Tea.cancel("timer-start"))
+	ToggleTimer => toggle_timer(model)
+	ResetTimer => (reset_timer(model), Tea.cancel("timer-start"))
+	TimerTick(result) => (timer_tick(model, result), Tea.none())
+	TimerKey(key) =>
+		if key.heard == Ui.plain_key(" ") {
+			toggle_timer(model)
+		} else if model.timer.clock.phase() != Running {
+			(reset_timer(model), Tea.cancel("timer-start"))
+		} else {
+			(model, Tea.none())
+		}
+	CloseWindow => ({ ..model, visibility: Hidden }, Tea.none())
+	ShowWindow => show_window(model)
+	QuitApp => (model, Tea.exec(App.quit()))
+	AppEvent(event) => match event {
+		Ok(Reopened) => show_window(model)
+		Ok(NotificationClicked(_)) => show_window({ ..model, tab: Timer })
+		_ => (model, Tea.none())
+	}
+	ChartResized(chart_size) => ({ ..model, chart_size }, Tea.none())
+	ChartHovered(chart_hover) => ({ ..model, chart_hover }, Tea.none())
+	Ignored => (model, Tea.none())
+}
+
+toggle_watch : Model -> (Model, Tea.Cmd(Msg))
+toggle_watch = |model| match model.watch_state {
+	Stopped => (
+		{ ..model, watch_state: Running, elapsed: { ..model.elapsed, last: Waiting } },
+		Tea.latest("watch-start", HostClock.timer(0), |r| WatchTick(r)),
+	)
+	Running => (
+		{ ..model, watch_state: Stopped, elapsed: { ..model.elapsed, last: Waiting } },
+		Tea.cancel("watch-start"),
+	)
+}
+
+## Take a starting timestamp immediately when a clock starts, then sample on the interval.
+## The first interval sample also works as a baseline if the snapshot fails.
+toggle_timer : Model -> (Model, Tea.Cmd(Msg))
+toggle_timer = |model| match model.timer.clock.phase() {
+	Idle => match Clock.parse_duration(model.timer.duration) {
+		Ok(target) => (
+			{ ..model, timer: { ..model.timer, clock: model.timer.clock.set_target(target).start(), last: Waiting } },
+			Tea.batch([
+				Tea.latest("timer-start", HostClock.timer(0), |r| TimerTick(r)),
+				Tea.send(Notifications.ask_permission(), |_| Ignored),
+			]),
+		)
+		Err(_) => (model, Tea.none())
+	}
+	Running => (
+		{ ..model, timer: { ..model.timer, clock: model.timer.clock.pause() } },
+		Tea.cancel("timer-start"),
+	)
+	Paused => (
+		{ ..model, timer: { ..model.timer, clock: model.timer.clock.resume(), last: Waiting } },
+		Tea.latest("timer-start", HostClock.timer(0), |r| TimerTick(r)),
+	)
+	Finished => (
+		{ ..model, timer: { ..model.timer, clock: model.timer.clock.repeat(), last: Waiting } },
+		Tea.latest("timer-start", HostClock.timer(0), |r| TimerTick(r)),
+	)
+}
+
+set_duration : Model, Duration -> Model
+set_duration = |model, duration| {
+	refusal = match Clock.parse_duration(duration) {
+		Ok(_) => ""
+		Err(problem) => Clock.explain(problem)
+	}
+	# VoiceOver says each new sentence once, and not again while the person types on.
+	announce_seq = if (!refusal.is_empty() and refusal != model.last_refusal) model.announce_seq + 1 else model.announce_seq
+	{
+		..model,
+		timer: { ..model.timer, duration, clock: model.timer.clock.reset() },
+		last_refusal: refusal,
+		announce_seq,
+	}
+}
+
+reset_timer : Model -> Model
+reset_timer = |model| { ..model, timer: { ..model.timer, clock: model.timer.clock.reset(), last: Waiting } }
+
+## The backdrop flows while a clock runs, and no reset takes it back.
+flow_on : Model, U64 -> F64
+flow_on = |model, delta| model.flow + delta.to_f64() / 1000
+
+watch_tick : Model, Try(I64, [Refused, Unavailable]) -> Model
+watch_tick = |model, result|
+	if model.watch_state != Running {
+		model
+	} else {
+		match result {
+			Ok(at) => match Clock.advance(model.elapsed.last, at) {
+				Ignored => model
+				Sampled(delta) => {
+					..model,
+					elapsed: { elapsed_ms: model.elapsed.elapsed_ms.plus_saturated(delta), last: At(at) },
+					flow: flow_on(model, delta),
+				}
+			}
+			Err(_) => model
+		}
+	}
+
+timer_tick : Model, Try(I64, [Refused, Unavailable]) -> Model
+timer_tick = |model, result|
+	if model.timer.clock.phase() != Running {
+		model
+	} else {
+		match result {
+			Ok(at) => match Clock.advance(model.timer.last, at) {
+				Ignored => model
+				Sampled(delta) => {
+					..model,
+					timer: { ..model.timer, last: At(at), clock: model.timer.clock.tick({ delta_ms: delta }) },
+					flow: flow_on(model, delta),
+				}
+			}
+			Err(_) => model
+		}
+	}
+
+view : Model -> Ui.View(Msg)
+view = |model| {
+	selected = match model.tab {
+		Stopwatch => "Stopwatch"
+		Timer => "Timer"
+	}
+	clocks_window(
+		model,
+		Ui.vstack(
+			{ align: Fill, width: AtLeast(430) },
+			[
+				Ui.tabs(
+					selected,
+					{
+						label: "Clock mode",
+						choices: Ui.choices(["Stopwatch", "Timer"]),
+						on_change: |key| SelectTab(if (key == "Timer") Timer else Stopwatch),
+						page: |key| if (key == "Timer") timer_page(model) else watch_page(model),
+					},
+				),
+				Ui.vstack({}, []),
+				clock_item(model),
+			],
+		),
+	)
+}
+
+# tag::hide-window[]
+## The app stays in the menu bar when its window closes. A hidden window keeps its views and
+## subscriptions, so the clocks go on.
+clocks_window : Model, Ui.View(Msg) -> Ui.View(Msg)
+clocks_window = |model, page| Ui.window(
+	{
+		visibility: model.visibility,
+		focus_name: Named("clocks"),
+		close: Handle(|_| CloseWindow),
+		backdrop: Backdrop(Backdrop.view(model.flow)),
+	},
+	page,
+)
+
+## The app has no Dock icon, because `macos.json` has `"dock_icon": false`. When the person
+## opens it again from Finder while the window is hidden, that arrives as `Reopened`. A click
+## on the notification of the timer shows the timer.
+## `Focus` also brings back a window that is in the Dock or behind another.
+show_window : Model -> (Model, Tea.Cmd(Msg))
+show_window = |model| ({ ..model, visibility: Visible }, Tea.focus("clocks"))
+
+# end::hide-window[]
 
 # tag::watch-item[]
 ## The clocks in the menu bar, whichever tab the window shows and also while it is hidden.
@@ -217,27 +361,25 @@ ended = |{ clock, .. }| if (clock.phase() == Finished) Ended(Clock.short(clock.t
 ## `title` for an icon alone.
 ##
 ## The menu has the commands of the stopwatch's buttons, with the same handlers and
-## dimmed by the same signals. Without a Dock icon, only this menu shows how to quit. A full
+## dimmed by the same state. Without a Dock icon, only this menu shows how to quit. A full
 ## menu bar can hide the item, so opening the app again shows the window too.
-clock_item : () -> Elem(Engine.StoreRoot(_))
-clock_item = || {
-	watch = cells.elapsed.signal()
-	running = cells.watch_state.signal().map(|state| state == Running)
+clock_item : Model -> Ui.View(Msg)
+clock_item = |model| {
+	running = model.watch_state == Running
 	Ui.status_item(
 		"Stopwatch",
 		{
-			icon: Engine.const(Symbol("stopwatch")),
-			# The clock ticks 21 times a second, and the menu bar hears of it when this text changes.
-			title: watch.map2(running, |reading, on| { elapsed_ms: reading.elapsed_ms, on }).map2(cells.timer.signal(), |stopwatch, reading| clock_title(stopwatch, reading.clock)),
+			icon: Symbol("stopwatch"),
+			title: clock_title({ elapsed_ms: model.elapsed.elapsed_ms, on: running }, model.timer.clock),
 		},
 		Menu([
-			Ui.menu_action({ title: running.map(start_or_stop), on_run: Engine.handle_by(running, |on, _| toggle_watch(on)) }),
-			Ui.menu_action({ title: "Lap", on_run: Engine.handle_by(watch, |reading, _| record_lap(reading.elapsed_ms)), enabled: running }),
+			Ui.menu_action({ title: start_or_stop(running), on_run: ToggleWatch }),
+			Ui.menu_action({ title: "Lap", on_run: RecordLap, enabled: running }),
 			Ui.menu_separator(),
-			Ui.menu_action({ title: "Reset", on_run: Engine.handle(|_| reset_watch()) }),
+			Ui.menu_action({ title: "Reset", on_run: ResetWatch }),
 			Ui.menu_separator(),
-			Ui.menu_action({ title: "Show Stopwatch", on_run: Engine.handle(|_| show_window()) }),
-			Ui.menu_action({ title: "Quit Stopwatch", on_run: Engine.handle(|_| quit()) }),
+			Ui.menu_action({ title: "Show Stopwatch", on_run: ShowWindow }),
+			Ui.menu_action({ title: "Quit Stopwatch", on_run: QuitApp }),
 		]),
 	)
 }
@@ -266,82 +408,61 @@ readout = |value| Ui.text(value, { size: Fixed(64), font: clock_font, color: Bac
 
 # end::clock-font[]
 
-watch_page : () -> Elem(Engine.StoreRoot(_))
-watch_page = || {
-	watch = cells.elapsed.signal()
-	running = cells.watch_state.signal().map(|state| state == Running)
-	laps = cells.laps.signal()
-	Ui.vstack(
-		{ spacing: 14, align: Fill },
+watch_page : Model -> Ui.View(Msg)
+watch_page = |model| {
+	running = model.watch_state == Running
+	laps_content = if model.laps.is_empty() {
+		[Ui.text("Press Lap while the watch runs.", { color: Backdrop.secondary })]
+	} else {
 		[
-			readout(watch.map(|reading| Clock.format(reading.elapsed_ms))),
 			Ui.hstack(
-				{ spacing: 12, distribution: FillEqually, width: Fill },
+				{},
 				[
-					Ui.button("Reset", { on_press: Engine.handle(|_| reset_watch()), size: Large }),
-					Ui.button("Lap", { on_press: Engine.handle_by(watch, |reading, _| record_lap(reading.elapsed_ms)), enabled: running, size: Large }),
-					Ui.button(running.map(start_or_stop), { on_press: Engine.handle_by(running, |on, _| toggle_watch(on)), focus_name: Named("start-stop"), role: Default, size: Large }),
-				],
-			),
-			Ui.hstack(
-				{ align: FirstBaseline },
-				[
-					Ui.text("Laps", { style: Headline, color: Backdrop.label }),
+					Ui.text("Lap", { style: Caption1, color: Backdrop.secondary, width: Fixed(64) }),
+					Ui.text("Split", { style: Caption1, color: Backdrop.secondary }),
 					Ui.spacer(),
-					Ui.text(laps.map(|held| if (held.is_empty()) "" else "${held.len().to_str()} recorded"), { style: Caption1, color: Backdrop.secondary }),
+					Ui.text("Total", { style: Caption1, color: Backdrop.secondary }),
 				],
 			),
-			Engine.when(laps.map(|times| times.len() > 1), || splits_chart(laps), Ui.empty),
-			Backdrop.card(
-				Ui.vstack(
-					{ spacing: 6, align: Fill },
-					[
-						Engine.when(
-							laps.map(List.is_empty),
-							|| Ui.text("Press Lap while the watch runs.", { color: Backdrop.secondary }),
-							|| Ui.hstack(
-								{},
-								[
-									Ui.text("Lap", { style: Caption1, color: Backdrop.secondary, width: Fixed(64) }),
-									Ui.text("Split", { style: Caption1, color: Backdrop.secondary }),
-									Ui.spacer(),
-									Ui.text("Total", { style: Caption1, color: Backdrop.secondary }),
-								],
-							),
-						),
-						Engine.each(laps.map(|times| Engine.Rows.from_list(Laps.splits(times), |lap| lap.number.to_str()) ?? crash "Lap numbers must be unique."), |row| lap_row(row.item())),
-					],
-				),
-			),
-			Ui.shortcut(
-				[Ui.plain_key(" "), Ui.plain_key("l"), Ui.plain_key("Escape")],
-				{
-					on_key: Engine.handle_by(
-						running.map2(watch, |on, reading| (on, reading.elapsed_ms)),
-						|(on, elapsed), key| {
-							if key.heard == Ui.plain_key(" ") {
-								toggle_watch(on)
-							} else if key.heard == Ui.plain_key("l") and on {
-								record_lap(elapsed)
-							} else if key.heard == Ui.plain_key("Escape") and !on {
-								reset_watch()
-							} else {
-								[]
-							}
-						},
-					),
-				},
-			),
-		],
-	)
+		].concat(Laps.splits(model.laps).map(lap_row))
+	}
+	header = [
+		readout(Clock.format(model.elapsed.elapsed_ms)),
+		Ui.hstack(
+			{ spacing: 12, distribution: FillEqually, width: Fill },
+			[
+				Ui.button("Reset", { on_press: ResetWatch, size: Large }),
+				Ui.button("Lap", { on_press: RecordLap, enabled: running, size: Large }),
+				Ui.button(start_or_stop(running), { on_press: ToggleWatch, focus_name: Named("start-stop"), role: Default, size: Large }),
+			],
+		),
+		Ui.hstack(
+			{ align: FirstBaseline },
+			[
+				Ui.text("Laps", { style: Headline, color: Backdrop.label }),
+				Ui.spacer(),
+				Ui.text(if (model.laps.is_empty()) "" else "${model.laps.len().to_str()} recorded", { style: Caption1, color: Backdrop.secondary }),
+			],
+		),
+	]
+	chart = if (model.laps.len() > 1) [splits_chart(model)] else []
+	footer = [
+		Backdrop.card(Ui.vstack({ spacing: 6, align: Fill }, laps_content)),
+		Ui.shortcut_key([Ui.plain_key(" "), Ui.plain_key("l"), Ui.plain_key("Escape")], { on_key: |k| WatchKey(k) }),
+	]
+	Ui.vstack({ spacing: 14, align: Fill }, header.concat(chart).concat(footer))
 }
 
 # tag::laps-chart[]
 ## Above the list, where it stays in sight while the list grows.
-splits_chart : Signal(ctx, List(U64)) -> Elem(ctx)
-splits_chart = |laps| Charts.view(
-	laps.map(latest_laps),
+splits_chart : Model -> Ui.View(Msg)
+splits_chart = |model| Charts.tea_view(
+	latest_laps(model.laps),
 	{
+		size: model.chart_size,
+		hover: model.chart_hover,
+		on_size: |s| ChartResized(s),
+		on_hover: |h| ChartHovered(h),
 		numbers: Written(|seconds| Clock.format((seconds * 1000).round_to_u64_try() ?? 0)),
 		height: Fixed(150),
 		text_color: Backdrop.secondary,
@@ -381,241 +502,143 @@ latest_laps = |times| {
 # end::laps-chart[]
 
 ## A lap keeps its capture number even when the newest row moves ahead of it.
-lap_row : Signal(r, Laps.Lap) -> Elem(r)
-lap_row = |lap|
+lap_row : Laps.Lap -> Ui.View(Msg)
+lap_row = |item|
 	Ui.hstack(
-		{},
+		{ key: Key(item.number.to_str()) },
 		[
-			Ui.text(lap.map(|item| "Lap ${item.number.to_str()}"), { color: Backdrop.secondary, width: Fixed(64) }),
-			Ui.text(lap.map(|item| Clock.format(item.split_ms)), { font: clock_font, color: Backdrop.label }),
+			Ui.text("Lap ${item.number.to_str()}", { color: Backdrop.secondary, width: Fixed(64) }),
+			Ui.text(Clock.format(item.split_ms), { font: clock_font, color: Backdrop.label }),
 			Ui.text(
-				lap.map(
-					|item| match item.mark {
-						Fastest => "Fastest"
-						Slowest => "Slowest"
-						Ordinary => ""
-					},
-				),
+				match item.mark {
+					Fastest => "Fastest"
+					Slowest => "Slowest"
+					Ordinary => ""
+				},
 				{ style: Caption1, color: Backdrop.secondary },
 			),
 			Ui.spacer(),
-			Ui.text(lap.map(|item| Clock.format(item.at_ms)), { font: clock_font, color: Backdrop.secondary }),
+			Ui.text(Clock.format(item.at_ms), { font: clock_font, color: Backdrop.secondary }),
 		],
 	)
 
-reset_watch = || [cells.watch_state.set(Stopped), cells.elapsed.set(zero), cells.laps.set([])]
-
-toggle_watch = |running| [
-	cells.watch_state.set(if (running) Stopped else Running),
-	cells.elapsed.update(|reading| { ..reading, last: Waiting }),
-]
-
-record_lap = |elapsed| [cells.laps.update(|held| held.append(elapsed))]
-
-## The backdrop flows while a clock runs, and no reset takes it back.
-flow_on = |delta| cells.flow.update(|seconds| seconds + delta.to_f64() / 1000)
-
-watch_tick = |reading, _, result| match result {
-	Ok(at) => match Clock.advance(reading.last, at) {
-		Ignored => []
-		Sampled(delta) => [cells.elapsed.set({ elapsed_ms: reading.elapsed_ms.plus_saturated(delta), last: At(at) }), flow_on(delta)]
+timer_page : Model -> Ui.View(Msg)
+timer_page = |model| {
+	clock = model.timer.clock
+	phase = clock.phase()
+	duration = model.timer.duration
+	parsed = Clock.parse_duration(duration)
+	editable = phase == Idle or phase == Finished
+	completed = if (phase == Idle) 0 else (clock.target_ms() - clock.remaining_ms()) * 100 // clock.target_ms()
+	display = match phase {
+		Finished => "Time's up"
+		Idle => Clock.format(parsed ?? 0)
+		_ => Clock.format(clock.remaining_ms())
 	}
-	Err(_) => []
-}
-
-timer_tick = |reading, _, result| match result {
-	Ok(at) => match Clock.advance(reading.last, at) {
-		Ignored => []
-		Sampled(delta) => [cells.timer.set({ ..reading, last: At(at), clock: reading.clock.tick({ delta_ms: delta }) }), flow_on(delta)]
+	action_title = match phase {
+		Idle => "Start"
+		Running => "Pause"
+		Paused => "Resume"
+		Finished => "Repeat"
 	}
-	Err(_) => []
-}
-
-timer_page : () -> Elem(Engine.StoreRoot(_))
-timer_page = || {
-	reading_signal = cells.timer.signal()
-	timer = reading_signal.map(|reading| reading.clock)
-	phase = timer.map(Countdown.phase)
-	duration = reading_signal.map(|reading| reading.duration)
-	parsed = duration.map(Clock.parse_duration)
-	refusal = parsed.map(
-		|value| match value {
-			Ok(_) => ""
-			Err(problem) => Clock.explain(problem)
-		},
-	)
-	editable = phase.map(|state| state == Idle or state == Finished)
-	controls = phase.map2(parsed, |state, value| (state, value))
-	Ui.vstack(
-		{ spacing: 14, align: Fill },
-		[
-			readout(
-				timer.map2(
-					parsed,
-					|clock, value| match clock.phase() {
-						Finished => "Time's up"
-						Idle => Clock.format(value ?? 0)
-						_ => Clock.format(clock.remaining_ms())
-					},
+	fields = [
+		readout(display),
+		Ui.progress_bar(Determinate({ completed, total: 100 }), { label: "Elapsed timer progress" }),
+		Ui.hstack(
+			{ spacing: 8, distribution: FillEqually, width: Fill },
+			[preset("1", editable), preset("5", editable), preset("10", editable), preset("25", editable)],
+		),
+		Ui.hstack(
+			{ spacing: 12, distribution: FillEqually, width: Fill },
+			[
+				Ui.vstack(
+					{ spacing: 4, align: Fill },
+					[
+						Ui.text("Minutes", { style: Caption1, color: Backdrop.secondary }),
+						Ui.hstack(
+							{ spacing: 4, width: Fill },
+							[
+								Ui.text_field(
+									duration.minutes,
+									{
+										label: "Minutes",
+										placeholder: "Minutes",
+										width: FillAtLeast(86),
+										enabled: editable,
+										on_input: |v| SetMinutes(v),
+									},
+								),
+								Ui.stepper(
+									I64.from_str(duration.minutes.trim()) ?? 0,
+									{
+										label: "Adjust minutes",
+										range: { min: 0, max: 999 },
+										enabled: editable,
+										on_change: |value| SetMinutes(value.to_str()),
+									},
+								),
+							],
+						),
+					],
 				),
-			),
-			Ui.progress_bar(
-				timer.map(
-					|clock| {
-						completed = if (clock.phase() == Idle) 0 else (clock.target_ms() - clock.remaining_ms()) * 100 // clock.target_ms()
-						Determinate({ completed, total: 100 })
-					},
+				Ui.vstack(
+					{ spacing: 4, align: Fill },
+					[
+						Ui.text("Seconds", { style: Caption1, color: Backdrop.secondary }),
+						Ui.text_field(
+							duration.seconds,
+							{
+								label: "Seconds",
+								placeholder: "Seconds",
+								width: FillAtLeast(86),
+								enabled: editable,
+								on_input: |v| SetSeconds(v),
+							},
+						),
+					],
 				),
-				{ label: "Elapsed timer progress" },
-			),
-			Ui.hstack(
-				{ spacing: 8, distribution: FillEqually, width: Fill },
-				[preset("1", editable), preset("5", editable), preset("10", editable), preset("25", editable)],
-			),
-			Ui.hstack(
-				{ spacing: 12, distribution: FillEqually, width: Fill },
-				[
-					Ui.vstack(
-						{ spacing: 4, align: Fill },
-						[
-							Ui.text("Minutes", { style: Caption1, color: Backdrop.secondary }),
-							Ui.hstack(
-								{ spacing: 4, width: Fill },
-								[
-									Ui.text_field(
-										duration.map(|draft| draft.minutes),
-										{
-											label: "Minutes",
-											placeholder: "Minutes",
-											width: FillAtLeast(86),
-											enabled: editable,
-											on_input: Engine.handle(set_minutes),
-										},
-									),
-									Ui.stepper(
-										duration.map(|draft| I64.from_str(draft.minutes.trim()) ?? 0),
-										{
-											label: "Adjust minutes",
-											range: Engine.const({ min: 0, max: 999 }),
-											enabled: editable,
-											on_change: Engine.handle(|value| set_minutes(value.to_str())),
-										},
-									),
-								],
-							),
-						],
-					),
-					Ui.vstack(
-						{ spacing: 4, align: Fill },
-						[
-							Ui.text("Seconds", { style: Caption1, color: Backdrop.secondary }),
-							Ui.text_field(
-								duration.map(|draft| draft.seconds),
-								{
-									label: "Seconds",
-									placeholder: "Seconds",
-									width: FillAtLeast(86),
-									enabled: editable,
-									on_input: Engine.handle(
-										|value| [
-											cells.timer.update(|reading| { ..reading, duration: { ..reading.duration, seconds: value }, clock: reading.clock.reset() }),
-										],
-									),
-								},
-							),
-						],
-					),
-				],
-			),
-			Engine.when(
-				parsed.map(Try.is_err),
-				|| Ui.vstack(
+			],
+		),
+	]
+	refusal_view = match parsed {
+		Err(problem) => {
+			refusal = Clock.explain(problem)
+			[
+				Ui.vstack(
 					{ align: Fill },
 					[
 						Ui.text(refusal, { color: Red }),
-						# VoiceOver says each new sentence once, and not again while the person types on.
-						Engine.remount_on(refusal, || Ui.announce(refusal.map(|text| { seq: 1, text }))),
+						Ui.announce({ seq: model.announce_seq, text: refusal }),
 					],
 				),
-				|| Ui.empty(),
-			),
-			Ui.hstack(
-				{ spacing: 12, distribution: FillEqually, width: Fill },
-				[
-					Ui.button("Reset", { on_press: Engine.handle(|_| reset_timer()), size: Large }),
-					Ui.button(
-						phase.map(
-							|state| match state {
-								Idle => "Start"
-								Running => "Pause"
-								Paused => "Resume"
-								Finished => "Repeat"
-							},
-						),
-						{
-							on_press: Engine.handle_by(controls, |(state, value), _| toggle_timer(state, value)),
-							enabled: controls.map(|(state, value)| state != Idle or value.is_ok()),
-							role: Default,
-							size: Large,
-						},
-					),
-				],
-			),
-			Ui.shortcut(
-				[Ui.plain_key(" "), Ui.plain_key("Escape")],
-				{
-					on_key: Engine.handle_by(
-						controls,
-						|(state, value), key|
-							if key.heard == Ui.plain_key(" ") {
-								toggle_timer(state, value)
-							} else if state != Running {
-								reset_timer()
-							} else {
-								[]
-							},
-					),
-				},
-			),
-		],
-	)
-}
-
-set_minutes : Str -> List(Engine.Write(_))
-set_minutes = |value| [
-	cells.timer.update(|reading| { ..reading, duration: { ..reading.duration, minutes: value }, clock: reading.clock.reset() }),
-]
-
-preset : Str, Signal(Engine.StoreRoot(_), Bool) -> Elem(Engine.StoreRoot(_))
-preset = |minutes, enabled|
-	Ui.button(
-		Engine.const("${minutes} min"),
-		{
-			enabled,
-			on_press: Engine.handle(
-				|_| [
-					cells.timer.update(|reading| { ..reading, duration: { minutes, seconds: "00" }, clock: reading.clock.reset() }),
-				],
-			),
-		},
-	)
-
-reset_timer = || [cells.timer.update(|reading| { ..reading, clock: reading.clock.reset(), last: Waiting })]
-
-## *Start* asks for the permission to post the notification. macOS shows its question once,
-## and only repeats the person's answer after that.
-toggle_timer = |phase, parsed| match phase {
-	Idle => match parsed {
-		Ok(target) => [
-			cells.timer.update(|reading| { ..reading, clock: reading.clock.set_target(target).start(), last: Waiting }),
-			cells.commands.post(AskToNotify),
-		]
-		Err(_) => []
+			]
+		}
+		Ok(_) => []
 	}
-	Running => [cells.timer.update(|reading| { ..reading, clock: reading.clock.pause() })]
-	Paused => [cells.timer.update(|reading| { ..reading, clock: reading.clock.resume(), last: Waiting })]
-	Finished => [cells.timer.update(|reading| { ..reading, clock: reading.clock.repeat(), last: Waiting })]
+	actions = [
+		Ui.hstack(
+			{ spacing: 12, distribution: FillEqually, width: Fill },
+			[
+				Ui.button("Reset", { on_press: ResetTimer, size: Large }),
+				Ui.button(
+					action_title,
+					{
+						on_press: ToggleTimer,
+						enabled: phase != Idle or parsed.is_ok(),
+						role: Default,
+						size: Large,
+					},
+				),
+			],
+		),
+		Ui.shortcut_key([Ui.plain_key(" "), Ui.plain_key("Escape")], { on_key: |k| TimerKey(k) }),
+	]
+	Ui.vstack({ spacing: 14, align: Fill }, fields.concat(refusal_view).concat(actions))
 }
+
+preset : Str, Bool -> Ui.View(Msg)
+preset = |minutes, enabled|
+	Ui.button("${minutes} min", { enabled, on_press: SelectPreset(minutes) })
 
 ## The grants name each service once.
 expect Grants.check(grants) == Ok({})

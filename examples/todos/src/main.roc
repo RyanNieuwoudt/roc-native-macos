@@ -1,7 +1,8 @@
-## To-Do keeps a checklist in the order that the user gives it. This module
-## connects the store and the views. Task decisions are in `logic/Todos.roc`,
-## the jobs that read and save the tasks in
-## `Shelf.roc`, and the look of the window in `Look.roc`. See the manual's "Keep a list and save it between launches".
+## To-Do keeps a checklist in the order that the user gives it. The outer app is
+## written in TEA (`Model`, `Msg`, `init`, `update`, `view`, `subscriptions`);
+## the drag-reorderable list is embedded as a Signals island (`TaskListIsland.roc`).
+## Task decisions are in `logic/Todos.roc`, the SQLite worker jobs in `Shelf.roc`,
+## and the look of the window in `Look.roc`.
 app [grants, main] {
 	logic: "../logic/main.roc",
 	pf: platform "../../../platform/main.roc",
@@ -13,277 +14,381 @@ import logic.Reminders
 import logic.Todos
 import pf.App
 import pf.Clipboard
-import pf.Engine exposing [Elem, HandlerOf, OrderedTable, Signal, State]
+import pf.Clock
+import pf.Effect
 import pf.Format
 import pf.Grants
 import pf.Notifications
+import pf.Signals exposing [OrderedTable]
 import pf.Sqlite
-import pf.Ui
+import pf.Tea exposing [Cmd, Sub, View]
+import pf.TeaUi as Ui
 import pf.Worker
-import time.ClockTime
 import time.GregorianDate
 import Look
 import Shelf
+import TaskListIsland
 
 ## The tasks are in a database, and worker jobs read and write it. Edit > Copy and
 ## Cut put a task on the clipboard, and notifications remind the user of tasks.
 grants = Grants.use([Grants.workers, Grants.sqlite, Grants.clipboard, Grants.notifications])
 
-main : Engine.Program(_)
-main = Engine.program_store({}, start, |_boot| view())
-	.with_workers([Shelf.load.registration(), Shelf.save.registration(), Shelf.plan.registration(), Shelf.keep.registration()])
-
-# TODO(open-top-level)
-# tag::store-table[]
-## The tasks are rows of an ordered table: each has a key, and a place that the
-## user gives it. The table also holds which row is selected. `open` counts the
-## open tasks, so that no change has to look at all of them.
-store = Engine.store(
-	ToDoStore,
+main : Tea.Program(Model, Msg)
+main = Tea.program_boot(
+	{},
 	{
-		todos: Engine.selectable_ordered_table({ rows: OrderedTable.empty({}), selectable: |_, _| Bool.True }),
-		open: Engine.cell(0.U64),
-		next_number: Engine.cell(0.U64),
-		draft: Engine.cell(""),
-		early: Engine.cell([]),
-		links: Engine.cell([]),
-		notes: Engine.cell(Dict.empty()),
-		filter: Engine.cell(All),
-		loading: Engine.cell(Reading),
-		unsaved: Engine.cell(Todos.Unsaved.none),
-		history: Engine.cell(Todos.History.none),
-		leaving: Engine.cell(Dismissed),
-		commands: Engine.outbox_cell({}),
-		copies: Engine.outbox_cell({}),
-		permission_asks: Engine.outbox_cell({}),
-		postponed: Engine.outbox_cell({}),
-		not_postponed: Engine.cell(0.U64),
-		reminders: Engine.cell(Reminders.Round.none),
-		message: Engine.cell(""),
-		calendar_clock: Engine.cell(calendar_reading({})),
-	}.Engine.Cells,
-)
+		init,
+		update,
+		view,
+		subscriptions,
+	},
+).with_workers([Shelf.load.registration(), Shelf.save.registration(), Shelf.plan.registration(), Shelf.keep.registration()])
 
+# tag::store-table[]
 ## Whether the tasks are here.
 Loading : [Reading, Here, Failed(Str)]
 
-## The cells give handlers and views access to the shared data.
-## Give every cell its type here. An empty list, outbox or tag leaves the
-## type open, and Roc then builds the whole store again at each reference
-## to `cells` instead of once at compile time.
-cells : {
-	todos : Engine.SelectableOrderedTable(_, U64, Todos.Todo),
-	open : Engine.Cell(_, U64),
-	next_number : Engine.Cell(_, U64),
-	draft : Engine.Cell(_, Str),
-	early : Engine.Cell(_, List(Str)),
-	links : Engine.Cell(_, List(Target)),
-	notes : Engine.Cell(_, Dict(U64, Str)),
-	filter : Engine.Cell(_, Todos.Filter),
-	loading : Engine.Cell(_, Loading),
-	unsaved : Engine.Cell(_, Todos.Unsaved),
-	history : Engine.Cell(_, Todos.History),
-	leaving : Engine.Cell(_, Ui.AlertPresentation),
-	commands : Engine.OutboxCell(_, Engine.Command),
-	copies : Engine.OutboxCell(_, Copy),
-	permission_asks : Engine.OutboxCell(_, {}),
-	postponed : Engine.OutboxCell(_, U64),
-	not_postponed : Engine.Cell(_, U64),
-	reminders : Engine.Cell(_, Reminders.Round),
-	message : Engine.Cell(_, Str),
-	calendar_clock : Engine.Cell(_, CalendarClock),
+## What leads to a task from outside the app.
+Target : [Link(Str), Notification(Str), Pressed({ tag : Str, button : Str })]
+
+## A task that Cut or Copy of the Edit menu puts on the clipboard.
+Copy : { title : Str, cut : [Keeps, Removes(U64)] }
+
+## Why what the user did in a notification is not saved.
+Unheard : [Saved, NotSaved({ title : Str, why : Str, presses : U64 })]
+
+CalendarClock : { today : GregorianDate, next_morning : GregorianDate, region : Format.Region, next : [Wait(U32), Sample] }
+
+CalendarAnswer : [Wake, Sampled(CalendarClock)]
+
+ReminderAnswer : [Woke, Permitted(Reminders.Permission), Looked(Reminders.Held), Planned(Reminders.Plan), Told(List(Notifications.Missing)), Kept, Refused(Reminders.Permission), Stopped]
+
+TodosPatch : [Same, Reset, Apply({ base_rev : U64, changes : List(Todos.Change) })]
+
+Model : {
+	todos : OrderedTable(U64, Todos.Todo),
+	todos_rev : U64,
+	todos_patch : TodosPatch,
+	sync_seq : U64,
+	open : U64,
+	next_number : U64,
+	draft : Str,
+	early : List(Str),
+	links : List(Target),
+	notes : Dict(U64, Str),
+	filter : Todos.Filter,
+	loading : Loading,
+	unsaved : Todos.Unsaved,
+	history : Todos.History,
+	leaving : Ui.AlertPresentation,
+	not_postponed : U64,
+	reminders : Reminders.Round,
+	message : Str,
+	calendar_clock : CalendarClock,
+	selected_only : [One(U64), NotOne],
+	select_cmd : TaskListIsland.SelectCmd,
+	last_unheard : Unheard,
 }
-cells = store.cells()
+
+Msg : [
+	Loaded(Try(Sqlite.Rows, Worker.Error(Str))),
+	Saved(Try({}, Worker.Error(Str))),
+	RetryLoad,
+	RetrySave,
+	DraftChanged(Str),
+	SubmitDraft,
+	FilterChanged(Str),
+	MarkAll(Bool),
+	ClearCompleted,
+	MoveSelected([Up, Down]),
+	CopySelected([Cut, Copy]),
+	Copied(Copy, Try({}, Clipboard.CopyError)),
+	Pasted(Try(Str, [TooLarge, Unavailable])),
+	DeleteSelected,
+	HistoryStep([Undo, Redo]),
+	AppEvent(Try(App.Event, [Refused])),
+	Postponed(U64, Try(App.Boot, App.EnvironmentError)),
+	ReminderStep(Try(ReminderAnswer, [SampleFailed])),
+	PermissionAsked(Try(Notifications.Permission, Notifications.Error)),
+	AllowNotifications,
+	CalendarTick(Try(CalendarAnswer, [SampleFailed])),
+	WindowActivated,
+	CloseRequested,
+	CancelQuit,
+	ContinueQuit,
+	IslandEvent(TaskListIsland.Event),
+	NoOp,
+]
 
 # end::store-table[]
 
-start : Engine.Boot -> Engine.Store(_, _)
-start = |boot| store.sending([
-	cells.commands.sent_by(Engine.on_post(|command| [Engine.command(command)], Engine.ignore({}))),
-	# tag::copy-task[]
-	cells.copies.sent_by(
-		Engine.on_post(
-			|{ title, .. }| [Clipboard.copy_text(title)],
-			Engine.react_by(cells.todos.rows.signal(), copied),
-		),
-	),
-	# end::copy-task[]
-	# tag::ask-permission[]
-	cells.permission_asks.sent_by(
-		Engine.on_post(
-			|{}| [Notifications.ask_permission()],
-			# Whatever the answer is, the next round reads what the user decided.
-			Engine.react(|_, _| [check_reminders]),
-		),
-	),
-	# end::ask-permission[]
-	cells.postponed.sent_by(Engine.on_post(|_| [Engine.environment({})], Engine.react_by(cells.todos.rows.signal(), postponed))),
-]).with_initial(cells.calendar_clock, calendar_reading(boot))
+initial_model : App.Boot -> Model
+initial_model = |boot| {
+	todos: OrderedTable.empty({}),
+	todos_rev: 0,
+	todos_patch: Same,
+	sync_seq: 0,
+	open: 0,
+	next_number: 0,
+	draft: "",
+	early: [],
+	links: [],
+	notes: Dict.empty(),
+	filter: All,
+	loading: Reading,
+	unsaved: Todos.Unsaved.none,
+	history: Todos.History.none,
+	leaving: Dismissed,
+	not_postponed: 0,
+	reminders: Reminders.Round.none,
+	message: "",
+	calendar_clock: calendar_reading(boot),
+	selected_only: NotOne,
+	select_cmd: { seq: 0, select: Keep, show: NoShow },
+	last_unheard: Saved,
+}
+
+init : App.Boot -> (Model, Cmd(Msg))
+init = |boot| {
+	model = initial_model(boot)
+	(
+		model,
+		Tea.batch([
+			Tea.send(Shelf.load.ask({}), |answer| Loaded(answer)),
+			calendar_cmd(model.calendar_clock),
+		]),
+	)
+}
+
+subscriptions : Model -> Sub(Msg)
+subscriptions = |model| Tea.subs([
+	Tea.sub("app-events", App.events(), |event| AppEvent(event)),
+	Tea.guard_leave(at_risk(model) != ""),
+])
+
+update : Model, Msg -> (Model, Cmd(Msg))
+update = |before, msg| {
+	started = { ..before, todos_patch: Same }
+	(after, direct_cmd) = match msg {
+		Loaded(answer) => apply_loaded_cmd(started, answer)
+		Saved(answer) => (apply_saved(started, answer), Tea.none())
+		RetryLoad => ({ ..started, loading: Reading }, Tea.send(Shelf.load.ask({}), |answer| Loaded(answer)))
+		RetrySave => ({ ..started, unsaved: started.unsaved.next() }, Tea.none())
+		DraftChanged(typed) => ({ ..started, draft: typed }, Tea.none())
+		SubmitDraft => apply_added(started)
+		FilterChanged(key) => ({ ..started, filter: Todos.filter_from_name(key) ?? started.filter }, Tea.none())
+		MarkAll(done) => (apply_all_marked(started, done), Tea.none())
+		ClearCompleted => (apply_cleared(started), Tea.none())
+		MoveSelected(direction) => (apply_move_selected(started, direction), Tea.none())
+		CopySelected(way) => apply_copy_selected(started, way)
+		Copied(copy, answer) => (apply_copied(started, copy, answer), Tea.none())
+		Pasted(answer) => (apply_pasted(started, answer), Tea.none())
+		DeleteSelected => (apply_delete_selected(started), Tea.none())
+		HistoryStep(way) => (apply_gone_through(started, way), Tea.none())
+		AppEvent(asked) => apply_app_event(started, asked)
+		Postponed(id, answer) => (apply_postponed(started, id, answer), Tea.none())
+		ReminderStep(answer) => (apply_reminder_answer(started, answer), Tea.none())
+		# tag::ask-permission[]
+		PermissionAsked(_) => ({ ..started, reminders: started.reminders.start() }, Tea.none())
+		AllowNotifications => (started, Tea.send(Notifications.ask_permission(), |answer| PermissionAsked(answer)))
+		# end::ask-permission[]
+		CalendarTick(answer) => {
+			next_model = apply_calendar_answer(started, answer)
+			(next_model, calendar_cmd(next_model.calendar_clock))
+		}
+		WindowActivated => {
+			next_model = { ..started, calendar_clock: { ..started.calendar_clock, next: Sample } }
+			(next_model, calendar_cmd(next_model.calendar_clock))
+		}
+		CloseRequested =>
+			if at_risk(started) == "" {
+				({ ..started, leaving: Dismissed }, Tea.exec(App.quit()))
+			} else {
+				({ ..started, leaving: Presented }, Tea.none())
+			}
+		CancelQuit => ({ ..started, leaving: Dismissed }, Tea.exec(App.cancel_quit()))
+		ContinueQuit => ({ ..started, leaving: Dismissed }, Tea.exec(App.continue_quit()))
+		IslandEvent(event) => apply_island_event(started, event)
+		NoOp => (started, Tea.none())
+	}
+	settle_effects(before, after, direct_cmd)
+}
+
+## Reconcile derived side effects (save worker, reminders round, press-news notifications)
+## whenever `update` transitions from `before` to `after`.
+settle_effects : Model, Model, Cmd(Msg) -> (Model, Cmd(Msg))
+settle_effects = |before, after, direct_cmd| {
+	save_cmd =
+		if after.unsaved.job != before.unsaved.job and !after.unsaved.sent.is_empty() {
+			Tea.send(Shelf.save.ask(after.unsaved.sent), |answer| Saved(answer))
+		} else {
+			Tea.none()
+		}
+	reminder_cmd =
+		if after.reminders.round != before.reminders.round or after.reminders.step != before.reminders.step {
+			reminder_step_cmd(after.reminders.step)
+		} else {
+			Tea.none()
+		}
+	was_shown = Todos.has_any(before.filter, { open: before.open, total: before.todos.len() })
+	now_shown = Todos.has_any(after.filter, { open: after.open, total: after.todos.len() })
+	synced_after =
+		if !was_shown and now_shown {
+			{ ..after, todos_patch: Reset }
+		} else {
+			after
+		}
+	news = unheard(synced_after)
+	(final_model, news_cmd) =
+		if news == synced_after.last_unheard {
+			(synced_after, Tea.none())
+		} else {
+			cmd = match news {
+				NotSaved({ title, why, .. }) => Tea.send(Notifications.post({ tag: Reminders.unsaved_name, title, body: why }), |_| NoOp)
+				Saved => Tea.none()
+			}
+			({ ..synced_after, last_unheard: news }, cmd)
+		}
+	(final_model, Tea.batch([direct_cmd, save_cmd, reminder_cmd, news_cmd]))
+}
 
 # tag::load-todos[]
-## Ask for the tasks when the app starts, and again if the user tries again.
-loader : () -> Elem(Engine.StoreRoot(_))
-loader = || Engine.watch(
-	cells.loading.signal(),
-	|loading| match loading {
-		Reading => [Shelf.load.ask({})]
-		_ => []
-	},
-	Engine.react_by({ early: cells.early.signal(), links: cells.links.signal() }.Signal.map(|at| at), |waiting, _, answer| loaded(waiting, answer)),
-)
-
 ## The tasks that the user added meanwhile go after those of the database, and the
 ## links that came meanwhile are followed now, one after another. With a task that
 ## can't be read nothing is shown, because a change could write over it.
-loaded : { early : List(Str), links : List(Target) }, Try(Sqlite.Rows, Worker.Error(Str)) -> List(Engine.Write(_))
-loaded = |{ early, links }, answer| match answer.map_ok(|found| Todos.all_from_cells(found.to_list())) {
+apply_loaded_cmd : Model, Try(Sqlite.Rows, Worker.Error(Str)) -> (Model, Cmd(Msg))
+apply_loaded_cmd = |model, answer| match answer.map_ok(|found| Todos.all_from_cells(found.to_list())) {
 	Ok(Ok(rows)) => {
 		todos = OrderedTable.from_list(rows) ?? crash "To-Do: two tasks have the same number"
 		first = todos.fold(0.U64, |largest, id, _| largest.max(id)) + 1
-		[
-			cells.todos.rows.set(todos),
-			cells.open.set(todos.fold(0.U64, |count, _, task| count + Todos.open_count(task))),
-			cells.next_number.set(first),
-			cells.early.set([]),
-			cells.links.set([]),
-			cells.loading.set(Here),
-			check_reminders,
-		]
-			.concat(early.map_with_index(|title, at| inserted(todos, first + at, title)).join())
-			.concat(followed_all(todos, links))
+		base = {
+			..model,
+			todos,
+			todos_rev: model.todos_rev + 1,
+			todos_patch: Reset,
+			open: todos.fold(0.U64, |count, _, task| count + Todos.open_count(task)),
+			next_number: first,
+			early: [],
+			links: [],
+			loading: Here,
+			reminders: model.reminders.start(),
+		}
+		with_early = model.early.fold(base, |cur, title| apply_inserted(cur, title))
+		var $cur = { ..with_early, todos_patch: Reset }
+		var $cmds = []
+		for target in model.links {
+			(next, cmd) = apply_followed_cmd($cur, target)
+			$cur = next
+			$cmds = $cmds.append(cmd)
+		}
+		($cur, Tea.batch($cmds))
 	}
-	Ok(Err(NotATask)) => [cells.loading.set(Failed("This version of To-Do can't read one of the tasks, so it changes none. Open them with the version that saved them."))]
-	Err(problem) => [cells.loading.set(Failed(explain(problem)))]
+	Ok(Err(NotATask)) => ({ ..model, loading: Failed("This version of To-Do can't read one of the tasks, so it changes none. Open them with the version that saved them.") }, Tea.none())
+	Err(problem) => ({ ..model, loading: Failed(explain(problem)) }, Tea.none())
 }
+
+apply_loaded : Model, Try(Sqlite.Rows, Worker.Error(Str)) -> Model
+apply_loaded = |model, answer| apply_loaded_cmd(model, answer).0
 
 # end::load-todos[]
 
 # tag::follow-link[]
-## What leads to a task from outside the app.
-Target : [Link(Str), Notification(Str), Pressed({ tag : Str, button : Str })]
+apply_app_event : Model, Try(App.Event, [Refused]) -> (Model, Cmd(Msg))
+apply_app_event = |model, asked| match asked {
+	Ok(UrlOpened(link)) => apply_arrived(model, Link(link))
+	Ok(NotificationClicked({ tag, button: Body })) => apply_arrived(model, Notification(tag))
+	Ok(NotificationClicked({ tag, button: Button(button) })) => apply_arrived(model, Pressed({ tag, button }))
+	_ => (model, Tea.none())
+}
 
-## Follow the links that macOS gives the app, and the notifications that the user
-## clicks. One that started the app comes before the tasks have been read, so it waits
-## for them.
-link_opener : () -> Elem(Engine.StoreRoot(_))
-link_opener = || Engine.watch(
-	Engine.const({}),
-	|_| [App.events()],
-	Engine.react_by(
-		{ loading: cells.loading.signal(), todos: cells.todos.rows.signal() }.Signal.map(|at| at),
-		|{ loading, todos }, _, asked| match asked {
-			Ok(UrlOpened(link)) => arrived(loading, todos, Link(link))
-			Ok(NotificationClicked({ tag, button: Body })) => arrived(loading, todos, Notification(tag))
-			Ok(NotificationClicked({ tag, button: Button(button) })) => arrived(loading, todos, Pressed({ tag, button }))
-			# `macos.json` declares no kind of file, so nobody opens one with this app.
-			_ => []
-		},
-	),
-)
+apply_arrived : Model, Target -> (Model, Cmd(Msg))
+apply_arrived = |model, target|
+	if model.loading == Here {
+		apply_followed_cmd(model, target)
+	} else {
+		({ ..model, links: model.links.append(target) }, Tea.none())
+	}
 
-arrived : Loading, OrderedTable(U64, Todos.Todo), Target -> List(Engine.Write(_))
-arrived = |loading, todos, target| if (loading == Here) followed(todos, target) else [cells.links.update(|links| links.append(target))]
-
-## Show the task of a link or a notification, in the view of all tasks if the filter
-## hides it. A link only shows something, because any website can send one, and a
-## notification can be older than the list. The footer says when one leads nowhere.
-## Several can be followed in one turn, so each write updates what the one before it
-## wrote.
-followed : OrderedTable(U64, Todos.Todo), Target -> List(Engine.Write(_))
-followed = |todos, target| match target {
-	Link(url) => task_shown(todos, Link.task(url), "The link leads to no task here.")
-	Notification(tag) if tag == Reminders.missed_name or tag == Reminders.unsaved_name => [cells.message.update(|_| ""), cells.not_postponed.update(|_| 0)]
-	Notification(tag) => task_shown(todos, Reminders.task(tag), task_is_gone)
-	Pressed(press) => pressed(todos, press)
+apply_followed_cmd : Model, Target -> (Model, Cmd(Msg))
+apply_followed_cmd = |model, target| match target {
+	Link(url) => (apply_task_shown(model, Link.task(url), "The link leads to no task here."), Tea.none())
+	Notification(tag) if tag == Reminders.missed_name or tag == Reminders.unsaved_name => ({ ..model, message: "", not_postponed: 0 }, Tea.none())
+	Notification(tag) => (apply_task_shown(model, Reminders.task(tag), task_is_gone), Tea.none())
+	Pressed(press) => apply_pressed(model, press)
 }
 
 task_is_gone : Str
 task_is_gone = "The task of this notification is no longer in the list."
 
-task_shown : OrderedTable(U64, Todos.Todo), Try(U64, [NotATask]), Str -> List(Engine.Write(_))
-task_shown = |todos, task_id, nowhere| {
-	found = task_id.map_ok(|id| (id, todos.get(id)))
-	match found {
-		Ok((id, Ok(task))) => [
-			cells.filter.update(|filter| if (Todos.matches(task, filter)) filter else All),
-			cells.todos.selection.select([id]),
-			cells.todos.selection.show(id),
-			cells.message.update(|_| ""),
-		]
-		_ => [cells.message.update(|_| nowhere)]
-	}
+apply_task_shown : Model, Try(U64, [NotATask]), Str -> Model
+apply_task_shown = |model, task_id, nowhere| match task_id.map_ok(|id| (id, model.todos.get(id))) {
+	Ok((id, Ok(task))) =>
+		{
+			..model,
+			filter: if (Todos.matches(task, model.filter)) model.filter else All,
+			selected_only: One(id),
+			select_cmd: { seq: model.select_cmd.seq + 1, select: Only(id), show: Show(id) },
+			message: "",
+		}
+	_ => { ..model, message: nowhere }
 }
 
 # end::follow-link[]
 
 # tag::notification-buttons[]
-## The buttons of a reminder. To-Do can have ended since macOS showed it, so a press
-## can be what starts To-Do again.
 reminder_buttons : List(Notifications.Button)
 reminder_buttons = [{ id: "done", label: "Done" }, { id: "later", label: "In an Hour" }]
 
-## Change the task. The notification can be older than the list, so nothing happens to a
-## task that is done or gone. The next round withdraws the notification, and not before
-## the change is saved, so that a failure leaves it there.
-pressed : OrderedTable(U64, Todos.Todo), { tag : Str, button : Str } -> List(Engine.Write(_))
-pressed = |todos, { tag, button }| match Reminders.task(tag).map_ok(|id| (id, todos.get(id))) {
-	Ok((id, Ok(task))) if task.state == Open => if (button == "later") [cells.postponed.post(id)] else changed_by_press(todos, id, task, after_press(task, button))
-	Ok((_, Ok(_))) => [check_reminders]
-	_ => [check_reminders, cells.message.update(|_| task_is_gone)]
+apply_pressed : Model, { tag : Str, button : Str } -> (Model, Cmd(Msg))
+apply_pressed = |model, { tag, button }| match Reminders.task(tag).map_ok(|id| (id, model.todos.get(id))) {
+	Ok((id, Ok(task))) if task.state == Open =>
+		if button == "later" {
+			(model, Tea.send(App.environment({}), |ans| Postponed(id, ans)))
+		} else {
+			(apply_changed_by_press(model, id, task, after_press(task, button)), Tea.none())
+		}
+	Ok((_, Ok(_))) => ({ ..model, reminders: model.reminders.start() }, Tea.none())
+	_ => ({ ..model, reminders: model.reminders.start(), message: task_is_gone }, Tea.none())
 }
 
 after_press : Todos.Todo, Str -> Todos.Todo
 after_press = |task, button| if (button == "done") { ..task, state: Done } else task
 
-## Several can have waited for the tasks, and each finds what the one before it did.
-followed_all : OrderedTable(U64, Todos.Todo), List(Target) -> List(Engine.Write(_))
-followed_all = |todos, links| links.fold(
-	{ now: todos, writes: [] },
-	|{ now, writes }, target| {
-		after = match target {
-			Pressed({ tag, button }) => match Reminders.task(tag).map_ok(|id| (id, now.get(id))) {
-				Ok((id, Ok(task))) => now.apply([Put(id, after_press(task, button), Last)])
-				_ => now
-			}
-			_ => now
-		}
-		{ now: after, writes: writes.concat(followed(now, target)) }
-	},
-).writes
-
-## The hour begins when To-Do hears of the press, so ask what time it is.
-postponed : OrderedTable(U64, Todos.Todo), U64, Try(Engine.Boot, Engine.EnvironmentError) -> List(Engine.Write(_))
-postponed = |todos, id, answer| match (answer, todos.get(id)) {
+apply_postponed : Model, U64, Try(App.Boot, App.EnvironmentError) -> Model
+apply_postponed = |model, id, answer| match (answer, model.todos.get(id)) {
 	(Ok(boot), Ok(task)) if task.state == Open => {
 		now_offset = boot.zone.offset_at(boot.now_ms) ?? 0
 		{ day, time } = Todos.in_an_hour(boot.now_ms, |at| boot.zone.offset_at(at) ?? now_offset)
-		[cells.reminders.update(|round| round.postpone(Reminders.name(id))), cells.not_postponed.set(0)]
-			.concat(changed_by_press(todos, id, task, { ..task, due: Due(day), reminder: Reminder(time) }))
+		prep = {
+			..model,
+			reminders: model.reminders.postpone(Reminders.name(id)),
+			not_postponed: 0,
+		}
+		apply_changed_by_press(prep, id, task, { ..task, due: Due(day), reminder: Reminder(time) })
 	}
-	(Err(_), Ok(_)) => [cells.not_postponed.update(|count| count + 1)]
-	_ => []
+	(Err(_), Ok(_)) => { ..model, not_postponed: model.not_postponed + 1 }
+	_ => model
 }
 
-changed_by_press : OrderedTable(U64, Todos.Todo), U64, Todos.Todo, Todos.Todo -> List(Engine.Write(_))
-changed_by_press = |todos, id, was, now| if (now == was) [check_reminders] else edited(todos, id, was, now).append(cells.unsaved.update(|unsaved| unsaved.pressed()))
+apply_changed_by_press : Model, U64, Todos.Todo, Todos.Todo -> Model
+apply_changed_by_press = |model, id, was, now|
+	if now == was {
+		{ ..model, reminders: model.reminders.start() }
+	} else {
+		edited = apply_edited(model, id, was, now)
+		{ ..edited, unsaved: edited.unsaved.pressed() }
+	}
 
 # end::notification-buttons[]
 
 # tag::press-news[]
-## Why what the user did in a notification is not saved. `presses` tells a new press
-## from an earlier one that had the same trouble.
-Unheard : [Saved, NotSaved({ title : Str, why : Str, presses : U64 })]
-
-unheard : () -> Signal(ctx, Unheard)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
-unheard = || { unsaved: cells.unsaved.signal(), loading: cells.loading.signal(), links: cells.links.signal(), not_postponed: cells.not_postponed.signal() }.Signal.map(
-	|{ unsaved, loading, links, not_postponed }| match (unsaved.trouble, loading) {
-		(Trouble(why), _) if unsaved.failed_presses > 0 => NotSaved({ title: "To-Do can’t save your change", why, presses: unsaved.failed_presses })
-		(_, Failed(why)) if presses_in(links) > 0 => NotSaved({ title: "To-Do can’t read your tasks", why, presses: presses_in(links) })
-		_ if not_postponed > 0 => NotSaved({ title: "To-Do can’t move your reminder", why: "Open To-Do and set the time there.", presses: not_postponed })
-		_ => Saved
-	},
-)
+unheard : Model -> Unheard
+unheard = |model| match (model.unsaved.trouble, model.loading) {
+	(Trouble(why), _) if model.unsaved.failed_presses > 0 => NotSaved({ title: "To-Do can’t save your change", why, presses: model.unsaved.failed_presses })
+	(_, Failed(why)) if presses_in(model.links) > 0 => NotSaved({ title: "To-Do can’t read your tasks", why, presses: presses_in(model.links) })
+	_ if model.not_postponed > 0 => NotSaved({ title: "To-Do can’t move your reminder", why: "Open To-Do and set the time there.", presses: model.not_postponed })
+	_ => Saved
+}
 
 presses_in : List(Target) -> U64
 presses_in = |links| links.count_if(
@@ -291,19 +396,6 @@ presses_in = |links| links.count_if(
 		Pressed(_) => Bool.True
 		_ => Bool.False
 	},
-)
-
-## Whoever pressed a button is in another app and doesn't see the window, so a
-## notification says it to them. The window says it too, with *Try Again*. A click on the
-## notification brings it in front. Once all is saved, the next round takes it back.
-press_news : () -> Elem(Engine.StoreRoot(_))
-press_news = || Engine.watch(
-	unheard(),
-	|news| match news {
-		NotSaved({ title, why, .. }) => [Notifications.post({ tag: Reminders.unsaved_name, title: title, body: why })]
-		Saved => []
-	},
-	Engine.ignore({}),
 )
 
 # end::press-news[]
@@ -314,11 +406,7 @@ explain = |problem| match problem {
 	_ => "The tasks can't be read or written."
 }
 
-## `next_morning` is the day of a new reminder: today until nine, and then tomorrow.
-## `region` says how the user writes dates and times.
-CalendarClock : { today : GregorianDate, next_morning : GregorianDate, region : Format.Region, next : [Wait(U32), Sample] }
-
-calendar_reading : Engine.Boot -> CalendarClock
+calendar_reading : App.Boot -> CalendarClock
 calendar_reading = |boot| {
 	offset = boot.zone.offset_at(boot.now_ms) ?? 0
 	{
@@ -329,23 +417,15 @@ calendar_reading = |boot| {
 	}
 }
 
-CalendarAnswer : [Wake, Sampled(CalendarClock)]
+calendar_cmd : CalendarClock -> Cmd(Msg)
+calendar_cmd = |clock| match clock.next {
+	Wait(delay) => Tea.latest("calendar", Clock.timer(delay).map_ok(|_| Wake).map_err(|_| SampleFailed), |answer| CalendarTick(answer))
+	Sample => Tea.latest("calendar", App.environment({}).map_ok(|boot| Sampled(calendar_reading(boot))).map_err(|_| SampleFailed), |answer| CalendarTick(answer))
+}
 
-## Keep the boot date live with one timer at a time. Each wake samples
-## the wall clock and zone again, including after sleep or an offset change.
-calendar_refresh : () -> Elem(Engine.StoreRoot(_))
-calendar_refresh = || Engine.watch_latest(
-	cells.calendar_clock.signal(),
-	# Only one timer is on its way, also when the user came back before it was over.
-	|clock| match clock.next {
-		Wait(delay) => [Engine.timer(delay).map_ok(|_| Wake).map_err(|_| SampleFailed)]
-		Sample => [Engine.environment({}).map_ok(|boot| Sampled(calendar_reading(boot))).map_err(|_| SampleFailed)]
-	},
-	Engine.react(calendar_answer),
-)
-
-calendar_answer : CalendarClock, Try(CalendarAnswer, [SampleFailed]) -> List(Engine.Write(_))
-calendar_answer = |clock, answer| {
+apply_calendar_answer : Model, Try(CalendarAnswer, [SampleFailed]) -> Model
+apply_calendar_answer = |model, answer| {
+	clock = model.calendar_clock
 	next = match answer {
 		Ok(Wake) => { ..clock, next: Sample }
 		Ok(Sampled(reading)) => reading
@@ -354,258 +434,134 @@ calendar_answer = |clock, answer| {
 			Sample => { ..clock, next: Wait(60_000) }
 		}
 	}
-	[cells.calendar_clock.set(next), check_reminders]
+	{ ..model, calendar_clock: next, reminders: model.reminders.start() }
 }
 
-# TODO(omitted-signals)
-view : () -> Elem(Engine.StoreRoot(_))
-view = || {
-	open = cells.open.signal()
-	Ui.window(
-		# tag::todo-window[]
-		{
-			# Keep the app name in the title. A document app can use Title(name).
-			title: Engine.const(AppTitle),
-			# The number is status for the list, so it belongs in the subtitle.
-			# Nobody knows it before the tasks have been read.
-			subtitle: { open, loading: cells.loading.signal() }.Signal.map(|at| if (at.loading != Here) "" else if (at.open == 1) "1 item left" else "${at.open.to_str()} items left"),
-			startup: { size: Size({ width: 520, height: 640 }) },
-			# The name keys the saved position and size. Give each open window its own name.
-			frame: Remember("main"),
-			# Keep the Add field and the filters visible while resizing.
-			min_size: Engine.const(Constrained({ width: Points(480), height: Points(500) })),
-			appearance: Engine.const(Look.window),
-			edited: at_risk().map(|why| why != ""),
-			# The user can have been in System Settings, or in another time zone or region.
-			on_activate: Handle(Engine.handle(|_| [cells.calendar_clock.update(|clock| { ..clock, next: Sample })])),
-			close: Handle(Engine.handle_by(at_risk(), |why, _| if (why == "") leave(App.quit()) else [cells.leaving.set(Presented)])),
-		},
-		# end::todo-window[]
-		Ui.vstack(
-			Look.page,
-			[
-				Ui.box(Look.heading, Ui.text("To-Do", Look.title)),
-				loader(),
-				link_opener(),
-				saver(),
-				reminder_keeper(),
-				press_news(),
-				Engine.guard_leave(at_risk().map(|why| why != "")),
-				unsaved_alert(),
-				calendar_refresh(),
-				# tag::dock-badge[]
-				# Clear the badge when all tasks are complete.
-				Ui.dock_tile({ badge: open.map(Todos.remaining_badge) }),
-				# end::dock-badge[]
-				checklist(),
-			],
-		),
-	)
+# --- Island event dispatch ---
+
+apply_island_event : Model, TaskListIsland.Event -> (Model, Cmd(Msg))
+apply_island_event = |model, event| match event {
+	NeedSync => ({ ..model, todos_patch: Reset, sync_seq: model.sync_seq + 1 }, Tea.none())
+	SelectionChanged(only) => ({ ..model, selected_only: only }, Tea.none())
+	Moved({ keys, place }) => (apply_did(model, "Move Task", keys.map(|key| Move(key, place))), Tea.none())
+	Toggle(id, checked) => (edit_by_id(model, id, |was| { ..was, state: if (checked) Done else Open }), Tea.none())
+	Retitle(id, typed) => (edit_by_id(model, id, |was| Todos.retitle(was, typed)), Tea.none())
+	Remove(id) => (apply_removed(model, id), Tea.none())
+	OpenDetails(id) => match model.todos.get(id) {
+		Ok(task) => ({ ..model, notes: if (model.notes.contains(id)) model.notes else model.notes.insert(id, task.notes) }, Tea.none())
+		Err(_) => (model, Tea.none())
+	}
+	CloseDetails(id) => ({ ..model, notes: model.notes.remove(id) }, Tea.none())
+	DiscardDetails(id) => ({ ..model, notes: model.notes.remove(id) }, Tea.none())
+	WriteNotes(id, notes) => ({ ..model, notes: model.notes.insert(id, notes) }, Tea.none())
+	SaveNotes(id) => match model.notes.get(id) {
+		Ok(notes) => (edit_by_id(model, id, |was| { ..was, notes }), Tea.none())
+		Err(_) => (model, Tea.none())
+	}
+	SetDue(id, due) => (edit_by_id(model, id, |was| dated(was, due)), Tea.none())
+	SetRemind(id, day) => {
+		next_model = edit_by_id(
+			model,
+			id,
+			|was| match day {
+				Morning(date) => { ..was, reminder: Reminder(Todos.morning), due: if (was.due == NoDueDate) Due(date) else was.due }
+				Never => { ..was, reminder: NoReminder }
+			},
+		)
+		cmd = if (day == Never) Tea.none() else Tea.send(Notifications.ask_permission(), |answer| PermissionAsked(answer))
+		(next_model, cmd)
+	}
+	SetReminderTime(id, value) => (edit_by_id(model, id, |was| { ..was, reminder: Reminder(value) }), Tea.none())
+	AllowNotifications => (model, Tea.send(Notifications.ask_permission(), |answer| PermissionAsked(answer)))
 }
+
+edit_by_id : Model, U64, (Todos.Todo -> Todos.Todo) -> Model
+edit_by_id = |model, id, change| match model.todos.get(id) {
+	Ok(was) => apply_edited(model, id, was, change(was))
+	Err(_) => model
+}
+
+# --- Task mutations, undo/redo, clipboard, save ---
 
 # tag::leave-with-changes[]
-## Why a quit would lose something, or "". What a job is saving is safe, because a
-## quit waits for it. This is for what a full disk refused, or was never sent.
-at_risk : () -> Signal(ctx, Str)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
-at_risk = || {
-	unsaved: cells.unsaved.signal(),
-	early: cells.early.signal(),
-	loading: cells.loading.signal(),
-	links: cells.links.signal(),
-	notes: cells.notes.signal(),
-	todos: cells.todos.rows.signal(),
-}.Signal.map(
-	|at| match (at.unsaved.trouble, at.loading) {
-		(Trouble(why), _) => why
-		(_, Failed(why)) if !at.early.is_empty() or presses_in(at.links) > 0 => why
-		_ => if (at.notes.to_list().any(|(id, typed)| at.todos.get(id).map_ok(|task| task.notes != typed) == Ok(Bool.True))) "The notes of a task are not saved." else ""
-	},
-)
+at_risk : Model -> Str
+at_risk = |model| match (model.unsaved.trouble, model.loading) {
+	(Trouble(why), _) => why
+	(_, Failed(why)) if !model.early.is_empty() or presses_in(model.links) > 0 => why
+	_ => if (model.notes.to_list().any(|(id, typed)| model.todos.get(id).map_ok(|task| task.notes != typed) == Ok(Bool.True))) "The notes of a task are not saved." else ""
+}
 
-unsaved_alert : () -> Elem(Engine.StoreRoot(_))
-unsaved_alert = || Ui.alert(
-	"Do you want to quit To-Do?",
-	{
-		presentation: cells.leaving.signal(),
-		detail: at_risk().map(quit_detail),
-		style: Warning,
-		buttons: [
-			{ title: "Don’t Quit", role: Cancel, on_press: Engine.handle(|_| leave(App.cancel_quit())) },
-			{ title: "Quit Anyway", role: Destructive, on_press: Engine.handle(|_| leave(App.continue_quit())) },
-		],
-	},
-)
-
-## A save can still end well while the alert is open.
 quit_detail : Str -> Str
 quit_detail = |why| if (why == "") "Your changes are saved now." else "Some of your changes are not saved. ${why} If you quit now, they are lost."
 
-leave : Engine.Command -> List(Engine.Write(_))
-leave = |command| [cells.leaving.set(Dismissed), cells.commands.post(command)]
-
 # end::leave-with-changes[]
 
-## The tasks are being read, or can't be. This has the place of the list, so that
-## nothing moves when they come.
-not_here : Signal(ctx, Loading) -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
-not_here = |loading| Ui.vstack(
-	{ spacing: 0, align: Fill, width: Fill, height: FillAtLeast(220) },
-	[
-		problem_bar(
-			loading.map(
-				|at| match at {
-					Failed(why) => Trouble(why)
-					_ => NoTrouble
-				},
-			),
-			Engine.handle(|_| [cells.loading.set(Reading)]),
-		),
-		Ui.spacer(),
-	],
-)
+# tag::edit-task[]
+apply_edited : Model, U64, Todos.Todo, Todos.Todo -> Model
+apply_edited = |model, id, was, now|
+	if now == was {
+		model
+	} else {
+		apply_did(model, Todos.edit_name(was, now), [Put(id, now, Last)])
+	}
 
-## Say what went wrong, with a button to try again.
-problem_bar : Signal(ctx, [NoTrouble, Trouble(Str)]), HandlerOf(ctx, Engine.Click) -> Elem(ctx)
-problem_bar = |trouble, again| Engine.when(
-	trouble.map(|at| at != NoTrouble),
-	|| Ui.hstack(
-		{ padding: Look.notice },
-		[
-			Ui.text(
-				trouble.map(
-					|at| match at {
-						Trouble(why) => why
-						NoTrouble => ""
-					},
-				),
-				Look.trouble,
-			),
-			Ui.spacer(),
-			Ui.button("Try Again", { on_press: again }),
-		],
-	),
-	|| Ui.empty(),
-)
+# end::edit-task[]
 
-## The form edits the draft. The footer counts and clears tasks across
-## the whole list, including any the current filter hides.
-checklist : () -> Elem(Engine.StoreRoot(_))
-checklist = || {
-	draft = adding()
-	Ui.vstack(
-		{ spacing: 0, align: Fill, height: Fill },
-		[
-			# tag::add-form[]
-			Ui.form(
-				{ on_submit: Engine.handle_by(draft, |at, _| added(at)), align: Fill },
-				[
-					Ui.box(
-						Look.first_line,
-						Ui.hstack(
-							{ spacing: 8 },
-							[
-								Ui.text_field(cells.draft.signal(), { label: "New to-do", focus_name: Named("draft"), placeholder: "What needs doing?", on_input: Engine.handle(|typed| [cells.draft.set(typed)]), border: Look.field, tint: Look.stamp, size: Large, width: Fill }),
-								Ui.submit_button("Add", { icon: Symbol("plus"), tint: Look.stamp }),
-							],
-						),
-					),
-				],
-			),
-			# end::add-form[]
-			task_list(),
-			problem_bar(cells.unsaved.signal().map(|unsaved| unsaved.trouble), Engine.handle(|_| [cells.unsaved.update(|unsaved| unsaved.next())])),
-			# The only selected task that the filter shows can move or be deleted.
-			Engine.selected_in_ordered(cells.todos, { query: cells.filter.signal(), keep }, |{ only, .. }| footer(only)),
-			reminder_news(),
-			history_command(Undo),
-			history_command(Redo),
-		],
-	)
+# tag::remove-task[]
+apply_removed : Model, U64 -> Model
+apply_removed = |model, id| apply_did(model, "Remove Task", [Remove(id)])
+
+# end::remove-task[]
+
+# tag::add-task[]
+apply_added : Model -> (Model, Cmd(Msg))
+apply_added = |model| {
+	title = model.draft
+	if title.trim().is_empty() {
+		(model, Tea.none())
+	} else {
+		match model.loading {
+			Here => (apply_inserted({ ..model, draft: "" }, title), Tea.focus("draft"))
+			Reading => ({ ..model, draft: "", early: model.early.append(title) }, Tea.focus("draft"))
+			Failed(_) => (model, Tea.none())
+		}
+	}
 }
 
-## The number of tasks, a button that acts on them, and the commands for the selected
-## one.
-footer : Signal(ctx, [One(U64), NotOne]) -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _), ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
-footer = |only| {
-	counts = both_counts()
-	Ui.box(
-		Look.footer,
-		Ui.hstack(
-			{},
-			[
-				Ui.text({ counts, loading: cells.loading.signal() }.Signal.map(|at| if (at.loading == Here) "${at.counts.open.to_str()} of ${at.counts.total.to_str()} left" else ""), Look.quiet),
-				# VoiceOver reads this when it changes, so it stays on the page.
-				Ui.status_text(cells.message.signal(), { text: Look.trouble }),
-				Ui.spacer(),
-				Ui.button(
-					"Clear Completed",
-					{
-						enabled: counts.map(|{ open, total }| open < total),
-						bezel: Borderless,
-						tint: Look.pen,
-						on_press: Engine.handle_by(cells.todos.rows.signal(), |todos, _| cleared(todos)),
-					},
-				),
-				menus(only),
-				copy_command(Cut, only),
-				copy_command(Copy, only),
-				paste_command(only),
-				delete_command(only),
-			],
-		),
-	)
+apply_inserted : Model, Str -> Model
+apply_inserted = |model, title| {
+	id = model.next_number
+	task = Todos.new_task(title)
+	with_task = apply_did(model, "Add Task", [Put(id, task, Last)])
+	{
+		..with_task,
+		next_number: id + 1,
+		select_cmd: { seq: with_task.select_cmd.seq + 1, select: Keep, show: Show(id) },
+	}
 }
 
-both_counts : () -> Signal(ctx, { open : U64, total : U64 })
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
-both_counts = || { open: cells.open.signal(), total: cells.todos.rows.signal().map(|todos| todos.len()) }.Signal.map(|counts| counts)
+# end::add-task[]
+
+# tag::mark-all[]
+apply_all_marked : Model, Bool -> Model
+apply_all_marked = |model, done| {
+	state = if (done) Done else Open
+	changes = model.todos.fold([], |out, id, task| if (task.state == state) out else out.append(Put(id, { ..task, state }, Last)))
+	apply_did_all(model, if (done) "Mark All as Done" else "Mark All as Not Done", changes, MarkAll(state))
+}
+
+# end::mark-all[]
+
+# tag::clear-completed[]
+apply_cleared : Model -> Model
+apply_cleared = |model| {
+	changes = model.todos.fold([], |out, id, task| if (Todos.matches(task, Done)) out.append(Remove(id)) else out)
+	apply_did_all(model, "Clear Completed", changes, ClearDone)
+}
+
+# end::clear-completed[]
 
 # tag::move-commands[]
-## Move Up and Move Down act on the selected task. Each is dimmed when the task
-## has nowhere to go.
-menus : Signal(ctx, [One(U64), NotOne]) -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
-menus = |only| {
-	move = |title, arrow, direction| {
-		step = { only, todos: cells.todos.rows.signal(), filter: cells.filter.signal() }.Signal.map(
-			|at| match at.only {
-				One(id) => next_place(at.todos, at.filter, id, direction).map_ok(|place| { id, place })
-				NotOne => Err(Nowhere)
-			},
-		)
-		Ui.menu_action({
-			title,
-			key: Key(Ui.command_key(arrow).with_ctrl()),
-			enabled: step.map(|found| found.is_ok()),
-			on_run: Engine.handle_by(
-				{ step, todos: cells.todos.rows.signal() }.Signal.map(|at| at),
-				|at, _| match at.step {
-					Ok({ id, place }) => moved(at.todos, id, place)
-					Err(Nowhere) => []
-				},
-			),
-		})
-	}
-	Ui.menu_bar(
-		{
-			file: [
-				Ui.menu_action({
-					title: "New To-Do",
-					enabled: Engine.const(Bool.True),
-					on_run: Engine.handle_by(adding(), |at, _| added(at)),
-					key: Key(Ui.command_key("n")),
-				}),
-			],
-		},
-		[Ui.menu("Task", [move("Move Up", "ArrowUp", Up), move("Move Down", "ArrowDown", Down)])],
-	)
-}
-
-## The place beside the next task that the filter shows. The hidden ones between
-## keep their order.
 next_place : OrderedTable(U64, Todos.Todo), Todos.Filter, U64, [Up, Down] -> Try(Todos.Place, [Nowhere])
 next_place = |todos, filter, id, direction| {
 	var $at = id
@@ -618,131 +574,87 @@ next_place = |todos, filter, id, direction| {
 	}
 }
 
-## Show the task at its new place.
-moved : OrderedTable(U64, Todos.Todo), U64, Todos.Place -> List(Engine.Write(_))
-moved = |todos, id, place| did(todos, "Move Task", [Move(id, place)]).append(cells.todos.selection.show(id))
+apply_move_selected : Model, [Up, Down] -> Model
+apply_move_selected = |model, direction| match model.selected_only {
+	One(id) => match next_place(model.todos, model.filter, id, direction) {
+		Ok(place) => {
+			moved = apply_did(model, "Move Task", [Move(id, place)])
+			{ ..moved, select_cmd: { seq: moved.select_cmd.seq + 1, select: Keep, show: Show(id) } }
+		}
+		Err(Nowhere) => model
+	}
+	NotOne => model
+}
 
 # end::move-commands[]
 
 # tag::edit-commands[]
-## The Delete key and Edit > Delete remove the selected task.
-delete_command : Signal(ctx, [One(U64), NotOne]) -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _), ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
-delete_command = |only| Ui.edit_command(
-	Delete,
-	{
-		enabled: only.map(|found| found != NotOne),
-		on_run: Engine.handle_by(
-			{ only, todos: cells.todos.rows.signal() }.Signal.map(|at| at),
-			|at, _| match at.only {
-				One(id) => removed(at.todos, id)
-				NotOne => []
-			},
-		),
-	},
-)
+apply_delete_selected : Model -> Model
+apply_delete_selected = |model| match model.selected_only {
+	One(id) => apply_removed(model, id)
+	NotOne => model
+}
 
 # tag::cut-task[]
-## A task that Cut or Copy of the Edit menu puts on the clipboard. Each has its own, so
-## that two quick cuts remove two tasks.
-Copy : { title : Str, cut : [Keeps, Removes(U64)] }
+# tag::copy-task[]
+apply_copy_selected : Model, [Cut, Copy] -> (Model, Cmd(Msg))
+apply_copy_selected = |model, way| match model.selected_only {
+	One(id) => match model.todos.get(id) {
+		Ok({ title, .. }) => {
+			copy = { title, cut: if (way == Cut) Removes(id) else Keeps }
+			(model, Tea.send(Clipboard.copy_text(title), |answer| Copied(copy, answer)))
+		}
+		Err(_) => (model, Tea.none())
+	}
+	NotOne => (model, Tea.none())
+}
 
-copy_command : [Cut, Copy], Signal(ctx, [One(U64), NotOne]) -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _), ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
-copy_command = |way, only| Ui.edit_command(
-	match way {
-		Cut => Cut
-		Copy => Copy
-	},
-	{
-		enabled: only.map(|found| found != NotOne),
-		on_run: Engine.handle_by(
-			{ only, todos: cells.todos.rows.signal() }.Signal.map(|at| at),
-			|at, _| match at.only {
-				One(id) => match at.todos.get(id) {
-					Ok({ title, .. }) => [cells.copies.post({ title, cut: if (way == Cut) Removes(id) else Keeps })]
-					Err(_) => []
-				}
-				NotOne => []
-			},
-		),
-	},
-)
+# end::copy-task[]
 
-## A cut removes its task only when the clipboard has it.
-copied : OrderedTable(U64, Todos.Todo), Copy, Try({}, Clipboard.CopyError) -> List(Engine.Write(_))
-copied = |todos, { cut, .. }, answer| match (answer, cut) {
-	(Ok({}), Removes(id)) if todos.contains(id) => did(todos, "Cut Task", [Remove(id)])
-	(Ok({}), _) => [cells.message.set("")]
-	(Err(Replaced), _) => [cells.message.set("Something else was copied before the task. Try again.")]
-	(Err(TooLarge), _) => [cells.message.set("The task is too long for the clipboard.")]
-	(Err(_), _) => [cells.message.set("The task could not be copied. Try again.")]
+apply_copied : Model, Copy, Try({}, Clipboard.CopyError) -> Model
+apply_copied = |model, { cut, .. }, answer| match (answer, cut) {
+	(Ok({}), Removes(id)) if model.todos.contains(id) => apply_did(model, "Cut Task", [Remove(id)])
+	(Ok({}), _) => { ..model, message: "" }
+	(Err(Replaced), _) => { ..model, message: "Something else was copied before the task. Try again." }
+	(Err(TooLarge), _) => { ..model, message: "The task is too long for the clipboard." }
+	(Err(_), _) => { ..model, message: "The task could not be copied. Try again." }
 }
 
 # end::cut-task[]
 
 # tag::paste-task[]
-## Paste adds a task for each line of the text. So a task that was cut comes back, with
-## its title only: the notes and the date aren't in the text. Without a selected task the new ones go to the
-## end. Before the tasks have been read, Paste is dimmed.
-paste_command : Signal(ctx, [One(U64), NotOne]) -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _), ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
-paste_command = |only| Engine.when(
-	cells.loading.signal().map(|loading| loading == Here),
-	|| Ui.paste_text({
-		on_text: Engine.handle_by(
-			{ only, id: cells.next_number.signal(), todos: cells.todos.rows.signal() }.Signal.map(|at| at),
-			|at, answer| match answer.map_ok(Todos.pasted_titles) {
-				Ok(Ok([])) => [cells.message.set("The clipboard has only blank lines.")]
-				Ok(Ok(titles)) => pasted(at, titles)
-				Ok(Err(TooMany)) | Err(TooLarge) => [cells.message.set("That is too much to paste at once. Paste at most 1,000 lines and 64 KB.")]
-				Err(Unavailable) => [cells.message.set("The copied text could not be read. Copy it again.")]
-			},
-		),
-	}),
-	|| Ui.empty(),
-)
-
-## All go before the task after the selected one, so they stand in the order of their
-## lines, and are one step to undo. The last one is selected, so another paste goes behind it.
-pasted : { only : [One(U64), NotOne], id : U64, todos : OrderedTable(U64, Todos.Todo) }, List(Str) -> List(Engine.Write(_))
-pasted = |{ only, id, todos }, titles| {
-	place = match only {
-		One(chosen) => match todos.neighbours(chosen) {
-			Ok({ after: Ok(next), .. }) => Before(next)
-			_ => Last
+apply_pasted : Model, Try(Str, [TooLarge, Unavailable]) -> Model
+apply_pasted = |model, answer| match answer.map_ok(Todos.pasted_titles) {
+	Ok(Ok([])) => { ..model, message: "The clipboard has only blank lines." }
+	Ok(Ok(titles)) => {
+		place = match model.selected_only {
+			One(chosen) => match model.todos.neighbours(chosen) {
+				Ok({ after: Ok(next), .. }) => Before(next)
+				_ => Last
+			}
+			NotOne => Last
 		}
-		NotOne => Last
+		id = model.next_number
+		count = titles.len()
+		last_id = id + count - 1
+		with_tasks = apply_did(
+			model,
+			if (count == 1) "Paste Task" else "Paste Tasks",
+			titles.map_with_index(|title, at| Put(id + at, Todos.new_task(title), place)),
+		)
+		{
+			..with_tasks,
+			next_number: id + count,
+			filter: if (with_tasks.filter == Done) All else with_tasks.filter,
+			selected_only: One(last_id),
+			select_cmd: { seq: with_tasks.select_cmd.seq + 1, select: Only(last_id), show: Show(last_id) },
+		}
 	}
-	count = titles.len()
-	did(todos, if (count == 1) "Paste Task" else "Paste Tasks", titles.map_with_index(|title, at| Put(id + at, Todos.new_task(title), place))).concat([
-		cells.next_number.update(|number| number + count),
-		# The new tasks are open.
-		cells.filter.update(|filter| if (filter == Done) All else filter),
-		cells.todos.selection.select([id + count - 1]),
-		cells.todos.selection.show(id + count - 1),
-	])
+	Ok(Err(TooMany)) | Err(TooLarge) => { ..model, message: "That is too much to paste at once. Paste at most 1,000 lines and 64 KB." }
+	Err(Unavailable) => { ..model, message: "The copied text could not be read. Copy it again." }
 }
 
 # end::paste-task[]
-
-## Undo and Redo of the Edit menu, with what they do in the title.
-history_command : [Undo, Redo] -> Elem(Engine.StoreRoot(_))
-history_command = |way| {
-	what = cells.history.signal().map(|history| next_step(way, history).map_ok(|step| step.what))
-	(command, word) = match way {
-		Undo => (Undo, "Undo")
-		Redo => (Redo, "Redo")
-	}
-	Ui.edit_command(
-		command,
-		{
-			enabled: what.map(|found| found.is_ok()),
-			title: Titled(what.map(|found| found.map_ok(|name| "${word} ${name}") ?? word)),
-			on_run: Engine.handle_by({ history: cells.history.signal(), todos: cells.todos.rows.signal() }.Signal.map(|at| at), |{ history, todos }, _| gone_through(way, history, todos)),
-		},
-	)
-}
 
 next_step : [Undo, Redo], Todos.History -> Try(Todos.Step, [Nothing])
 next_step = |way, { undo, redo, .. }| (if (way == Undo) undo else redo).last().map_err(|_| Nothing)
@@ -750,25 +662,25 @@ next_step = |way, { undo, redo, .. }| (if (way == Undo) undo else redo).last().m
 # end::edit-commands[]
 
 # tag::undo[]
-## Everything that the user does to the tasks goes through this, so that it can be
-## taken back. `what` names it in the Edit menu.
-did : OrderedTable(U64, Todos.Todo), Str, List(Todos.Change) -> List(Engine.Write(_))
-did = |todos, what, changes| did_all(todos, what, changes, Changes(changes))
+apply_did : Model, Str, List(Todos.Change) -> Model
+apply_did = |model, what, changes| apply_did_all(model, what, changes, Changes(changes))
 
-## The same for a change of every task, which has a save of its own.
-did_all : OrderedTable(U64, Todos.Todo), Str, List(Todos.Change), Todos.Save -> List(Engine.Write(_))
-did_all = |todos, what, changes, saved| if (changes.is_empty()) [] else {
-	step = { what, back: taking_back(todos, changes), again: changes }
-	made(todos, changes, saved).concat([cells.history.update(|history| history.add(step)), cells.message.update(|_| "")])
-}
+apply_did_all : Model, Str, List(Todos.Change), Todos.Save -> Model
+apply_did_all = |model, what, changes, saved|
+	if changes.is_empty() {
+		model
+	} else {
+		step = { what, back: taking_back(model.todos, changes), again: changes }
+		next_model = apply_made(model, changes, saved)
+		{ ..next_model, history: next_model.history.add(step), message: "" }
+	}
 
-## Change the table, correct the number of open tasks and save the changes.
-made : OrderedTable(U64, Todos.Todo), List(Todos.Change), Todos.Save -> List(Engine.Write(_))
-made = |todos, changes, saved| {
+apply_made : Model, List(Todos.Change), Todos.Save -> Model
+apply_made = |model, changes, saved| {
 	{ more, fewer } = changes.fold(
 		{ more: 0, fewer: 0 },
 		|sum, change| {
-			held = |id| todos.get(id).map_ok(Todos.open_count) ?? 0
+			held = |id| model.todos.get(id).map_ok(Todos.open_count) ?? 0
 			match change {
 				Put(id, task, _) => { more: sum.more + Todos.open_count(task), fewer: sum.fewer + held(id) }
 				Remove(id) => { ..sum, fewer: sum.fewer + held(id) }
@@ -776,12 +688,22 @@ made = |todos, changes, saved| {
 			}
 		},
 	)
-	[cells.todos.rows.update(|held| held.apply(changes)), cells.open.update(|open| open + more - fewer), save(saved)]
+	next_todos = model.todos.apply(changes)
+	next_selected = match model.selected_only {
+		One(id) if !next_todos.contains(id) => NotOne
+		other => other
+	}
+	{
+		..model,
+		todos: next_todos,
+		todos_rev: model.todos_rev + 1,
+		todos_patch: Apply({ base_rev: model.todos_rev, changes }),
+		open: model.open + more - fewer,
+		unsaved: model.unsaved.add(saved),
+		selected_only: next_selected,
+	}
 }
 
-## The changes that take a step back, from the table before it. Tasks that were removed
-## come back in the order of the list, whatever the order of `changes`, and each goes
-## before the next one that stayed. So no task needs one that isn't there.
 taking_back : OrderedTable(U64, Todos.Todo), List(Todos.Change) -> List(Todos.Change)
 taking_back = |todos, changes| {
 	after = |id| match todos.neighbours(id) {
@@ -795,7 +717,6 @@ taking_back = |todos, changes| {
 			Move(id, _) => {
 				$back = $back.append(Move(id, after(id)))
 			}
-			# A task that is there stays where it is, and a new one leaves again.
 			Put(id, _, _) => {
 				$back = $back.append(todos.get(id).map_ok(|was| Put(id, was, Last)) ?? Remove(id))
 			}
@@ -819,92 +740,65 @@ taking_back = |todos, changes| {
 	$restored.rev().concat($back.rev())
 }
 
-## Make the changes of a step, and show the task that came back or changed. They are
-## saved like any others, after those that wait for "Try Again".
-gone_through : [Undo, Redo], Todos.History, OrderedTable(U64, Todos.Todo) -> List(Engine.Write(_))
-gone_through = |way, history, todos| match next_step(way, history) {
-	Err(Nothing) => []
+apply_gone_through : Model, [Undo, Redo] -> Model
+apply_gone_through = |model, way| match next_step(way, model.history) {
+	Err(Nothing) => model
 	Ok({ back, again, .. }) => {
 		changes = if (way == Undo) back else again
-		shown = match changes {
-			[Put(id, _, _)] | [Move(id, _)] => [cells.todos.selection.select([id]), cells.todos.selection.show(id)]
-			_ => []
+		next_model = apply_made(model, changes, Changes(changes))
+		with_select = match changes {
+			[Put(id, _, _)] | [Move(id, _)] => {
+				..next_model,
+				selected_only: One(id),
+				select_cmd: { seq: next_model.select_cmd.seq + 1, select: Only(id), show: Show(id) },
+			}
+			_ => next_model
 		}
-		made(todos, changes, Changes(changes))
-			.concat(shown)
-			.append(cells.history.update(|held| if (way == Undo) held.undone() else held.redone()))
+		{ ..with_select, history: if (way == Undo) with_select.history.undone() else with_select.history.redone() }
 	}
 }
 
 # end::undo[]
 
 # tag::save-todos[]
-## Every change to the tasks goes with a write of this, which keeps it for the
-## next save.
-save : Todos.Save -> Engine.Write(_)
-save = |change| cells.unsaved.update(|unsaved| unsaved.add(change))
-
-## Run one save at a time. The answer sends what came meanwhile.
-saver : () -> Elem(Engine.StoreRoot(_))
-saver = || Engine.watch(
-	cells.unsaved.signal().map(|{ job, sent, .. }| { job, sent }),
-	|{ sent, .. }| if (sent.is_empty()) [] else [Shelf.save.ask(sent)],
-	Engine.react(
-		|_, answer| match answer {
-			Ok({}) => [cells.unsaved.update(|unsaved| unsaved.saved()), check_reminders]
-			Err(problem) => [cells.unsaved.update(|unsaved| unsaved.failed(explain(problem)))]
-		},
-	),
-)
+apply_saved : Model, Try({}, Worker.Error(Str)) -> Model
+apply_saved = |model, answer| match answer {
+	Ok({}) => { ..model, unsaved: model.unsaved.saved(), reminders: model.reminders.start() }
+	Err(problem) => { ..model, unsaved: model.unsaved.failed(explain(problem)) }
+}
 
 # end::save-todos[]
 
 # tag::keep-reminders[]
-## Bring the notifications in step with the saved tasks. This goes with everything that
-## can make them differ: the tasks were read or saved, a day began, the user came back
-## to the app, or they answered about the permission.
-check_reminders : Engine.Write(_)
-check_reminders = cells.reminders.update(|round| round.start())
+reminder_step_cmd : Reminders.Step -> Cmd(Msg)
+reminder_step_cmd = |step| match step {
+	Rest => Tea.cancel("reminders")
+	Wake(ms) => Tea.latest("reminders", Clock.timer(ms).map(|_| Ok(Woke)), |answer| ReminderStep(answer))
+	AskPermission => Tea.latest("reminders", Notifications.permission().map(|answer| Ok(permitted(answer))), |answer| ReminderStep(answer))
+	Look => Tea.latest("reminders", Notifications.posted().map(|answer| Ok(answer.map_ok(|held| Looked(held)) ?? Stopped)), |answer| ReminderStep(answer))
+	Compare(held) => Tea.latest("reminders", Shelf.plan.ask(held).map(|answer| Ok(answer.map_ok(|plan| Planned(plan)) ?? Stopped)), |answer| ReminderStep(answer))
+	Tell({ changes, .. }) => Tea.latest("reminders", tell(changes, |at| At(at)), |answer| ReminderStep(answer))
+	TellNow({ late, .. }) => Tea.latest("reminders", tell(late, |_| Now), |answer| ReminderStep(answer))
+	Keep(told) => Tea.latest("reminders", Shelf.keep.ask(told).map(|_| Ok(Kept)), |answer| ReminderStep(answer))
+}
 
-ReminderAnswer : [Woke, Permitted(Reminders.Permission), Looked(Reminders.Held), Planned(Reminders.Plan), Told(List(Notifications.Missing)), Kept, Refused(Reminders.Permission), Stopped]
+apply_reminder_answer : Model, Try(ReminderAnswer, [SampleFailed]) -> Model
+apply_reminder_answer = |model, answer| {
+	news = unheard(model)
+	next_round = match answer {
+		Ok(Woke) => model.reminders.start()
+		Ok(Permitted(permission)) => model.reminders.permitted(permission)
+		Ok(Looked(held)) => model.reminders.looked(if (news == Saved) held else Reminders.without_unsaved(held))
+		Ok(Planned(plan)) => model.reminders.planned(plan)
+		Ok(Told(missing)) => model.reminders.answered(missing)
+		Ok(Kept) => model.reminders.kept()
+		Ok(Refused(permission)) => model.reminders.refused(permission)
+		Ok(Stopped) => model.reminders.stopped()
+		Err(SampleFailed) => model.reminders.stopped()
+	}
+	{ ..model, reminders: next_round }
+}
 
-## Do the next step of a round. No save waits for this, and a quit waits for the round
-## of a save that has ended. Only `Wake` can give way to another step before its answer.
-## `watch_latest` then stops its timer, where `watch` would leave one more for each save.
-reminder_keeper : () -> Elem(Engine.StoreRoot(_))
-reminder_keeper = || Engine.watch_latest(
-	cells.reminders.signal().map(|{ round, step, .. }| { round, step }),
-	|{ step, .. }| match step {
-		Rest => []
-		# The first reminder that waits has passed, so there is room for another.
-		Wake(ms) => [Engine.timer(ms).map(|_| Ok(Woke))]
-		AskPermission => [Notifications.permission().map(|answer| Ok(permitted(answer)))]
-		Look => [Notifications.posted().map(|answer| Ok(answer.map_ok(|held| Looked(held)) ?? Stopped))]
-		Compare(held) => [Shelf.plan.ask(held).map(|answer| Ok(answer.map_ok(|plan| Planned(plan)) ?? Stopped))]
-		Tell({ changes, .. }) => [tell(changes, |at| At(at))]
-		TellNow({ late, .. }) => [tell(late, |_| Now)]
-		Keep(told) => [Shelf.keep.ask(told).map(|_| Ok(Kept))]
-	},
-	Engine.react_by(
-		unheard(),
-		|news, _, answer| [
-			cells.reminders.update(
-				|round| match answer {
-					Ok(Woke) => round.start()
-					Ok(Permitted(permission)) => round.permitted(permission)
-					Ok(Looked(held)) => round.looked(if (news == Saved) held else Reminders.without_unsaved(held))
-					Ok(Planned(plan)) => round.planned(plan)
-					Ok(Told(missing)) => round.answered(missing)
-					Ok(Kept) => round.kept()
-					Ok(Refused(permission)) => round.refused(permission)
-					Ok(Stopped) => round.stopped()
-				},
-			),
-		],
-	),
-)
-
-## A program without a bundle has no notifications, and the user can't change that.
 permitted : Try(Notifications.Permission, Notifications.Error) -> ReminderAnswer
 permitted = |answer| match answer {
 	Ok(NotAsked) => Permitted(NotAsked)
@@ -914,16 +808,15 @@ permitted = |answer| match answer {
 	Err(_) => Stopped
 }
 
-## A notification shows on a locked screen too, so it has the title and not the notes.
-tell : List(Reminders.Change), (Reminders.Moment -> [Now, At(Notifications.Moment)]) -> Engine.Ask(ReminderAnswer, [])
+tell : List(Reminders.Change), (Reminders.Moment -> [Now, At(Notifications.Moment)]) -> Effect.Ask(ReminderAnswer, [SampleFailed])
 tell = |changes, when| Notifications.change(
 	changes.map(
 		|change| match change {
 			Withdraw(tag) => Remove(tag)
-			Remind({ tag, title, at, .. }) => Put({ tag: tag, title: title, when: when(at), buttons: reminder_buttons })
+			Remind({ tag, title, at, .. }) => Put({ tag, title, when: when(at), buttons: reminder_buttons })
 			Missed(missed) => {
 				{ title, body } = Reminders.missed_text(missed)
-				Put({ tag: Reminders.missed_name, title: title, body: body })
+				Put({ tag: Reminders.missed_name, title, body })
 			}
 		},
 	),
@@ -936,486 +829,366 @@ tell = |changes, when| Notifications.change(
 	},
 )
 
-## Say in the window when no reminder will come, also to somebody who never opens the
-## details of a task, and up to which day they are set if macOS can't hold them all.
-reminder_news : () -> Elem(Engine.StoreRoot(_))
-reminder_news = || {
-	news = cells.reminders.signal().map(Reminders.news)
-	Engine.when(
-		news.map(|what| what != Nothing),
-		|| Ui.hstack(
-			{ spacing: 8, padding: Look.notice },
-			[
-				Ui.text(
-					news.map2(
-						cells.calendar_clock.signal().map(|clock| clock.region),
-						|what, region| match what {
-							NoneYet => "To-Do can remind you once you allow notifications."
-							AllOff => "Notifications are off for To-Do, so no reminder will come. Turn them on in System Settings."
-							SomeWrong => "Some reminders could not be changed. To-Do tries again after the next change."
-							SetUntil(day) => "Reminders are set until ${Format.date(day, region)}. Open To-Do before then for the later ones."
-							Nothing => ""
-						},
-					),
-					{ ..Look.quiet, overflow: Wrap },
-				),
-				allow_button(news.map(|what| what == NoneYet)),
-			],
-		),
-		|| Ui.empty(),
-	)
-}
-
-allow_button : Signal(r, Bool) -> Elem(r)
-	where [r.store : () -> Engine.Reach(r, _)]
-allow_button = |is_needed| Engine.when(
-	is_needed,
-	|| Ui.button("Allow Notifications…", { on_press: Engine.handle(|_| [cells.permission_asks.post({})]) }),
-	|| Ui.empty(),
-)
-
 # end::keep-reminders[]
 
-## The tasks that the filter lets through.
-keep : Todos.Filter -> (U64, Todos.Todo -> Bool)
-keep = |filter| |_, task| Todos.matches(task, filter)
-
-task_list : () -> Elem(Engine.StoreRoot(_))
-task_list = || {
-	filter = cells.filter.signal()
-	counts = both_counts()
-	Ui.vstack(
-		{ spacing: 0, align: Fill, height: Fill },
-		[
-			Ui.box(
-				Look.above_list,
-				Ui.vstack(
-					{ spacing: 12, align: Fill, width: Fill },
-					[
-						# tag::filter-control[]
-						Ui.segmented(
-							filter.map(Todos.filter_name),
-							{
-								label: "To-do filter",
-								choices: Engine.const([{ key: "all", label: "All" }, { key: "active", label: "Active" }, { key: "done", label: "Done" }]),
-								on_change: Engine.handle(|key| [cells.filter.update(|held| Todos.filter_from_name(key) ?? held)]),
-								tint: Look.stamp,
-								width: Fill,
-							},
-						),
-						# end::filter-control[]
-						# tag::aggregate-checkbox[]
-						Ui.aggregate_checkbox(
-							"Mark all as done",
-							{
-								state: counts.map(Todos.all_done),
-								enabled: counts.map(|{ total, .. }| total > 0),
-								on_change: Engine.handle_by(cells.todos.rows.signal(), all_marked),
-								tint: Look.stamp,
-							},
-						),
-						# end::aggregate-checkbox[]
-					],
-				),
-			),
-			Engine.when(
-				{ filter, counts }.Signal.map(|at| Todos.has_any(at.filter, at.counts)),
-				# tag::ordered-list[]
-				|| Ui.ordered_list(
-					{ label: "To-dos", style: Plain, opening_height: 220, height: Fill, width: Fill, border: NoBorder, background: Look.card, tint: Look.stamp, grid: Look.lines, filter: filter.map(Todos.filter_name) },
-					# A task that the user drags is one step to undo, as with the menu.
-					SelectOne({
-						table: cells.todos,
-						on_move: Handled(Engine.handle_by(cells.todos.rows.signal(), |todos, { keys, place }| did(todos, "Move Task", keys.map(|key| Move(key, place))))),
-					}),
-					{ query: cells.filter.signal(), keep },
-					|key, todo| row(key, todo.signal()),
-				),
-				# end::ordered-list[]
-				|| Engine.when(cells.loading.signal().map(|at| at == Here), || empty(filter), || not_here(cells.loading.signal())),
-			),
-		],
-	)
-}
-
-## Give each empty filter its own message, over the whole place of the list so
-## that adding a task doesn't shift the footer.
-empty : Signal(ctx, Todos.Filter) -> Elem(ctx)
-empty = |filter|
-	Ui.vstack(
-		{ spacing: 8, align: Center, width: Fill, height: FillAtLeast(220), padding: All(24) },
-		[
-			Ui.spacer(),
-			Ui.image("checkmark.circle", Look.empty_symbol),
-			Ui.text(
-				filter.map(
-					|chosen| match chosen {
-						All => "Nothing to do"
-						Open => "Nothing left to do"
-						Done => "Nothing done yet"
-					},
-				),
-				Look.empty_title,
-			),
-			Ui.text(
-				filter.map(
-					|chosen| match chosen {
-						All => "Add a task above to start your list."
-						Open => "Add a task or switch to All to see completed tasks."
-						Done => "Check off a task and it will appear here."
-					},
-				),
-				Look.quiet,
-			),
-			Ui.spacer(),
-		],
-	)
-
-## The list builds the rows near those in sight, and keeps a row's views while
-## the task changes or moves.
-row : Signal(r, U64), Signal(r, Todos.Todo) -> Ui.TableRow(r)
-	where [r.store : () -> Engine.Reach(r, _)]
-row = |key, held| {
-	title = held.map(|task| task.title)
-	remove_title = title.map(|name| "Remove ${name}")
-	done = held.map(|task| Todos.matches(task, Done))
-	due_status = { task: held, clock: cells.calendar_clock.signal().map(|clock| { today: clock.today, region: clock.region }) }.Signal
-
-	Ui.table_row(
-		{ spacing: 10, padding: Look.row },
-		[
-			Ui.checkbox(
-				title,
-				{
-					checked: done,
-					on_change: edit(key, held, |was, checked| { ..was, state: if (checked) Done else Open }),
-					# The name still identifies this checkbox to VoiceOver.
-					title_display: Hidden,
-					tint: Look.stamp,
-				},
-			),
-			# The editor keeps its draft until commit. Only this row's title
-			# can change, and a blank commit restores the previous title.
-			# tag::rename-task[]
-			Ui.editable_text(
-				title,
-				{
-					on_commit: edit(key, held, Todos.retitle),
-					color: done.map(|is_done| Look.task(if (is_done) Done else Open)),
-					# The title is edited where it stands, without a box around it.
-					background: Clear,
-					tint: Look.stamp,
-					squeeze: Yield,
-				},
-			),
-			# end::rename-task[]
-			Engine.when(
-				held.map(|task| task.due != NoDueDate),
-				|| Ui.text_s(
-					due_status.map(|{ task, clock }| due_text(task, clock)),
-					due_status.map(|{ task, clock }| Look.due(if (Todos.overdue(task, clock.today)) Late else InTime)),
-				),
-				|| Ui.empty(),
-			),
-			Ui.tooltip(
-				remove_title,
-				Ui.button(
-					remove_title,
-					{
-						on_press: Engine.handle_by({ key, todos: cells.todos.rows.signal() }.Signal.map(|at| at), |at, _| removed(at.todos, at.key)),
-						icon: Symbol("trash"),
-						title_display: Hidden,
-						bezel: Borderless,
-						size: Small,
-					},
-				),
-			),
-			details(key, held),
-		],
-	)
-}
-
-# tag::due-text[]
-## The due date and the time of the reminder, as the user's region writes them. Overdue
-## tasks have a text cue as well as a color cue.
-due_text : Todos.Todo, { today : GregorianDate, region : Format.Region } -> Str
-due_text = |task, { today, region }| match task.due {
-	NoDueDate => ""
-	Due(day) => {
-		date = Format.date(day, region)
-		moment = match task.reminder {
-			Reminder(time) => "${date}, ${Format.time(time, region)}"
-			NoReminder => date
-		}
-		if (Todos.overdue(task, today)) "Overdue · ${moment}" else "Due ${moment}"
-	}
-}
-
-expect {
-	today = GregorianDate.parse("2028-02-29") ?? crash "Invalid test date"
-	noon = ClockTime.parse("12:00:00") ?? crash "Invalid test time"
-	text = |due, reminder| due_text({ title: "Pack tea", state: Open, notes: "", due, reminder }, { today, region: Format.en_us })
-	yesterday = today.add_days(-1) ?? crash "Invalid test date"
-	[text(NoDueDate, NoReminder), text(Due(today), NoReminder), text(Due(yesterday), Reminder(noon))]
-		== ["", "Due Feb 29, 2028", "Overdue · Feb 28, 2028, 12:00 PM"]
-}
-# end::due-text[]
-
-# tag::task-popover[]
-## `cells.notes` holds the notes being edited in each open popover. A row that
-## scrolls out of sight or is hidden by the filter is dropped with all its views, so
-## text that isn't saved yet has to be on the page.
-details : Signal(r, U64), Signal(r, Todos.Todo) -> Elem(r)
-	where [r.store : () -> Engine.Reach(r, _)]
-details = |key, task| {
-	saved = task.map(|item| item.notes)
-	typed = { key, notes: cells.notes.signal() }.Signal.map(|at| at.notes.get(at.key).map_err(|_| Closed))
-	text = typed.map(|notes| notes ?? "")
-	changed = { text, saved }.Signal.map(|at| at.text != at.saved)
-	open = |at, _| [cells.notes.update(|all| if (all.contains(at.key)) all else all.insert(at.key, at.saved))]
-	write = |id, notes| [cells.notes.update(|all| all.insert(id, notes))]
-	close = |id| cells.notes.update(|all| all.remove(id))
-	Ui.popover(
-		{
-			presentation: typed.map(|notes| if (notes.is_ok()) Presented else Dismissed),
-			label: "Details",
-			edge: Leading,
-			on_dismiss: Engine.handle_by({ key, changed }.Signal.map(|at| at), |at, _| if (at.changed) [] else [close(at.key)]),
-			content: || Ui.vstack(
-				{ spacing: 8, padding: All(16), width: Fixed(300) },
-				[
-					Ui.text(task.map(|item| item.title), Look.details_title),
-					schedule(key, task),
-					Ui.text_area(text, { label: "Task notes", on_input: Engine.handle_by(key, write), tint: Look.stamp }),
-					Ui.hstack(
-						{ spacing: 8 },
-						[
-							Ui.button("Discard", { on_press: Engine.handle_by(key, |id, _| [close(id)]) }),
-							Ui.button(
-								"Save Notes",
-								{
-									enabled: changed,
-									on_press: edit(key, task, |item, notes| { ..item, notes }).from_payload_by(text, |notes, _| notes),
-								},
-							),
-						],
-					),
-				],
-			),
-		},
-		Ui.button(
-			task.map(|item| "Details for ${item.title}"),
-			{
-				icon: Symbol("info.circle"),
-				title_display: Hidden,
-				bezel: Borderless,
-				size: Small,
-				on_press: Engine.handle_by({ key, saved }.Signal.map(|at| at), open),
-			},
-		),
-	)
-}
-
-# end::task-popover[]
-
-# tag::todo-pickers[]
-## Undated tasks can take today's date with the checkbox. The native
-## picker has a real value even while the optional date is disabled.
-schedule : Signal(r, U64), Signal(r, Todos.Todo) -> Elem(r)
-	where [r.store : () -> Engine.Reach(r, _)]
-schedule = |key, task| {
-	clock = cells.calendar_clock.signal()
-	today = clock.map(|at| at.today)
-	has_due = task.map(|item| item.due != NoDueDate)
-	due = { due: task.map(|item| item.due), today }.Signal.map(
-		|at| match at.due {
-			NoDueDate => at.today
-			Due(date) => date
-		},
-	)
-	remind = task.map(|item| item.reminder != NoReminder)
-	time = task.map(
-		|item| match item.reminder {
-			NoReminder => Todos.morning
-			Reminder(value) => value
-		},
-	)
-	Ui.vstack(
-		{ spacing: 6 },
-		[
-			Ui.checkbox(
-				"Has due date",
-				{
-					checked: has_due,
-					tint: Look.stamp,
-					on_change: edit(key, task, dated).from_payload_by(today, |date, active| if (active) Due(date) else NoDueDate),
-				},
-			),
-			Ui.date_picker(
-				due,
-				{
-					label: "Due date",
-					min: today.map(|date| Limit(date)),
-					enabled: has_due,
-					on_change: edit(key, task, |item, date| { ..item, due: Due(date) }),
-				},
-			),
-			Ui.checkbox(
-				"Remind me",
-				{
-					checked: remind,
-					tint: Look.stamp,
-					# Ask for the permission here, where the user sees what it is for. macOS
-					# shows its dialog only the first time.
-					on_change: edit_and(
-						key,
-						task,
-						|item, day| match day {
-							Morning(date) => { ..item, reminder: Reminder(Todos.morning), due: if (item.due == NoDueDate) Due(date) else item.due }
-							Never => { ..item, reminder: NoReminder }
-						},
-						|day| if (day == Never) [] else [cells.permission_asks.post({})],
-					).from_payload_by(clock, |{ next_morning, .. }, active| if (active) Morning(next_morning) else Never),
-				},
-			),
-			Ui.time_picker(
-				time,
-				{
-					label: "Remind at",
-					enabled: remind,
-					on_change: edit(key, task, |item, value| { ..item, reminder: Reminder(value) }),
-				},
-			),
-			reminder_note(task),
-		],
-	)
-}
-
-## A reminder needs its day.
 dated : Todos.Todo, Todos.DueDate -> Todos.Todo
 dated = |item, due| { ..item, due, reminder: if (due == NoDueDate) NoReminder else item.reminder }
 
-# end::todo-pickers[]
+# --- View ---
 
-# tag::reminder-note[]
-## Say here why no reminder will come. The user turned it on here.
-reminder_note : Signal(r, Todos.Todo) -> Elem(r)
-	where [r.store : () -> Engine.Reach(r, _)]
-reminder_note = |task| {
-	note = { task, round: cells.reminders.signal() }.Signal.map(|at| Reminders.note(at.task, at.round))
-	text = note.map(
-		|why| match why {
-			Quiet => ""
-			NeedsDate => "A reminder needs a due date."
-			NotAllowed => "Notifications are not allowed yet."
-			Off => "Notifications are off for To-Do. Turn them on in System Settings."
-			Passed => "The time of this reminder has passed."
+view : Model -> View(Msg)
+view = |model| {
+	counts = { open: model.open, total: model.todos.len() }
+	subtitle =
+		if model.loading != Here {
+			""
+		} else if model.open == 1 {
+			"1 item left"
+		} else {
+			"${model.open.to_str()} items left"
+		}
+	risk = at_risk(model)
+	Ui.window(
+		# tag::todo-window[]
+		{
+			title: AppTitle,
+			subtitle,
+			startup: { size: Size({ width: 520, height: 640 }) },
+			frame: Remember("main"),
+			min_size: Constrained({ width: Points(480), height: Points(500) }),
+			appearance: Look.window,
+			edited: risk != "",
+			on_activate: Handle(WindowActivated),
+			close: Handle(|_| CloseRequested),
 		},
+		# end::todo-window[]
+		Ui.vstack(
+			Look.page,
+			[
+				Ui.box(Look.heading, Ui.text("To-Do", Look.title)),
+				unsaved_alert(model, risk),
+				# tag::dock-badge[]
+				Ui.dock_tile({ badge: Todos.remaining_badge(model.open) }),
+				# end::dock-badge[]
+				checklist(model, counts),
+			],
+		),
 	)
-	Ui.vstack(
-		{ spacing: 6 },
+}
+
+unsaved_alert : Model, Str -> View(Msg)
+unsaved_alert = |model, risk| Ui.alert(
+	"Do you want to quit To-Do?",
+	{
+		presentation: model.leaving,
+		detail: quit_detail(risk),
+		style: Warning,
+		buttons: [
+			{ title: "Don’t Quit", role: Cancel, on_press: CancelQuit },
+			{ title: "Quit Anyway", role: Destructive, on_press: ContinueQuit },
+		],
+	},
+)
+
+checklist : Model, { open : U64, total : U64 } -> View(Msg)
+checklist = |model, counts| Ui.vstack(
+	{ spacing: 0, align: Fill, height: Fill },
+	[
+		# tag::add-form[]
+		Ui.form(
+			{ on_submit: Handled(SubmitDraft), align: Fill },
+			[
+				Ui.box(
+					Look.first_line,
+					Ui.hstack(
+						{ spacing: 8 },
+						[
+							Ui.text_field(model.draft, { label: "New to-do", focus_name: Named("draft"), placeholder: "What needs doing?", on_input: |typed| DraftChanged(typed), border: Look.field, tint: Look.stamp, size: Large, width: Fill }),
+							Ui.submit_button("Add", { icon: Symbol("plus"), tint: Look.stamp }),
+						],
+					),
+				),
+			],
+		),
+		# end::add-form[]
+		task_list(model, counts),
+		problem_bar(model.unsaved.trouble, RetrySave),
+		footer(model, counts),
+		reminder_news(model),
+		history_command(Undo, model.history),
+		history_command(Redo, model.history),
+	],
+)
+
+task_list : Model, { open : U64, total : U64 } -> View(Msg)
+task_list = |model, counts| Ui.vstack(
+	{ spacing: 0, align: Fill, height: Fill },
+	[
+		Ui.box(
+			Look.above_list,
+			Ui.vstack(
+				{ spacing: 12, align: Fill, width: Fill },
+				[
+					# tag::filter-control[]
+					Ui.segmented(
+						Todos.filter_name(model.filter),
+						{
+							label: "To-do filter",
+							choices: [{ key: "all", label: "All" }, { key: "active", label: "Active" }, { key: "done", label: "Done" }],
+							on_change: |key| FilterChanged(key),
+							tint: Look.stamp,
+							width: Fill,
+						},
+					),
+					# end::filter-control[]
+					# tag::aggregate-checkbox[]
+					Ui.aggregate_checkbox(
+						"Mark all as done",
+						{
+							state: Todos.all_done(counts),
+							enabled: counts.total > 0,
+							on_change: |done| MarkAll(done),
+							tint: Look.stamp,
+						},
+					),
+					# end::aggregate-checkbox[]
+				],
+			),
+		),
+		if Todos.has_any(model.filter, counts) {
+			rnotes = reminder_notes_for(model)
+			# tag::todos-island[]
+			Tea.lazy(
+				island_lazy_key(model, rnotes),
+				|| Tea.island({
+					key: "todos-list",
+					props: island_props(model, rnotes),
+					mount: TaskListIsland.mount,
+					on_emit: |event| IslandEvent(event),
+				}),
+			)
+			# end::todos-island[]
+		} else if model.loading == Here {
+			empty_view(model.filter)
+		} else {
+			not_here(model.loading)
+		},
+	],
+)
+
+reminder_notes_for : Model -> Dict(U64, Reminders.Note)
+reminder_notes_for = |model|
+	if model.notes.is_empty() {
+		Dict.empty()
+	} else {
+		model.notes.to_list().fold(
+			Dict.empty(),
+			|acc, (id, _)| match model.todos.get(id) {
+				Ok(task) => acc.insert(id, Reminders.note(task, model.reminders))
+				Err(_) => acc
+			},
+		)
+	}
+
+island_lazy_key : Model, Dict(U64, Reminders.Note) -> Str
+island_lazy_key = |model, rnotes| {
+	notes_key = if (model.notes.is_empty()) "" else Str.inspect((model.notes, rnotes))
+	"${model.todos_rev.to_str()}|${model.sync_seq.to_str()}|${Todos.filter_name(model.filter)}|${model.select_cmd.seq.to_str()}|${GregorianDate.to_text(model.calendar_clock.today)}|${GregorianDate.to_text(model.calendar_clock.next_morning)}|${Str.inspect(model.calendar_clock.region)}|${notes_key}"
+}
+
+island_props : Model, Dict(U64, Reminders.Note) -> TaskListIsland.Props
+island_props = |model, rnotes| {
+	todos_sync : TaskListIsland.TodosSync
+	todos_sync = match model.todos_patch {
+		Same => Same
+		Reset => Reset(TaskListIsland.pack_rows(model.todos.to_list()))
+		Apply(delta) =>
+			if delta.changes.len() > 32 {
+				Reset(TaskListIsland.pack_rows(model.todos.to_list()))
+			} else {
+				Apply(delta)
+			}
+	}
+	{
+		todos_rev: model.todos_rev,
+		todos_sync,
+		filter: model.filter,
+		notes: model.notes,
+		reminder_notes: rnotes,
+		today: model.calendar_clock.today,
+		next_morning: model.calendar_clock.next_morning,
+		region: model.calendar_clock.region,
+		select_cmd: model.select_cmd,
+	}
+}
+
+not_here : Loading -> View(Msg)
+not_here = |loading| Ui.vstack(
+	{ spacing: 0, align: Fill, width: Fill, height: FillAtLeast(220) },
+	[
+		problem_bar(
+			match loading {
+				Failed(why) => Trouble(why)
+				_ => NoTrouble
+			},
+			RetryLoad,
+		),
+		Ui.spacer(),
+	],
+)
+
+problem_bar : [NoTrouble, Trouble(Str)], Msg -> View(Msg)
+problem_bar = |trouble, again| match trouble {
+	NoTrouble => Ui.empty()
+	Trouble(why) => Ui.hstack(
+		{ padding: Look.notice },
 		[
-			# VoiceOver reads this when it changes, so it stays on the page.
-			Ui.status_text(text, { text: { style: Subheadline, color: SecondaryLabel, overflow: Wrap } }),
-			allow_button(note.map(|why| why == NotAllowed)),
+			Ui.text(why, Look.trouble),
+			Ui.spacer(),
+			Ui.button("Try Again", { on_press: again }),
 		],
 	)
 }
 
-# end::reminder-note[]
+empty_view : Todos.Filter -> View(Msg)
+empty_view = |filter| Ui.vstack(
+	{ spacing: 8, align: Center, width: Fill, height: FillAtLeast(220), padding: All(24) },
+	[
+		Ui.spacer(),
+		Ui.image("checkmark.circle", Look.empty_symbol),
+		Ui.text(
+			match filter {
+				All => "Nothing to do"
+				Open => "Nothing left to do"
+				Done => "Nothing done yet"
+			},
+			Look.empty_title,
+		),
+		Ui.text(
+			match filter {
+				All => "Add a task above to start your list."
+				Open => "Add a task or switch to All to see completed tasks."
+				Done => "Check off a task and it will appear here."
+			},
+			Look.quiet,
+		),
+		Ui.spacer(),
+	],
+)
 
-# tag::edit-task[]
-## A handler that changes one task. The key and the task are read when the
-## event comes.
-edit : Signal(r, U64), Signal(r, Todos.Todo), (Todos.Todo, payload -> Todos.Todo) -> HandlerOf(r, payload)
-	where [r.store : () -> Engine.Reach(r, _)]
-edit = |key, task, change| edit_and(key, task, change, |_| [])
+footer : Model, { open : U64, total : U64 } -> View(Msg)
+footer = |model, counts| Ui.box(
+	Look.footer,
+	Ui.hstack(
+		{},
+		[
+			Ui.text(if (model.loading == Here) "${counts.open.to_str()} of ${counts.total.to_str()} left" else "", Look.quiet),
+			Ui.status_text(model.message, { text: Look.trouble }),
+			Ui.spacer(),
+			Ui.button(
+				"Clear Completed",
+				{
+					enabled: counts.open < counts.total,
+					bezel: Borderless,
+					tint: Look.pen,
+					on_press: ClearCompleted,
+				},
+			),
+			menus(model),
+			Ui.edit_command(Cut, { enabled: model.selected_only != NotOne, on_run: CopySelected(Cut) }),
+			Ui.edit_command(Copy, { enabled: model.selected_only != NotOne, on_run: CopySelected(Copy) }),
+			if (model.loading == Here) Ui.paste_text({ on_text: |answer| Pasted(answer) }) else Ui.empty(),
+			Ui.edit_command(Delete, { enabled: model.selected_only != NotOne, on_run: DeleteSelected }),
+		],
+	),
+)
 
-## The same with more to do for what the user said.
-edit_and : Signal(r, U64), Signal(r, Todos.Todo), (Todos.Todo, payload -> Todos.Todo), (payload -> List(Engine.Write(_))) -> HandlerOf(r, payload)
-	where [r.store : () -> Engine.Reach(r, _)]
-edit_and = |key, task, change, more| Engine.handle_by({ key, task, todos: cells.todos.rows.signal() }.Signal.map(|at| at), |{ key: id, task: was, todos }, said| edited(todos, id, was, change(was, said)).concat(more(said)))
-
-edited : OrderedTable(U64, Todos.Todo), U64, Todos.Todo, Todos.Todo -> List(Engine.Write(_))
-edited = |todos, id, was, now| if (now == was) [] else did(todos, Todos.edit_name(was, now), [Put(id, now, Last)])
-
-# end::edit-task[]
-
-# tag::remove-task[]
-removed : OrderedTable(U64, Todos.Todo), U64 -> List(Engine.Write(_))
-removed = |todos, id| did(todos, "Remove Task", [Remove(id)])
-
-# end::remove-task[]
-
-## What a new task needs.
-Adding : { title : Str, id : U64, loading : Loading, todos : OrderedTable(U64, Todos.Todo) }
-
-## Read the draft and the task's number only at submission time.
-adding : () -> Signal(ctx, Adding)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
-adding = || { title: cells.draft.signal(), id: cells.next_number.signal(), loading: cells.loading.signal(), todos: cells.todos.rows.signal() }.Signal.map(|draft| draft)
-
-# tag::add-task[]
-## A blank title leaves the draft and store alone. A valid one adds its task and
-## empties the draft in the same turn, ready for the next one. Before the tasks have
-## been read there is no number to give, so the title waits for them. If they can't be
-## read, it stays in the field.
-added : Adding -> List(Engine.Write(_))
-added = |{ title, id, loading, todos }| {
-	ready = [cells.draft.set(""), cells.commands.post(Focus("draft"))]
-	match loading {
-		_ if title.trim().is_empty() => []
-		Here => ready.concat(inserted(todos, id, title))
-		Reading => ready.append(cells.early.update(|titles| titles.append(title)))
-		Failed(_) => []
+menus : Model -> View(Msg)
+menus = |model| {
+	move = |title, arrow, direction| {
+		can_move = match model.selected_only {
+			One(id) => next_place(model.todos, model.filter, id, direction).is_ok()
+			NotOne => Bool.False
+		}
+		Ui.menu_action({
+			title,
+			key: Key(Ui.command_key(arrow).with_ctrl()),
+			enabled: can_move,
+			on_run: MoveSelected(direction),
+		})
 	}
+	Ui.menu_bar(
+		{
+			file: [
+				Ui.menu_action({
+					title: "New To-Do",
+					enabled: Bool.True,
+					on_run: SubmitDraft,
+					key: Key(Ui.command_key("n")),
+				}),
+			],
+		},
+		[Ui.menu("Task", [move("Move Up", "ArrowUp", Up), move("Move Down", "ArrowDown", Down)])],
+	)
 }
 
-## A new task goes to the end, where the list shows it.
-inserted : OrderedTable(U64, Todos.Todo), U64, Str -> List(Engine.Write(_))
-inserted = |todos, id, title| {
-	task = Todos.new_task(title)
-	did(todos, "Add Task", [Put(id, task, Last)]).concat([
-		cells.todos.selection.show(id),
-		cells.next_number.update(|number| number + 1),
-	])
+history_command : [Undo, Redo], Todos.History -> View(Msg)
+history_command = |way, history| {
+	found = next_step(way, history).map_ok(|step| step.what)
+	(command, word) = match way {
+		Undo => (Undo, "Undo")
+		Redo => (Redo, "Redo")
+	}
+	Ui.edit_command(
+		command,
+		{
+			enabled: found.is_ok(),
+			title: Titled(found.map_ok(|name| "${word} ${name}") ?? word),
+			on_run: HistoryStep(way),
+		},
+	)
 }
 
-# end::add-task[]
-
-# tag::mark-all[]
-## This looks at every task, and changes those that differ.
-all_marked : OrderedTable(U64, Todos.Todo), Bool -> List(Engine.Write(_))
-all_marked = |todos, done| {
-	state = if (done) Done else Open
-	changes = todos.fold([], |out, id, task| if (task.state == state) out else out.append(Put(id, { ..task, state }, Last)))
-	did_all(todos, if (done) "Mark All as Done" else "Mark All as Not Done", changes, MarkAll(state))
+reminder_news : Model -> View(Msg)
+reminder_news = |model| match Reminders.news(model.reminders) {
+	Nothing => Ui.empty()
+	what => Ui.hstack(
+		{ spacing: 8, padding: Look.notice },
+		[
+			Ui.text(
+				match what {
+					NoneYet => "To-Do can remind you once you allow notifications."
+					AllOff => "Notifications are off for To-Do, so no reminder will come. Turn them on in System Settings."
+					SomeWrong => "Some reminders could not be changed. To-Do tries again after the next change."
+					SetUntil(day) => "Reminders are set until ${Format.date(day, model.calendar_clock.region)}. Open To-Do before then for the later ones."
+					Nothing => ""
+				},
+				{ ..Look.quiet, overflow: Wrap },
+			),
+			if (what == NoneYet) Ui.button("Allow Notifications…", { on_press: AllowNotifications }) else Ui.empty(),
+		],
+	)
 }
 
-# end::mark-all[]
+# --- Pure tests ---
 
-# tag::clear-completed[]
-## Remove only the completed tasks. The open ones stay as they are, with their
-## rows and what a row remembers.
-cleared : OrderedTable(U64, Todos.Todo) -> List(Engine.Write(_))
-cleared = |todos| {
-	changes = todos.fold([], |out, id, task| if (Todos.matches(task, Done)) out.append(Remove(id)) else out)
-	did_all(todos, "Clear Completed", changes, ClearDone)
-}
-
-# end::clear-completed[]
-
-## Everything here needs the database.
 expect Grants.check(grants) == Ok({})
 
-## Three tasks, of which the second is done.
 some_todos : OrderedTable(U64, Todos.Todo)
 some_todos = {
 	task = |title| Todos.new_task(title)
 	OrderedTable.from_list([{ key: 1, row: task("Milk") }, { key: 2, row: { ..task("Bread"), state: Done } }, { key: 3, row: task("Tea") }]) ?? OrderedTable.empty({})
 }
 
-## A task passes the hidden ones between it and the next that is shown.
+test_model : Model
+test_model = {
+	..initial_model({}),
+	todos: some_todos,
+	open: 2,
+	next_number: 4,
+	loading: Here,
+}
+
 expect next_place(some_todos, Open, 1, Down) == Ok(After(3))
 	and next_place(some_todos, Open, 3, Up) == Ok(Before(1))
 	and next_place(some_todos, All, 1, Down) == Ok(After(2))
@@ -1423,33 +1196,28 @@ expect next_place(some_todos, Open, 1, Down) == Ok(After(3))
 	and next_place(some_todos, Open, 3, Down) == Err(Nowhere)
 	and next_place(some_todos, All, 9, Up) == Err(Nowhere)
 
-## The number of open tasks follows each change.
 expect {
-	ready = store.with_initial(cells.todos.rows, some_todos).with_initial(cells.open, 2).with_initial(cells.next_number, 4)
-	open = |writes| ready.after(writes).read(cells.open)
 	milk = some_todos.get(1)?
 	bread = some_todos.get(2)?
-	open(added({ title: "Jam", id: 4, loading: Here, todos: some_todos })) == 3
-		and open(edited(some_todos, 1, milk, { ..milk, state: Done })) == 1
-		and open(edited(some_todos, 2, bread, { ..bread, state: Open })) == 3
-		and open(edited(some_todos, 2, bread, { ..bread, notes: "Rye" })) == 2
-		and open(removed(some_todos, 1)) == 1
-		and open(removed(some_todos, 2)) == 2
-		and open(all_marked(some_todos, Bool.True)) == 0
-		and open(all_marked(some_todos, Bool.False)) == 3
+	apply_inserted(test_model, "Jam").open == 3
+		and apply_edited(test_model, 1, milk, { ..milk, state: Done }).open == 1
+		and apply_edited(test_model, 2, bread, { ..bread, state: Open }).open == 3
+		and apply_edited(test_model, 2, bread, { ..bread, notes: "Rye" }).open == 2
+		and apply_removed(test_model, 1).open == 1
+		and apply_removed(test_model, 2).open == 2
+		and apply_all_marked(test_model, Bool.True).open == 0
+		and apply_all_marked(test_model, Bool.False).open == 3
 }
 
-## A blank draft writes nothing, and neither does an edit that changes nothing.
 expect {
 	milk = some_todos.get(1)?
-	added({ title: " \t", id: 5, loading: Here, todos: some_todos }).is_empty() and edited(some_todos, 1, milk, Todos.retitle(milk, " ")).is_empty()
+	(blank_after, _) = apply_added({ ..test_model, draft: " \t" })
+	blank_after.todos.to_list() == some_todos.to_list()
+		and apply_edited(test_model, 1, milk, Todos.retitle(milk, " ")).todos.to_list() == some_todos.to_list()
 }
 
-## Clearing keeps the open tasks and their keys.
-expect store.with_initial(cells.todos.rows, some_todos).with_initial(cells.open, 2).after(cleared(some_todos)).read(cells.todos.rows).to_list().map(|{ key, .. }| key) == [1, 3]
+expect apply_cleared(test_model).todos.to_list().map(|{ key, .. }| key) == [1, 3]
 
-## Neighbours that were removed come back in their places, in the middle and at both
-## ends of the list, in whatever order they are named.
 expect {
 	task = |title| Todos.new_task(title)
 	six = OrderedTable.from_list([1, 2, 3, 4, 5, 6].map(|id| { key: id, row: task(id.to_str()) })) ?? OrderedTable.empty({})
@@ -1461,7 +1229,6 @@ expect {
 	)
 }
 
-## Tasks that moved together go back to where each was.
 expect {
 	six = OrderedTable.from_list([1, 2, 3, 4, 5, 6].map(|id| { key: id, row: Todos.new_task(id.to_str()) })) ?? OrderedTable.empty({})
 	[{ ids: [2, 3], place: Before(6) }, { ids: [1, 3, 4], place: Last }, { ids: [2, 5, 6], place: Before(1) }, { ids: [4], place: Before(2) }].all(
@@ -1472,68 +1239,60 @@ expect {
 	)
 }
 
-## After any changes, taking all of them back gives the first list, and making them
-## again gives the last one.
 expect {
-	some_change = |todos, number, dice| {
-		{ key: id, row: task } = todos.at((dice // 8) % todos.len().max(1)) ?? { key: 0, row: Todos.new_task("") }
-		step = |direction| next_place(todos, All, id, direction).map_ok(|place| moved(todos, id, place)) ?? []
+	some_change = |model, dice| {
+		{ key: id, row: task } = model.todos.at((dice // 8) % model.todos.len().max(1)) ?? { key: 0, row: Todos.new_task("") }
+		step = |direction| apply_move_selected({ ..model, selected_only: One(id) }, direction)
 		match dice % 8 {
-			0 | 1 => inserted(todos, number, "Task ${number.to_str()}")
-			2 => removed(todos, id)
-			3 => edited(todos, id, task, { ..task, state: if (task.state == Done) Open else Done })
+			0 | 1 => apply_inserted(model, "Task ${model.next_number.to_str()}")
+			2 => apply_removed(model, id)
+			3 => apply_edited(model, id, task, { ..task, state: if (task.state == Done) Open else Done })
 			4 => step(Up)
 			5 => step(Down)
-			6 => if (dice % 3 == 0) cleared(todos) else []
-			_ => if (dice % 5 == 0) all_marked(todos, dice % 2 == 0) else []
+			6 => if (dice % 3 == 0) apply_cleared(model) else model
+			_ => if (dice % 5 == 0) apply_all_marked(model, dice % 2 == 0) else model
 		}
 	}
-	ready = store.with_initial(cells.todos.rows, some_todos).with_initial(cells.open, 2).with_initial(cells.next_number, 4)
-	var $at = ready
+	var $at = test_model
 	var $dice = 7.U64
 	for _ in (0.U64).until(120) {
 		$dice = ($dice * 1_103_515_245 + 12_345) % 2_147_483_648
-		$at = $at.after(some_change($at.read(cells.todos.rows), $at.read(cells.next_number), $dice // 256))
+		$at = some_change($at, $dice // 256)
 	}
 	end = $at
-	steps = end.read(cells.history).undo.len()
+	steps = end.history.undo.len()
 	for _ in (0.U64).until(steps) {
-		$at = $at.after(gone_through(Undo, $at.read(cells.history), $at.read(cells.todos.rows)))
+		$at = apply_gone_through($at, Undo)
 	}
 	first = $at
 	for _ in (0.U64).until(steps) {
-		$at = $at.after(gone_through(Redo, $at.read(cells.history), $at.read(cells.todos.rows)))
+		$at = apply_gone_through($at, Redo)
 	}
 	steps > 60
-		and first.read(cells.todos.rows).to_list() == some_todos.to_list()
-		and first.read(cells.open) == 2
-		and $at.read(cells.todos.rows).to_list() == end.read(cells.todos.rows).to_list()
-		and $at.read(cells.open) == end.read(cells.open)
+		and first.todos.to_list() == some_todos.to_list()
+		and first.open == 2
+		and $at.todos.to_list() == end.todos.to_list()
+		and $at.open == end.open
 }
 
-## A task that was added before the tasks had been read comes after them, with a
-## number of its own.
 expect {
 	cells_of = |id, title| Todos.to_cells(id, Todos.new_task(title))
 	answer = Ok(Sqlite.Rows.from_list([cells_of(7, "Milk"), cells_of(3, "Tea")]))
-	after = store.after(loaded({ early: ["Jam", "Bread"], links: [] }, answer))
-	after.read(cells.todos.rows).to_list().map(|{ key, .. }| key) == [7, 3, 8, 9] and after.read(cells.open) == 4 and after.read(cells.early) == []
+	after = apply_loaded({ ..initial_model({}), early: ["Jam", "Bread"] }, answer)
+	after.todos.to_list().map(|{ key, .. }| key) == [7, 3, 8, 9] and after.open == 4 and after.early == []
 }
 
-## A task that can't be read stops the load, and nothing can be written over it.
 expect {
-	after = store.after(loaded({ early: [], links: [] }, Ok(Sqlite.Rows.from_list([[Int(1), Text("Milk"), Int(0), Text(""), Text("some day"), Text("")]]))))
-	after.read(cells.loading) != Here and after.read(cells.todos.rows).len() == 0
+	after = apply_loaded(initial_model({}), Ok(Sqlite.Rows.from_list([[Int(1), Text("Milk"), Int(0), Text(""), Text("some day"), Text("")]])))
+	after.loading != Here and after.todos.len() == 0
 }
 
-## Without the time a press changes nothing, and the user hears of it.
 expect {
 	tasks = OrderedTable.from_list([{ key: 7, row: Todos.new_task("Milk") }]) ?? OrderedTable.empty({})
-	after = store.after(postponed(tasks, 7, Err(TimedOut)))
-	after.read(cells.not_postponed) == 1 and after.read(cells.unsaved) == Todos.Unsaved.none and after.read(cells.reminders).postponed == []
+	after = apply_postponed({ ..initial_model({}), todos: tasks }, 7, Err(TimedOut))
+	after.not_postponed == 1 and after.unsaved == Todos.Unsaved.none and after.reminders.postponed == []
 }
 
 expect quit_detail("") == "Your changes are saved now."
 
-# The logic can't import the platform.
 expect Reminders.most == Notifications.most_waiting

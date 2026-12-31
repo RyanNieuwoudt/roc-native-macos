@@ -97,7 +97,7 @@ package struct WorkerSchedule {
     }
 
     /// The largest limit whose threads the runtime can start (`zl_start`).
-    package static let maxLimit = 31
+    package static var maxLimit: Int { Settings.maxWorkers }
 
     private struct Job {
         let task: TaskID

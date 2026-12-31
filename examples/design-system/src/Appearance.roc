@@ -1,6 +1,4 @@
-import pf.Engine exposing [Elem, Signal]
-import pf.SystemFacts
-import pf.Ui
+import pf.TeaUi as Ui
 import Samples
 import State
 import Theme
@@ -9,56 +7,62 @@ import Theme
 ## window, and what the person has set for the whole system.
 Appearance := [].{
 
-	view : () -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	view = || Samples.page([
-		|theme| Samples.columns(theme, [[Samples.group(theme, 0, "A window to try", |own| [settings(own), saving(own)])], [Samples.group(theme, 1, "Settings of the system", |own| [facts(own)])]]),
-	])
+	view : State.Model -> Ui.View(State.Msg)
+	view = |model| Samples.page(
+		model,
+		[
+			|theme| Samples.columns(
+				theme,
+				[
+					[Samples.group(theme, 0, "A window to try", |own| [settings(own, model), saving(own, model)])],
+					[Samples.group(theme, 1, "Settings of the system", |own| [facts(own, model)])],
+				],
+			),
+		],
+	)
 
-	settings : Theme -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	settings = |theme| {
-		now = State.cells.preview.signal()
-		change = |f| Engine.handle(|key| [State.cells.preview.update(|look| f(look, key))])
+	settings : Theme, State.Model -> Ui.View(State.Msg)
+	settings = |theme, model| {
+		look = model.preview
 		Ui.form_grid(
 			{ row_spacing: theme.space.rows },
 			[
 				Ui.form_row([
 					Samples.label(theme, "Background"),
 					Ui.dropdown(
-						now.map(|{ background, .. }| Ui.encode_window_background(background)),
+						Ui.encode_window_background(look.background),
 						{
 							label: "Background",
 							size: theme.control.size,
 							bezel: theme.control.menu,
-							choices: Engine.const(backgrounds.map(|(label, background)| { key: Ui.encode_window_background(background), label })),
-							on_change: change(|look, key| { ..look, background: Ui.decode_window_background(key) ?? look.background }),
+							choices: backgrounds.map(|(label, background)| { key: Ui.encode_window_background(background), label }),
+							on_change: |key| PreviewChanged({ ..look, background: Ui.decode_window_background(key) ?? look.background }),
 						},
 					),
 				]),
 				Ui.form_row([
 					Samples.label(theme, "Title bar"),
 					Ui.radio_group(
-						now.map(|{ title_bar, .. }| Ui.encode_window_title_bar(title_bar)),
+						Ui.encode_window_title_bar(look.title_bar),
 						{
 							label: "Title bar",
 							size: theme.control.size,
 							tint: theme.control.bezel,
-							choices: Engine.const([("Standard", Standard), ("Transparent", Transparent), ("Over the content", OverContent)].map(|(label, title_bar)| { key: Ui.encode_window_title_bar(title_bar), label })),
-							on_change: change(|look, key| { ..look, title_bar: Ui.decode_window_title_bar(key) ?? look.title_bar }),
+							choices: [("Standard", Standard), ("Transparent", Transparent), ("Over the content", OverContent)].map(|(label, title_bar)| { key: Ui.encode_window_title_bar(title_bar), label }),
+							on_change: |key| PreviewChanged({ ..look, title_bar: Ui.decode_window_title_bar(key) ?? look.title_bar }),
 						},
 					),
 				]),
 				Ui.form_row([
 					Samples.label(theme, "Size"),
 					Ui.segmented(
-						now.map(|{ limits, .. }| State.limits_word(limits)),
+						State.limits_word(look.limits),
 						{
 							label: "Size",
 							size: theme.control.size,
 							tint: theme.control.bezel,
-							choices: Engine.const([{ key: "compact", label: "Compact" }, { key: "standard", label: "Standard" }, { key: "any", label: "Any" }]),
-							on_change: change(|look, key| { ..look, limits: State.limits_from(key) ?? look.limits }),
+							choices: [{ key: "compact", label: "Compact" }, { key: "standard", label: "Standard" }, { key: "any", label: "Any" }],
+							on_change: |key| PreviewChanged({ ..look, limits: State.limits_from(key) ?? look.limits }),
 						},
 					),
 				]),
@@ -67,82 +71,70 @@ Appearance := [].{
 	}
 
 	## What is saved comes back at the next launch, and with Revert.
-	saving : Theme -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	saving = |theme| {
-		now = State.cells.preview.signal()
-		saved = State.cells.saved_preview.signal()
-		is_changed = now.map2(saved, |look, kept| look != kept)
+	saving : Theme, State.Model -> Ui.View(State.Msg)
+	saving = |theme, model| {
+		is_changed = model.preview != model.saved_preview
 		Ui.hstack(
 			{},
 			[
-				Engine.when(
-					State.cells.is_preview_open.signal(),
-					|| Ui.button("Close Window", { bezel: theme.control.button, size: theme.control.size, on_press: Engine.handle(|_| [State.cells.is_preview_open.set(Bool.False)]) }),
-					|| Ui.button("Open Window", { bezel: theme.control.button, size: theme.control.size, on_press: Engine.handle(|_| [State.cells.is_preview_open.set(Bool.True)]) }),
-				),
+				if model.is_preview_open {
+					Ui.button("Close Window", { bezel: theme.control.button, size: theme.control.size, on_press: PreviewOpen(Bool.False) })
+				} else {
+					Ui.button("Open Window", { bezel: theme.control.button, size: theme.control.size, on_press: PreviewOpen(Bool.True) })
+				},
 				Ui.spacer(),
-				Ui.button("Save", { bezel: theme.control.button, size: theme.control.size, on_press: Engine.handle_by(now, |look, _| [State.cells.saved_preview.set(look)]), enabled: is_changed }),
-				Ui.button("Revert", { bezel: theme.control.button, size: theme.control.size, on_press: Engine.handle_by(saved, |kept, _| [State.cells.preview.set(kept)]), enabled: is_changed }),
-				Ui.button("Reset", { bezel: theme.control.button, size: theme.control.size, on_press: Engine.handle(|_| [State.cells.preview.set(State.usual_preview)]), enabled: now.map(|look| look != State.usual_preview) }),
+				Ui.button("Save", { bezel: theme.control.button, size: theme.control.size, on_press: PreviewSave, enabled: is_changed }),
+				Ui.button("Revert", { bezel: theme.control.button, size: theme.control.size, on_press: PreviewRevert, enabled: is_changed }),
+				Ui.button("Reset", { bezel: theme.control.button, size: theme.control.size, on_press: PreviewReset, enabled: model.preview != State.usual_preview }),
 			],
 		)
 	}
 
 	## They change while the app runs. AppKit's own controls follow them by themselves.
-	facts : Theme -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	facts = |theme| {
-		line = |title, says| Ui.form_row([Samples.label(theme, title), Ui.text(State.cells.facts.signal().map(says), theme.type.quiet)])
+	facts : Theme, State.Model -> Ui.View(State.Msg)
+	facts = |theme, model| {
+		{ scheme, contrast, motion, transparency, colors } = model.facts
+		line = |title, says| Ui.form_row([Samples.label(theme, title), Ui.text(says, theme.type.quiet)])
 		Ui.form_grid(
 			{ row_spacing: theme.space.details },
 			[
-				line("Appearance", |{ scheme, .. }| if (scheme == Dark) "Dark" else "Light"),
-				line("Contrast", |{ contrast, .. }| if (contrast == Increased) "Increased" else "Standard"),
-				line("Motion", |{ motion, .. }| if (motion == Reduced) "Reduced" else "Full"),
-				line("Transparency", |{ transparency, .. }| if (transparency == Reduced) "Reduced" else "Full"),
-				line("Colours", |{ colors, .. }| if (colors == Inverted) "Inverted" else "Normal"),
+				line("Appearance", if (scheme == Dark) "Dark" else "Light"),
+				line("Contrast", if (contrast == Increased) "Increased" else "Standard"),
+				line("Motion", if (motion == Reduced) "Reduced" else "Full"),
+				line("Transparency", if (transparency == Reduced) "Reduced" else "Full"),
+				line("Colours", if (colors == Inverted) "Inverted" else "Normal"),
 			],
 		)
 	}
 
 	## The second window. It has the scheme of the gallery and the look that is
 	## chosen here.
-	window : () -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	window = || {
-		look = State.cells.preview.signal()
-		limits = look.map(|now| now.limits)
-		close = Engine.handle(|_| [State.cells.is_preview_open.set(Bool.False)])
+	window : State.Model -> Ui.View(State.Msg)
+	window = |model| {
+		{ background, title_bar, limits } = model.preview
+		size = size_text(limits)
+		subtitle = match model.preview_state {
+			Zoomed => "Zoomed. ${size}"
+			FullScreen => "Full screen. ${size}"
+			_ => size
+		}
 		Ui.window(
 			{
-				title: Engine.const(Title("Preview")),
+				title: Title("Preview"),
 				startup: { size: Size({ width: 560, height: 420 }) },
-				appearance: look.map2(State.cells.scheme.signal(), |{ background, title_bar, .. }, scheme| Ui.WindowAppearance.{ scheme, background, title_bar }),
-				min_size: limits.map(|now| bounds(now).min),
-				max_size: limits.map(|now| bounds(now).max),
-				on_state_change: Handle(Engine.handle(|presented| [State.cells.preview_state.set(presented)])),
-				close: Handle(close),
+				appearance: Ui.WindowAppearance.{ scheme: model.scheme, background, title_bar },
+				min_size: bounds(limits).min,
+				max_size: bounds(limits).max,
+				on_state_change: Handle(|presented| PreviewStateChanged(presented)),
+				close: Handle(|_| PreviewOpen(Bool.False)),
+				key: Key("preview"),
 			},
 			Ui.vstack(
 				{ padding: All(40), align: Leading, width: Fill, height: Fill },
 				[
-					Samples.text("Harbour", |theme| { ..theme.type.title, color: theme.type.name.color }),
-					Samples.text("The background and the title bar are the ones that you choose in the gallery.", |theme| { ..theme.type.body, overflow: Wrap, width: Fill }),
-					Samples.text(
-						State.cells.preview_state.signal().map2(
-							limits,
-							|presented, now| {
-								size = size_text(now)
-								match presented {
-									Zoomed => "Zoomed. ${size}"
-									FullScreen => "Full screen. ${size}"
-									_ => size
-								}
-							},
-						),
-						|theme| theme.type.quiet,
-					),
+					Samples.text(model, "Harbour", |theme| { ..theme.type.title, color: theme.type.name.color }),
+					Samples.text(model, "The background and the title bar are the ones that you choose in the gallery.", |theme| { ..theme.type.body, overflow: Wrap, width: Fill }),
+					Samples.text(model, subtitle, |theme| theme.type.quiet),
 				],
 			),
 		)

@@ -1353,7 +1353,7 @@ Spec := [].{
 	heap_metrics : List(Str)
 	heap_metrics = ["allocations", "reallocations", "deallocations", "live_allocations", "allocated_bytes"]
 
-	## Why a staged HTTP request has no response, as `Engine.HttpFailure` has them.
+	## Why a staged HTTP request has no response, as `HttpInternal.HttpFailure` has them.
 	http_failures : List(Str)
 	http_failures = ["timeout", "offline", "name-not-found", "unreachable", "connection-lost", "unknown-issuer", "expired", "handshake-failed", "too-many-redirects", "too-large", "disk-full", "too-many-handles", "file-unreadable"]
 

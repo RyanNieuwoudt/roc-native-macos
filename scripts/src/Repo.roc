@@ -672,12 +672,15 @@ Repo := [].{
 		{ name: "Audio.band_centres_hz", fixture: "audio", reason: "The equalizer fixture labels its gain controls with the equalizer’s centre frequencies." },
 		{ name: "Audio.band_edges_hz", fixture: "audio", reason: "The signal analysis fixture labels the loudest band with its frequency bounds." },
 		{ name: "Files.asset", fixture: "stored-files", reason: "The page opens a shipped file and sends it to a job, and no other app gets it." },
+		{ name: "Files.object_url", fixture: "files", reason: "The files fixture mints a temporary URL for a given file handle and releases it." },
 		{ name: "Files.remove", fixture: "stored-files", reason: "The page removes a stored file and checks that nothing is left." },
 		{ name: "Files.remove!", fixture: "stored-files", reason: "A job removes a stored file." },
+		{ name: "Files.sha256", fixture: "files", reason: "The files fixture digests a given file on the page and checks its bytes." },
 		{ name: "Files.store!", fixture: "stored-files", reason: "A job stores a file and reports a full disk." },
 		{ name: "Files.stored", fixture: "stored-files", reason: "The page opens a stored file after a reload." },
 		{ name: "Ui.accessible_label", fixture: "builders", reason: "The account fixture checks which Unicode labels leave a field unnamed." },
 		{ name: "Ui.asset_image_s", fixture: "assets", reason: "The asset fixture varies image layout while changing formats." },
+		{ name: "Ui.box_s", fixture: "builders", reason: "The reactive-props fixture checks live Signals box styling updates." },
 		{ name: "Ui.caret_at", fixture: "builders", reason: "The phone field counts digits before the caret while grouping them." },
 		{ name: "Ui.caret_field", fixture: "builders", reason: "The phone field updates its displayed text and selection together." },
 		{ name: "Ui.control", fixture: "builders", reason: "The keyboard fixture checks that a field keeps its Control bindings while a focused button leaves them available." },
@@ -700,10 +703,14 @@ Repo := [].{
 		{ name: "Ui.encode_window_state", fixture: "windows", reason: "The windows fixture records the order of presentation changes reported by the host." },
 		{ name: "Ui.encode_window_title", fixture: "windows", reason: "The windows fixture checks the encoding of a literal title." },
 		{ name: "Ui.hover", fixture: "builders", reason: "The swatches isolate pointer entry and exit from app actions." },
+		{ name: "Ui.hstack_s", fixture: "builders", reason: "The reactive-props fixture checks live Signals horizontal stack layout updates." },
+		{ name: "Ui.image_s", fixture: "builders", reason: "The reactive-props fixture checks live Signals symbol image styling updates." },
 		{ name: "Ui.label_attr_word", fixture: "builders", reason: "The account fixture checks that a blank label clears the native name and a nonblank label keeps its spaces." },
 		{ name: "Ui.regions_text", fixture: "surface", reason: "The chart checks how its key, spoken value and bar rectangle travel together when the week changes." },
+		{ name: "Ui.table_list", fixture: "builders", reason: "The list fixtures check Signals windowed table_list sorting, filtering and selection." },
 		{ name: "Ui.table_tiles", fixture: "builders", reason: "The large tile grid checks that scrolling materialises only the visible window of rows." },
 		{ name: "Ui.toolbar_space", fixture: "menus", reason: "The menus fixture checks that two adjacent fixed spaces keep distinct positions." },
+		{ name: "Ui.vstack_s", fixture: "builders", reason: "The reactive-props fixture checks live Signals vertical stack layout updates." },
 		{ name: "Ui.with_alt", fixture: "builders", reason: "The keyboard fixture sends an Option shortcut with a button focused." },
 		{ name: "Ui.with_shift", fixture: "builders", reason: "The keyboard fixture checks that a popup button can claim a shifted letter." },
 		{ name: "Worker.explain_not_kept", fixture: "workers", reason: "The file job shows why its text was not kept. No example asks a worker again about one large input yet." },
@@ -716,8 +723,10 @@ Repo := [].{
 	]
 
 	## Modules whose public builders and services need example or fixture coverage.
+	## `SignalsUi` and `TeaUi` (along with re-exported `Look` values) share the `Ui`
+	## namespace in coverage reports and `docs/examples.adoc`.
 	coverage_modules : List(Str)
-	coverage_modules = ["Ui", "Audio", "Cmd", "Files", "Worker"]
+	coverage_modules = ["SignalsUi", "TeaUi", "Audio", "Cmd", "Files", "Worker"]
 
 	## A directory's relevant files, keyed by path relative to the app.
 	ExampleFiles : { name : Str, files : Dict(Str, List(U8)) }
@@ -894,6 +903,7 @@ Repo := [].{
 		exposed = input.modules.fold(
 			Set.empty(),
 			|all, { owner: name, text }| {
+				namespace = canonical_coverage_module(name)
 				lines = text.split_on("\n")
 				start = lines.find_first_index(|line| line == "${name} := [].{") ?? lines.len()
 				members = lines.drop_first(start + 1)
@@ -902,7 +912,7 @@ Repo := [].{
 				block.fold(
 					all,
 					|features, line| match Facade.member(line) {
-						Ok(Value(value)) => features.insert("${name}.${value}")
+						Ok(Value(value)) => features.insert("${namespace}.${value}")
 						_ => features
 					},
 				)
@@ -1244,7 +1254,9 @@ expect Repo.paint("PASS", Bool.True) == "\u(001b)[32mPASS\u(001b)[0m"
 expect Repo.paint("failed", Bool.True) == "\u(001b)[31mfailed\u(001b)[0m"
 expect Repo.paint("SKIP", Bool.True) == "\u(001b)[33mSKIP\u(001b)[0m"
 
-expect Repo.fmt_skip("platform/Ui.roc") == Err(Checked)
+expect Repo.fmt_skip("platform/SignalsUi.roc") == Err(Checked)
+expect Repo.fmt_skip("platform/TeaUi.roc") == Err(Checked)
+expect Repo.fmt_skip("platform/Look.roc") == Err(Checked)
 expect Repo.fmt_skip("examples/todos/src/main.roc") == Err(Checked)
 
 expect (Repo.millis(12), Repo.millis(1204), Repo.millis(10000), Repo.millis(1002003)) == ("12ms", "1_204ms", "10_000ms", "1_002_003ms")
@@ -1260,7 +1272,7 @@ expect Repo.app_binary("assets") == "assets-fixture" and Repo.app_binary("audio"
 ## A platform header can contain comments, blank lines, and trailing commas.
 ## Local paths are omitted, and comment markers in a URL are retained.
 expect {
-	source = "# packages { fake: \"https://fake.test/pkg\" }\r\nplatform \"\"\r\nrequires { [Store : st] for main : Engine.Program(st) }\r\nexposes [Ui]\r\npackages {\r\n\t# comment }\r\n\tlocal: \"../code/main.roc\",\r\n\r\n\ttime: \"https://example.test/time#release\", # comment\r\n\tengine: \"https://example.test/engine\",\r\n}\r\n"
+	source = "# packages { fake: \"https://fake.test/pkg\" }\r\nplatform \"\"\r\nrequires { [State : st] for grants : Grants.Config, main : Program.Program(State) }\r\nexposes [SignalsUi, TeaUi]\r\npackages {\r\n\t# comment }\r\n\tlocal: \"../code/main.roc\",\r\n\r\n\ttime: \"https://example.test/time#release\", # comment\r\n\tengine: \"https://example.test/engine\",\r\n}\r\n"
 	Repo.parse_package_pins(source) == Ok([
 		Repo.PackagePin.{ name: "time", url: "https://example.test/time#release" },
 		Repo.PackagePin.{ name: "engine", url: "https://example.test/engine" },
@@ -1299,9 +1311,9 @@ example_package_url = "https://github.com/example/roc-time/releases/download/0.6
 
 example_package_inputs : { main_root : Str, deps : Str, test_root : Str, apps : List({ path : Str, source : Str }), licenses : Str, sbom : Str, docs : Str }
 example_package_inputs = {
-	main_root: "platform \"\" requires {} exposes [Ui] packages { time: \"${example_package_url}\" } provides {}",
+	main_root: "platform \"\" requires {} exposes [SignalsUi, TeaUi] packages { time: \"${example_package_url}\" } provides {}",
 	deps: "platform/main.roc (/work/platform/main.roc) [platform]\n└── ${example_package_url}",
-	test_root: "package [Ui] { time: \"${example_package_url}\" }",
+	test_root: "package [SignalsUi, TeaUi] { time: \"${example_package_url}\" }",
 	apps: [{ path: "tests/apps/packages/src/main.roc", source: "app [main] { pf: platform \"../platform/main.roc\", date: \"${example_package_url}\" }" }],
 	licenses: "- [roc-time](${example_package_url})",
 	sbom: "{\"components\":[{\"name\":\"roc-time\",\"download\":\"${example_package_url}\"}],\"profile\":\"example\"}",
@@ -1332,7 +1344,7 @@ expect {
 	inputs = {
 		main_root: "packages ${header}",
 		deps: "├── ${old}\n└── ${new}",
-		test_root: "package [Ui] ${header}",
+		test_root: "package [SignalsUi, TeaUi] ${header}",
 		apps: [{ path: "examples/date/src/main.roc", source: "app [main] { date: \"${old}\" }" }],
 		licenses: "- [roc-time 0.6.1](${old})\n- [roc-time 0.7.0](${new})",
 		sbom: "{\"components\":[{\"download\":\"${old}\"},{\"download\":\"${new}\"}]}",
@@ -1366,7 +1378,7 @@ expect {
 ## The manual is an exact table of pins, and the pure test root must name them.
 expect {
 	docs = example_package_inputs.docs.replace_each("|===\n// end::package-pins[]", "| extra | https://example.test/new\n|===\n// end::package-pins[]")
-	problems = Repo.package_pin_problems({ ..example_package_inputs, docs, test_root: "package [Ui] {}" })
+	problems = Repo.package_pin_problems({ ..example_package_inputs, docs, test_root: "package [SignalsUi, TeaUi] {}" })
 	problems.contains("docs/develop.adoc has a package row that differs from platform/main.roc: | extra | https://example.test/new.")
 		and problems.contains("platform/test.roc is missing time at ${example_package_url}.")
 }
@@ -1566,6 +1578,11 @@ documented_first_definition = |text| {
 	Bool.True
 }
 
+## Map peer UI frontends and shared `Look` helpers into the `Ui` coverage namespace.
+canonical_coverage_module : Str -> Str
+canonical_coverage_module = |name|
+	if (["SignalsUi", "TeaUi", "Look"].contains(name)) "Ui" else name
+
 ## Collect public names used by each app, reading each source file once.
 uses_by_app : List(Repo.CoverageSource), Set(Str) -> Dict(Str, Set(Str))
 uses_by_app = |sources, exposed| {
@@ -1581,16 +1598,17 @@ uses_by_app = |sources, exposed| {
 				match words {
 					["import", path, .. as rest] => {
 						match path.split_on(".") {
-							["pf", module_name] if Repo.coverage_modules.contains(module_name) => {
+							["pf", module_name] if Repo.coverage_modules.contains(module_name) or module_name == "Look" => {
+								namespace = canonical_coverage_module(module_name)
 								(alias, trailing) = match rest {
 									["as", renamed, .. as remaining] => (renamed, remaining)
 									_ => (module_name, rest)
 								}
-								$aliases = $aliases.insert(alias, module_name)
+								$aliases = $aliases.insert(alias, namespace)
 								match trailing {
 									["exposing", .. as names] => {
 										for name in names {
-											$bare = $bare.insert(name, "${module_name}.${name}")
+											$bare = $bare.insert(name, "${namespace}.${name}")
 										}
 									}
 									_ => {}
@@ -1724,7 +1742,7 @@ complete_example = {
 		.insert("README.md", "# Complete\n\nCount the days.\n\n[Manual](../../docs/examples.adoc)\n".to_utf8())
 		.insert("macos.json", "{\"name\":\"Complete\",\"id\":\"dev.roc.complete\",\"version\":\"1.2.0-rc.1\",\"category\":\"public.app-category.utilities\",\"copyright\":\"© 2026\"}".to_utf8())
 		.insert("assets/icon.png", black_png)
-		.insert("src/main.roc", "app [main] {}\n\nimport pf.Ui\n# This is a file note.\n## What the app does.\nmain = 1\n".to_utf8())
+		.insert("src/main.roc", "app [main] {}\n\nimport pf.TeaUi as Ui\n# This is a file note.\n## What the app does.\nmain = 1\n".to_utf8())
 		.insert("logic/main.roc", "package [Logic] {}\n".to_utf8())
 		.insert("tests/star/correctness.roc", [])
 		.insert("tests/specs/demo.scm", "(demo \"demo\" (steps (window)))".to_utf8())
@@ -1804,19 +1822,22 @@ expect {
 		and Repo.example_gate_problems("complete", [], ["complete"]) == ["Remove complete from Repo.examples_below_bar because it meets the example bar."]
 }
 
-## A tiny platform exposes two values and keeps other lowercase definitions private.
+## A tiny platform exposes peer UI modules and keeps other lowercase definitions private.
 coverage_examples : Repo.CoverageInput
 coverage_examples = {
-	modules: [{ owner: "Ui", text: "Ui := [].{\n\tbox : Str -> Str\n\tbox = |s| s\n\ttext = |s| s\n}\n\nprivate = 1\n" }],
-	examples: [{ owner: "demo", text: "import pf.Ui as Native\nthing = Native.box(\"content\")\n# Native.text(\"comment\")\nword = \"Native.text in a literal\"\n" }],
-	fixtures: [{ owner: "builder", text: "import pf.Ui exposing [text]\nthing = text(\"body\")\n" }],
+	modules: [
+		{ owner: "SignalsUi", text: "SignalsUi := [].{\n\tbox : Str -> Str\n\tbox = |s| s\n\ttext = |s| s\n\tencode_scheme = |s| s\n}\n\nprivate = 1\n" },
+		{ owner: "TeaUi", text: "TeaUi := [].{\n\tbox : Str -> Str\n\tbox = |s| s\n\ttext = |s| s\n\tencode_scheme = |s| s\n}\n" },
+	],
+	examples: [{ owner: "demo", text: "import pf.TeaUi as Native\nimport pf.Look\nthing = Native.box(\"content\")\nscheme = Look.encode_scheme(\"dark\")\n# Native.text(\"comment\")\nword = \"Native.text in a literal\"\n" }],
+	fixtures: [{ owner: "builder", text: "import pf.SignalsUi exposing [text]\nthing = text(\"body\")\n" }],
 	fixture_only: [{ name: "Ui.text", fixture: "builder", reason: "Tests a text control in isolation." }],
 }
 
-## A qualified alias counts and a fixture can use a feature through exposing.
+## A qualified alias counts, `pf.Look` maps into `Ui`, and a fixture can use a feature through exposing.
 expect {
 	report = Repo.coverage(coverage_examples)
-	report.problems == [] and report.uses.get("demo") == Ok(["Ui.box"])
+	report.problems == [] and report.uses.get("demo") == Ok(["Ui.box", "Ui.encode_scheme"])
 }
 
 ## Public values in comments and quoted prose do not satisfy coverage.
@@ -1825,15 +1846,15 @@ expect Repo.coverage_problems({ ..coverage_examples, fixture_only: [] }) == ["Us
 ## The scan follows qualified uses in interpolation and receiver notation.
 expect {
 	dollar = "$"
-	text = "import pf.Ui\nview = \"${dollar}{Ui.text(\"words\").method()}\"\n"
+	text = "import pf.SignalsUi as Ui\nview = \"${dollar}{Ui.text(\"words\").method()}\"\n"
 	report = Repo.coverage({ ..coverage_examples, examples: coverage_examples.examples.append({ owner: "demo", text }) })
 	report.problems == ["Remove the stale fixture-only entry for Ui.text."]
-		and report.uses.get("demo") == Ok(["Ui.box", "Ui.text"])
+		and report.uses.get("demo") == Ok(["Ui.box", "Ui.encode_scheme", "Ui.text"])
 }
 
 ## A repeated ledger entry and a fixture that only imports the value both fail.
 expect {
-	fixtures = [{ owner: "builder", text: "import pf.Ui exposing [text]\n" }]
+	fixtures = [{ owner: "builder", text: "import pf.SignalsUi exposing [text]\n" }]
 	entries = coverage_examples.fixture_only.concat(coverage_examples.fixture_only)
 	problems = Repo.coverage_problems({ ..coverage_examples, fixtures, fixture_only: entries })
 	problems == [
@@ -1881,7 +1902,7 @@ expect {
 
 ## Record field labels do not use an exposed platform name.
 expect {
-	text = "import pf.Ui exposing [text]\nconfig = { text : 1 }\n"
+	text = "import pf.TeaUi exposing [text]\nconfig = { text : 1 }\n"
 	report = Repo.coverage({ ..coverage_examples, examples: coverage_examples.examples.append({ owner: "demo", text }) })
-	report.problems == [] and report.uses.get("demo") == Ok(["Ui.box"])
+	report.problems == [] and report.uses.get("demo") == Ok(["Ui.box", "Ui.encode_scheme"])
 }

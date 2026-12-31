@@ -354,7 +354,7 @@ package final class Observe: Sendable {
         }
     }
 
-    package func workerPool() -> WorkerSchedule.Record? {
+    package func workerPool() -> ((_ action: String, _ args: [Int64]) -> Void)? {
         guard detail != .summary else { return nil }
         let instance = "pool-\(nextID())"
         return { [self] action, args in step("worker_pool", instance, action, args) }

@@ -16,11 +16,11 @@ import Checks
 import Signatures
 import pf.App
 import pf.Clipboard
-import pf.Engine exposing [Elem, File, Signal]
-import pf.Files
+import pf.Files exposing [File, Received]
 import pf.Format
 import pf.Grants
-import pf.Ui
+import pf.Tea exposing [Cmd, Sub, View]
+import pf.TeaUi as Ui
 import pf.Worker
 import pf.Workspace
 
@@ -42,8 +42,11 @@ grants = Grants.use([
 ## The app registers all of its jobs below.
 expect Grants.check(grants) == Ok({})
 
-main : Engine.Program(_)
-main = Engine.program_store({}, |boot| store.with_initial(cells.now, { ..beginning, page: boot.seed.to_u64_wrap() }).sending(senders()), |boot| view(boot.region)).with_workers([
+main : Tea.Program(Model, Msg)
+main = Tea.program_boot(
+	{},
+	{ init, update, view, subscriptions },
+).with_workers([
 	Checks.check.registration(),
 	Checks.compare.registration(),
 	Checks.look.registration(),
@@ -69,7 +72,7 @@ nothing_in_sight = { totals: Verdict.nothing, list: { question: { round: 0, only
 
 ## The rows that the list wants of a round. `change` goes up when a job has changed the
 ## results.
-Wanted : { round : U64, only_problems : Bool, window : Engine.Window, change : U64 }
+Wanted : { round : U64, only_problems : Bool, window : Ui.Window, change : U64 }
 
 ## One job looks at a time. Its answer starts the next if something else is wanted by then,
 ## so results that change quickly never stop a look before it can answer.
@@ -78,14 +81,8 @@ Sight : { wanted : Wanted, asked : Wanted, answered : Wanted }
 first_look : Wanted
 first_look = { round: 0, only_problems: Bool.False, window: { start: 0, count: 16 }, change: 0 }
 
-want : (Wanted -> Wanted) -> Engine.Write(_)
-want = |change| cells.sight.update(|sight| go_on({ ..sight, wanted: change(sight.wanted) }))
-
 go_on : Sight -> Sight
 go_on = |sight| if (sight.asked == sight.answered) { ..sight, asked: sight.wanted } else sight
-
-has_changed : Engine.Write(_)
-has_changed = want(|wanted| { ..wanted, change: wanted.change + 1 })
 
 # tag::four-at-once[]
 ## What is still to check. Four jobs run at once, so that a small file seldom waits behind a
@@ -107,9 +104,6 @@ start = |{ waiting, next, jobs }| jobs.fold(
 	},
 )
 
-check_also : List(Checks.Source) -> Engine.Write(_)
-check_also = |sources| cells.checking.update(|held| start({ ..held, waiting: held.waiting.concat(sources) }))
-
 # end::four-at-once[]
 
 ## A digest to copy, and the name of its file.
@@ -124,92 +118,380 @@ Signed : { waiting : U64, found : List(Signatures.Signed) }
 no_signatures : Signed
 no_signatures = { waiting: 0, found: [] }
 
-store = Engine.store(
-	Checksum,
-	{
-		now: Engine.cell(beginning),
-		page: Engine.cell(nothing_in_sight),
-		sight: Engine.cell({ wanted: first_look, asked: first_look, answered: first_look }),
-		input: Engine.cell(Typed("")),
-		judged: Engine.cell(0.U64),
-		checking: Engine.cell(nothing_to_check),
-		read: Engine.cell(Bytes.nothing),
-		folder: Engine.cell(NoFolder),
-		refused: Engine.cell(0.U64),
-		picking: Engine.outbox_cell({}),
-		choosing: Engine.outbox_cell({}),
-		panel_open: Engine.cell(Bool.False),
-		reporting: Engine.outbox_cell({}),
-		signing: Engine.outbox_cell({}),
-		signatures: Engine.cell(no_signatures),
-		saving: Engine.outbox_cell({}),
-		finding: Engine.outbox_cell({}),
-		showing: Engine.outbox_cell({}),
-		previewing: Engine.cell(NotPreviewing),
-		copying: Engine.outbox_cell({}),
-		focus: Engine.outbox_cell({}),
-		message: Engine.cell(""),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-## Handlers and views share these cells.
-## Give every cell its type here. An empty list, outbox or tag leaves the
-## type open, and Roc then builds the whole store again at each reference
-## to `cells` instead of once at compile time.
-cells : {
-	now : Engine.Cell(_, Now),
+Model : {
+	region : Format.Region,
+	now : Now,
 
 	## The totals and the rows near those in sight, from one answer.
-	page : Engine.Cell(_, Checks.Page),
+	page : Checks.Page,
 
-	sight : Engine.Cell(_, Sight),
-	input : Engine.Cell(_, Input),
+	sight : Sight,
+	input : Input,
 
 	## The last `list` of `now` that every row was judged by. If its job fails, the rows
 	## stay a mixture, and this number stays behind.
-	judged : Engine.Cell(_, U64),
+	judged : U64,
 
-	checking : Engine.Cell(_, Checking),
-	read : Engine.Cell(_, Bytes.So),
-	folder : Engine.Cell(_, [NoFolder, In(Files.Folder)]),
-	refused : Engine.Cell(_, U64),
-	picking : Engine.OutboxCell(_, {}),
-	choosing : Engine.OutboxCell(_, {}),
-	panel_open : Engine.Cell(_, Bool),
-	reporting : Engine.OutboxCell(_, {}),
-	signing : Engine.OutboxCell(_, List(File)),
-	signatures : Engine.Cell(_, Signed),
-	saving : Engine.OutboxCell(_, File),
-	finding : Engine.OutboxCell(_, Lookup),
-	showing : Engine.OutboxCell(_, File),
-
-	## The file in Quick Look. The panel is open for as long as this holds one.
-	previewing : Engine.Cell(_, [NotPreviewing, Previewing(File)]),
-
-	copying : Engine.OutboxCell(_, Copy),
-	focus : Engine.OutboxCell(_, Engine.Command),
-	message : Engine.Cell(_, Str),
+	checking : Checking,
+	read : Bytes.So,
+	folder : [NoFolder, In(Files.Folder)],
+	refused : U64,
+	panel_open : Bool,
+	signatures : Signed,
+	next_sign : U64,
+	active_signs : List(U64),
+	previewing : [NotPreviewing, Previewing(File)],
+	preview_serial : U64,
+	message : Str,
 }
-cells = store.cells()
+
+Msg : [
+	AppEvent(Try(App.Event, [Refused])),
+	PickFiles,
+	PickedFiles(Try(Files.PickFilesResult, Files.PickFilesError)),
+	PickFolder,
+	PickedFolder(Try(Files.PickFolderResult, Files.PickFolderError)),
+	Receive(Received),
+	TypeDigest(Str),
+	SetOnlyProblems(Bool),
+	WindowChanged(Ui.Window),
+	Clear,
+	FocusExpected,
+	SaveReport,
+	ReportBuilt(U64, Try(File, Worker.Error([NotBuilt]))),
+	ReportSaved(Try(Files.SaveResult, Files.SaveError)),
+	AskSignatures(Received),
+	SignaturesChecked(U64, U64, Try(List(Signatures.Signed), Worker.Error({}))),
+	CopyDigest(Copy),
+	CopiedDigest(Str, Try({}, Clipboard.CopyError)),
+	OpenRow(Lookup),
+	FoundRow(U64, Lookup, Try(File, Worker.Error(Files.OpenError))),
+	ShownInFinder(Str, Try({ missing : U64 }, [NotGranted, NoFiles, TooManyFiles, FileGone, NotSaved, Refused])),
+	QuickLookEnded(U64, Str, Try([Closed], Files.QuickLookError)),
+	CheckProgress(U64, U64, Tea.ProgressInfo),
+	Checked(U64, Results.Run, Job, Try(List(Str), Worker.Error(Checks.Failure))),
+	Compared(U64, Try(Checks.ListProblem, Worker.Error(Checks.Failure))),
+	Looked(Wanted, Try(Checks.Page, Worker.Error(Checks.Failure))),
+]
+
+init : App.Boot -> (Model, Cmd(Msg))
+init = |boot| (
+	{
+		region: boot.region,
+		now: { ..beginning, page: boot.seed.to_u64_wrap() },
+		page: nothing_in_sight,
+		sight: { wanted: first_look, asked: first_look, answered: first_look },
+		input: Typed(""),
+		judged: 0,
+		checking: nothing_to_check,
+		read: Bytes.nothing,
+		folder: NoFolder,
+		refused: 0,
+		panel_open: Bool.False,
+		signatures: no_signatures,
+		next_sign: 1,
+		active_signs: [],
+		previewing: NotPreviewing,
+		preview_serial: 0,
+		message: "",
+	},
+	Tea.none(),
+)
+
+subscriptions : Model -> Sub(Msg)
+subscriptions = |_| Tea.sub("app-events", App.events(), |event| AppEvent(event))
 
 run_of : Now -> Results.Run
 run_of = |{ page, round, .. }| { page, round }
 
+check_key : U64 -> Str
+check_key = |place| "check-${place.to_str()}"
+
+sign_key : U64 -> Str
+sign_key = |id| "sign-${id.to_str()}"
+
+is_checking_now : Model -> Bool
+is_checking_now = |model| model.checking.jobs.any(|job| job != Free) or model.sight.wanted.change != model.sight.answered.change
+
+status_of : Model -> Status
+status_of = |model| {
+	totals: model.page.totals,
+	input: model.input,
+	is_checking: is_checking_now(model),
+	is_judged: model.now.expected == Unasked or model.now.list == model.judged,
+}
+
+want : Model, (Wanted -> Wanted) -> Model
+want = |model, change| {
+	sight = model.sight
+	{ ..model, sight: go_on({ ..sight, wanted: change(sight.wanted) }) }
+}
+
+has_changed : Model -> Model
+has_changed = |model| want(model, |wanted| { ..wanted, change: wanted.change + 1 })
+
+check_also : Model, List(Checks.Source) -> Model
+check_also = |model, sources| {
+	held = model.checking
+	{ ..model, checking: start({ ..held, waiting: held.waiting.concat(sources) }) }
+}
+
+update : Model, Msg -> (Model, Cmd(Msg))
+update = |model, msg| {
+	(next, extra) = step(model, msg)
+	(next, Tea.batch(reconcile(model, next).concat(extra)))
+}
+
+step : Model, Msg -> (Model, List(Cmd(Msg)))
+step = |model, msg| match msg {
+	# tag::receive-files[]
+	# Files that a person opens with the app come here too, also those that start it.
+	AppEvent(Ok(FilesOpened(received))) => (receive(model, received), [])
+	AppEvent(_) => (model, [])
+	# end::receive-files[]
+	# tag::pick-files[]
+	# The answer comes whatever the window shows by then. After Cancel everything is as it was.
+	PickFiles =>
+		if model.panel_open {
+			(model, [])
+		} else {
+			({ ..model, panel_open: Bool.True }, [Tea.send(Files.pick_files({ selection: MultipleFiles }), |answer| PickedFiles(answer))])
+		}
+	PickedFiles(answer) => {
+		closed = { ..model, panel_open: Bool.False }
+		match answer {
+			Ok(PickedFiles(received)) => (receive(closed, received), [])
+			Ok(Canceled) => (closed, [])
+			Err(_) => ({ ..closed, message: "The panel could not open. Drop the files on the window instead." }, [])
+		}
+	}
+	# end::pick-files[]
+	# tag::pick-folder[]
+	PickFolder =>
+		if model.panel_open {
+			(model, [])
+		} else {
+			({ ..model, panel_open: Bool.True }, [Tea.send(Files.pick_folder(), |answer| PickedFolder(answer))])
+		}
+	PickedFolder(answer) => {
+		closed = { ..model, panel_open: Bool.False }
+		match answer {
+			Ok(PickedFolder(folder)) => (take_folder(closed, folder, { list: NoList, more: [], refused: 0 }), [])
+			Ok(Canceled) => (closed, [])
+			Err(_) => ({ ..closed, message: "The folder could not be opened. Choose it again." }, [])
+		}
+	}
+	# end::pick-folder[]
+	Receive(received) => (receive(model, received), [])
+	TypeDigest(text) => (type_digest(model, text), [])
+	SetOnlyProblems(is_on) => (want(model, |wanted| { ..wanted, only_problems: is_on }), [])
+	WindowChanged(window) => (want(model, |wanted| { ..wanted, window }), [])
+	Clear => {
+		cleared = new_round(model, { expected: Ask(Nothing), folder: NoFolder, refused: 0 })
+		({ ..cleared, input: Typed("") }, [])
+	}
+	FocusExpected => (model, [Tea.select_text("expected")])
+	SaveReport => request_report(model)
+	ReportBuilt(round, result) =>
+		if round != model.now.round {
+			(model, [])
+		} else {
+			match result {
+				# tag::save-report[]
+				Ok(file) => ({ ..model, message: "" }, [Tea.send(Files.save_file(file, { suggested_name: file.name() }), |answer| ReportSaved(answer))])
+				# end::save-report[]
+				Err(_) => ({ ..model, message: "Could not prepare the report. Free some space on the disk and try again." }, [])
+			}
+		}
+	ReportSaved(answer) => (report_saved(model, answer), [])
+	# Each choice of files has a job, and its answers come when it ends. Clear
+	# changes `round`, which stops every job and the program that it runs.
+	# tag::stop-signatures[]
+	AskSignatures(received) => ask_signatures(model, received)
+	SignaturesChecked(round, id, answer) =>
+		if round != model.now.round {
+			(model, [])
+		} else {
+			active_signs = model.active_signs.drop_if(|other| other == id)
+			held = model.signatures
+			match answer {
+				Ok(found) => ({ ..model, active_signs, signatures: { waiting: held.waiting - 1, found: held.found.concat(found) } }, [])
+				Err(_) => (
+					{
+						..model,
+						active_signs,
+						signatures: { ..held, waiting: held.waiting - 1 },
+						message: "Could not check the signatures. Choose fewer files at once.",
+					},
+					[],
+				)
+			}
+		}
+	# end::stop-signatures[]
+	# tag::copy-digest[]
+	CopyDigest({ name, digest }) => (model, [Tea.send(Clipboard.copy_text(digest), |answer| CopiedDigest(name, answer))])
+	CopiedDigest(name, answer) => match answer {
+		Ok({}) => ({ ..model, message: "Copied the SHA-256 of ${name}." }, [])
+		Err(_) => ({ ..model, message: "The SHA-256 of ${name} could not be copied. Try again." }, [])
+	}
+	# end::copy-digest[]
+	# tag::show-in-finder[]
+	# The page has no file for a row of a folder, so a job opens it once more.
+	OpenRow(lookup) => match model.folder {
+		In(folder) => (model, [Tea.latest("find", Checks.find.ask({ folder, path: lookup.path }), |answer| FoundRow(model.now.round, lookup, answer))])
+		NoFolder => (model, [])
+	}
+	FoundRow(round, { path, in_app }, answer) =>
+		if round != model.now.round {
+			(model, [])
+		} else {
+			match (answer, in_app) {
+				(Ok(file), Finder) => {
+					name = file.name()
+					(model, [Tea.send(Workspace.show_in_finder([file]), |shown| ShownInFinder(name, shown))])
+				}
+				# tag::quick-look[]
+				# The request is open while the panel is. Another file takes the place of the first, and the panel stays.
+				(Ok(file), QuickLook) => {
+					serial = model.preview_serial + 1
+					name = file.name()
+					({ ..model, previewing: Previewing(file), preview_serial: serial }, [Tea.latest("quick-look", Files.quick_look(file), |ended| QuickLookEnded(serial, name, ended))])
+				}
+				# end::quick-look[]
+				(Err(_), _) => ({ ..model, message: "${path} is no longer there, or can’t be opened." }, [])
+			}
+		}
+	ShownInFinder(name, answer) => (if (answer.is_ok()) model else { ..model, message: "${name} could not be shown in Finder." }, [])
+	QuickLookEnded(serial, name, answer) =>
+		if serial != model.preview_serial {
+			(model, [])
+		} else {
+			closed = { ..model, previewing: NotPreviewing }
+			match answer {
+				Err(_) => ({ ..closed, message: "${name} could not be shown in Quick Look." }, [])
+				Ok(Closed) => (closed, [])
+			}
+		}
+	# end::show-in-finder[]
+	CheckProgress(place, number, { done, total }) =>
+		match model.checking.jobs.get(place) {
+			Ok(Taken({ number: active, .. })) if active == number => (has_changed({ ..model, read: Bytes.heard(model.read, place, { done, total }) }), [])
+			_ => (model, [])
+		}
+	Checked(place, run, job, answer) =>
+		if run.round != model.now.round or model.checking.jobs.get(place) != Ok(job) {
+			(model, [])
+		} else {
+			(checked(model, place, job, answer), [])
+		}
+	Compared(list, answer) =>
+		if list != model.now.list {
+			(model, [])
+		} else {
+			(compared(model, list, answer), [])
+		}
+	# tag::look-for-rows[]
+	Looked(asked, answer) => {
+		next = want_answered(model, asked)
+		applied = match answer {
+			Ok(page) => if (asked.round == next.now.round) { ..next, page } else next
+			Err(_) => { ..next, message: "The results could not be read, so the rows may be old. Press Clear and try again." }
+		}
+		(applied, [])
+	}
+	# end::look-for-rows[]
+}
+
+want_answered : Model, Wanted -> Model
+want_answered = |model, asked| {
+	sight = model.sight
+	{ ..model, sight: go_on({ ..sight, answered: asked }) }
+}
+
+reconcile : Model, Model -> List(Cmd(Msg))
+reconcile = |old, new| {
+	var $cmds = []
+	# tag::check-place[]
+	# Four worker slots. Clear empties every place, which stops its job.
+	run = run_of(new.now)
+	for place in [0.U64, 1.U64, 2.U64, 3.U64] {
+		old_job = old.checking.jobs.get(place) ?? Free
+		new_job = new.checking.jobs.get(place) ?? Free
+		if old_job != new_job or (old.now.round != new.now.round and new_job != Free) {
+			match new_job {
+				Free => {
+					$cmds = $cmds.append(Tea.cancel(check_key(place)))
+				}
+				Taken({ number, source }) => {
+					$cmds = $cmds.append(
+						Tea.latest_with_progress(
+							check_key(place),
+							Checks.check.ask({ run, source }),
+							{
+								every_ms: 100,
+								on_progress: |info| CheckProgress(place, number, info),
+								on_result: |answer| Checked(place, run, new_job, answer),
+							},
+						),
+					)
+				}
+			}
+		}
+	}
+	# end::check-place[]
+	# A list can take long to read, so the job stops when another takes its place.
+	if new.now.expected != old.now.expected or new.now.list != old.now.list or new.now.round != old.now.round {
+		match new.now.expected {
+			Unasked => {
+				$cmds = $cmds.append(Tea.cancel("compare"))
+			}
+			Ask(expected) => {
+				list = new.now.list
+				$cmds = $cmds.append(Tea.latest("compare", Checks.compare.ask({ run, number: list, expected }), |answer| Compared(list, answer)))
+			}
+		}
+	}
+	# One look runs at a time; when it answers, `go_on` advances `asked` if more is wanted.
+	if new.sight.asked != old.sight.asked and new.sight.asked.change != 0 {
+		asked = new.sight.asked
+		$cmds = $cmds.append(
+			Tea.send(
+				Checks.look.ask({
+					run: { page: new.now.page, round: asked.round },
+					question: { round: asked.round, only_problems: asked.only_problems },
+					window: asked.window,
+				}),
+				|answer| Looked(asked, answer),
+			),
+		)
+	}
+	# When a folder starts a new round, stop any in-flight report, find, quick-look and signature jobs.
+	if new.now.round != old.now.round {
+		$cmds = $cmds
+			.append(Tea.cancel("report"))
+			.append(Tea.cancel("find"))
+			.append(Tea.cancel("quick-look"))
+			.concat(old.active_signs.map(|id| Tea.cancel(sign_key(id))))
+	}
+	$cmds
+}
+
 ## The native text field stays mounted while values and outcomes change.
-view : Format.Region -> Elem(Engine.StoreRoot(_))
-view = |region| {
-	input = cells.input.signal()
-	totals = cells.page.signal().map(|{ totals: held, .. }| held)
-	now = cells.now.signal()
-	is_checking = is_checking_now()
-	is_judged = now.map2(cells.judged.signal(), |{ list, expected, .. }, judged| expected == Unasked or list == judged)
-	only_problems = cells.sight.signal().map(|{ wanted, .. }| wanted.only_problems)
-	status = { totals, input, is_checking, is_judged }.Signal
-	compared_with = { now, input }.Signal
+view : Model -> View(Msg)
+view = |model| {
+	region = model.region
+	totals = model.page.totals
+	is_checking = is_checking_now(model)
+	only_problems = model.sight.wanted.only_problems
+	status = status_of(model)
+	field_value = match model.input {
+		Typed(text) => text
+		_ => ""
+	}
+	signature_status = if (model.signatures.waiting > 0) "Checking signatures…" else Signature.summary(model.signatures.found.map(|one| one.answer))
 	Ui.form(
 		{
-			on_submit: Engine.handle_by(status, |given, _| request_report(given)),
+			on_submit: Handled(SaveReport),
 			spacing: 12,
 			align: Fill,
 			padding: All(16),
@@ -222,37 +504,36 @@ view = |region| {
 					file: [
 						Ui.menu_action({
 							title: "Open…",
-							on_run: Engine.handle(|_| pick(cells.picking.post({}))),
+							on_run: PickFiles,
 							key: Key(Ui.command_key("o")),
 							# A second press asks for no second panel.
-							enabled: cells.panel_open.signal().map(|is_open| !is_open),
+							enabled: !model.panel_open,
 						}),
 						Ui.menu_action({
 							title: "Open Folder…",
-							on_run: Engine.handle(|_| pick(cells.choosing.post({}))),
+							on_run: PickFolder,
 							key: Key(Ui.command_key("o").with_shift()),
-							enabled: cells.panel_open.signal().map(|is_open| !is_open),
+							enabled: !model.panel_open,
 						}),
 					],
 				},
 				[],
 			),
 			# end::open-command[]
-			# tag::receive-files[]
 			Ui.hstack(
 				{ align: Center, spacing: 10 },
 				[
 					Ui.image("checkmark.seal.fill", { style: Title1, color: Accent }),
 					Ui.text("Checksum", { style: Title1, weight: Semibold }),
 					Ui.spacer(),
-					Ui.file_button("Check Signature…", { on_files: Engine.handle(ask_signatures), selection: MultipleFiles, icon: Symbol("signature") }),
-					Ui.button("Choose Folder…", { on_press: Engine.handle(|_| pick(cells.choosing.post({}))), icon: Symbol("folder.badge.plus") }),
+					Ui.file_button("Check Signature…", { on_files: |received| AskSignatures(received), selection: MultipleFiles, icon: Symbol("signature") }),
+					Ui.button("Choose Folder…", { on_press: PickFolder, icon: Symbol("folder.badge.plus") }),
 					# Any file can have a digest, so this one has no `filters`.
-					Ui.file_button("Choose Files…", { on_files: Engine.handle_by(compared_with, receive), selection: MultipleFiles, icon: Symbol("doc.badge.plus") }),
+					Ui.file_button("Choose Files…", { on_files: |received| Receive(received), selection: MultipleFiles, icon: Symbol("doc.badge.plus") }),
 				],
 			),
 			Ui.drop_zone(
-				{ on_drop: Engine.handle_by(compared_with, receive), folders: Take, padding: All(14), width: Fill },
+				{ on_drop: |received| Receive(received), folders: Take, padding: All(14), width: Fill },
 				Ui.vstack(
 					{ align: Center, spacing: 4 },
 					[
@@ -263,145 +544,76 @@ view = |region| {
 			),
 			# Command-V takes files that were copied in Finder, also while Expected has the
 			# focus. A copied digest still goes into the field.
-			Ui.paste_files({ on_files: Engine.handle_by(compared_with, receive), folders: Take }),
-			# Files that a person opens with the app come here too, also those that start it.
-			Engine.watch(
-				Engine.const({}),
-				|_| [App.events()],
-				Engine.react_by(
-					compared_with,
-					|given, _, asked| match asked {
-						Ok(FilesOpened(received)) => receive(given, received)
-						_ => []
-					},
-				),
-			),
-			# end::receive-files[]
+			Ui.paste_files({ on_files: |received| Receive(received), folders: Take }),
 			Ui.hstack(
 				{ align: Center, spacing: 12 },
 				[
 					Ui.text("Expected", { weight: Medium }),
 					Ui.text_field(
-						input.map(
-							|value| match value {
-								Typed(text) => text
-								_ => ""
-							},
-						),
-						{ label: "Expected SHA-256", placeholder: "Expected SHA-256", focus_name: Named("expected"), width: Fill, on_input: Engine.handle(|text| type_digest(text)) },
+						field_value,
+						{ label: "Expected SHA-256", placeholder: "Expected SHA-256", focus_name: Named("expected"), width: Fill, on_input: |text| TypeDigest(text) },
 					),
 				],
 			),
-			notice(input.map(note)),
-			notice(cells.refused.signal().map(|count| refusal(count, region))),
-			notice(totals.map(|{ left_out, .. }| omission(left_out, region))),
-			Ui.checkbox("Only problems", { checked: only_problems, on_change: Engine.handle(|is_on| [want(|wanted| { ..wanted, only_problems: is_on })]) }),
-			Engine.when(
-				cells.page.signal().map(|{ list, .. }| list.rows.is_empty()),
-				|| Ui.box(
+			notice(note(model.input)),
+			notice(refusal(model.refused, region)),
+			notice(omission(totals.left_out, region)),
+			Ui.checkbox("Only problems", { checked: only_problems, on_change: |is_on| SetOnlyProblems(is_on) }),
+			if model.page.list.rows.is_empty() {
+				Ui.box(
 					{ width: Fill, height: Fill, fill: TextBackground, border: Line({ width: 1, color: Separator }) },
 					# The scroll view gives way to a message below it, so the window keeps its size.
-					Ui.scroll({ opening_height: 270, padding: All(14) }, Ui.text(status.map2(only_problems, no_rows), { color: SecondaryLabel })),
-				),
-				|| results(region),
-			),
+					Ui.scroll({ opening_height: 270, padding: All(14) }, Ui.text(no_rows(status, only_problems), { color: SecondaryLabel })),
+				)
+			} else {
+				results(model, is_checking)
+			},
 			Ui.hstack(
 				{ align: Center, spacing: 10 },
 				[
-					Ui.text(totals.map2(is_checking, |all, is_on| Verdict.summary(all, is_on, |count| Format.integer(count, region))), { weight: Semibold, digits: Monospaced }),
-					how_far(is_checking, region),
+					Ui.text(Verdict.summary(totals, is_checking, |count| Format.integer(count, region)), { weight: Semibold, digits: Monospaced }),
+					how_far(model, is_checking),
 					# VoiceOver reads this when it changes.
-					Ui.status_text(
-						cells.signatures.signal().map(|{ waiting, found }| if (waiting > 0) "Checking signatures…" else Signature.summary(found.map(|one| one.answer))),
-						{},
-					),
+					Ui.status_text(signature_status, {}),
 					Ui.spacer(),
-					Ui.button("Clear", { on_press: Engine.handle(|_| clear) }),
-					Ui.submit_button("Save Report…", { enabled: status.map(can_save), icon: Symbol("square.and.arrow.up") }),
+					Ui.button("Clear", { on_press: Clear }),
+					Ui.submit_button("Save Report…", { enabled: can_save(status), icon: Symbol("square.and.arrow.up") }),
 				],
 			),
-			Signatures.answers(cells.signatures.signal().map(|held| held.found)),
+			Signatures.answers(model.signatures.found),
 			# VoiceOver reads this too when it changes.
-			Ui.status_text(cells.message.signal(), { text: { width: Fill, style: Caption1, overflow: Wrap } }),
-			Ui.shortcut(
-				[Ui.command_key("l")],
-				{ on_key: Engine.handle(|_| [cells.focus.post(SelectText("expected"))]) },
-			),
-			# A list can take long to read, so the job stops when another takes its place.
-			Engine.watch_latest(
-				now,
-				|given| match given.expected {
-					Unasked => []
-					Ask(expected) => [Checks.compare.ask({ run: run_of(given), number: given.list, expected })]
-				},
-				Engine.react_by(input, compared),
-			),
-			# tag::look-for-rows[]
-			Engine.watch(
-				{ page: now.map(|{ page, .. }| page), asked: cells.sight.signal().map(|{ asked, .. }| asked) }.Signal,
-				|{ page, asked: { round, only_problems: only, window, change } }| if (change == 0) [] else [Checks.look.ask({ run: { page, round }, question: { round, only_problems: only }, window })],
-				Engine.react_by(
-					now,
-					|{ round, .. }, { asked, .. }, answer| [cells.sight.update(|sight| go_on({ ..sight, answered: asked }))].concat(
-						match answer {
-							Ok(page) => if (asked.round == round) [cells.page.set(page)] else []
-							Err(_) => [cells.message.set("The results could not be read, so the rows may be old. Press Clear and try again.")]
-						},
-					),
-				),
-			),
-			# end::look-for-rows[]
-			# tag::quick-look[]
-			# The request is open while the panel is, so the cell decides about the panel.
-			# Another file takes the place of the first, and the panel stays.
-			Engine.watch_latest(
-				cells.previewing.signal(),
-				|wanted| match wanted {
-					Previewing(file) => [Files.quick_look(file)]
-					NotPreviewing => []
-				},
-				Engine.react(
-					|wanted, answer| [cells.previewing.set(NotPreviewing)].concat(
-						match (answer, wanted) {
-							(Err(_), Previewing(file)) => [cells.message.set("${file.name()} could not be shown in Quick Look.")]
-							_ => []
-						},
-					),
-				),
-			),
-			# end::quick-look[]
-		].concat([0, 1, 2, 3].map(check_place)),
+			Ui.status_text(model.message, { text: { width: Fill, style: Caption1, overflow: Wrap } }),
+			Ui.shortcut([Ui.command_key("l")], { on_key: FocusExpected }),
+		],
 	)
 }
 
 # tag::digest-bar[]
 ## One bar for all that is being checked. A short check ends with its first report, so it
 ## has only the spinner.
-how_far : Signal(Engine.StoreRoot(_), Bool), Format.Region -> Elem(Engine.StoreRoot(_))
-how_far = |is_checking, region| {
-	sizes = cells.checking.signal().map(
-		|{ waiting, jobs, .. }| {
-			waiting: waiting.fold(Known(0), |sum, source| Bytes.plus(sum, size_of(source))),
-			jobs: jobs.map(
-				|job| match job {
-					Taken({ source, .. }) => size_of(source)
-					Free => Known(0)
-				},
-			),
-		},
-	)
-	read = cells.read.signal().map2(sizes, Bytes.all)
-	Engine.when(
-		read.map(Bytes.is_under_way),
-		|| Ui.hstack(
+how_far : Model, Bool -> View(Msg)
+how_far = |model, is_checking| {
+	sizes = {
+		waiting: model.checking.waiting.fold(Known(0), |sum, source| Bytes.plus(sum, size_of(source))),
+		jobs: model.checking.jobs.map(
+			|job| match job {
+				Taken({ source, .. }) => size_of(source)
+				Free => Known(0)
+			},
+		),
+	}
+	read = Bytes.all(model.read, sizes)
+	if Bytes.is_under_way(read) {
+		Ui.hstack(
 			{ align: Center, spacing: 8 },
 			[
-				Ui.progress_bar(read.map(Bytes.bar), { label: "Computing digests", width: Fixed(120) }),
-				Ui.text(read.map(|now| Bytes.text(now, |count| Format.bytes(count, region))), { style: Caption1, color: SecondaryLabel, digits: Monospaced }),
+				Ui.progress_bar(Bytes.bar(read), { label: "Computing digests", width: Fixed(120) }),
+				Ui.text(Bytes.text(read, |count| Format.bytes(count, model.region)), { style: Caption1, color: SecondaryLabel, digits: Monospaced }),
 			],
-		),
-		|| Ui.progress_spinner(is_checking.map(|is_on| if (is_on) Indeterminate else Idle), { label: "Computing digests", size: Small }),
-	)
+		)
+	} else {
+		Ui.progress_spinner(if (is_checking) Indeterminate else Idle, { label: "Computing digests", size: Small })
+	}
 }
 
 # end::digest-bar[]
@@ -412,179 +624,45 @@ size_of = |source| match source {
 	Chosen(_) => Unknown
 }
 
-## A job runs, or the page has yet to see what the last one did.
-is_checking_now : () -> Signal(Engine.StoreRoot(_), Bool)
-is_checking_now = || cells.checking.signal().map2(cells.sight.signal(), |{ jobs, .. }, { wanted, answered, .. }| jobs.any(|job| job != Free) or wanted.change != answered.change)
-
-# tag::check-place[]
-## One of the four jobs. Clear empties its place, which stops it.
-check_place : U64 -> Elem(Engine.StoreRoot(_))
-check_place = |place| Engine.watch_latest(
-	{ run: cells.now.signal().map(run_of), job: cells.checking.signal().map(|{ jobs, .. }| jobs.get(place) ?? Free) }.Signal,
-	|{ run, job }| match job {
-		Taken({ source, .. }) => [Checks.check.ask({ run, source })]
-		Free => []
-	},
-	Engine.react_by({ input: cells.input.signal(), checking: cells.checking.signal() }.Signal, |given, asked, answer| checked(given, place, asked, answer))
-		.with_progress({ every_ms: 100 }, Engine.react_progress(|_, { done, total, .. }| [cells.read.update(|read| Bytes.heard(read, place, { done, total })), has_changed])),
-)
-
-# end::check-place[]
-
-## What sends each outbox, for as long as the app runs.
-senders : () -> List(Engine.StoreSender(_))
-senders = || [
-	cells.focus.sent_by(Engine.on_post(|command| [Engine.command(command)], Engine.ignore({}))),
-	# tag::pick-files[]
-	# The store sends this, so the answer comes whatever the window shows by then.
-	# After Cancel everything is as it was.
-	cells.picking.sent_by(
-		Engine.on_post(
-			|_| [Files.pick_files({ selection: MultipleFiles })],
-			Engine.react_by(
-				{ now: cells.now.signal(), input: cells.input.signal() }.Signal,
-				|given, _, answer| [cells.panel_open.set(Bool.False)].concat(
-					match answer {
-						Ok(PickedFiles(received)) => receive(given, received)
-						Ok(Canceled) => []
-						Err(_) => [cells.message.set("The panel could not open. Drop the files on the window instead.")]
-					},
-				),
-			),
-		),
-	),
-	# end::pick-files[]
-	# tag::pick-folder[]
-	cells.choosing.sent_by(
-		Engine.on_post(
-			|_| [Files.pick_folder()],
-			Engine.react_by(
-				{ now: cells.now.signal(), input: cells.input.signal() }.Signal,
-				|given, _, answer| [cells.panel_open.set(Bool.False)].concat(
-					match answer {
-						Ok(PickedFolder(folder)) => take_folder(given, folder, { list: NoList, more: [], refused: 0 })
-						Ok(Canceled) => []
-						Err(_) => [cells.message.set("The folder could not be opened. Choose it again.")]
-					},
-				),
-			),
-		),
-	),
-	# end::pick-folder[]
-	# Each choice of files has a job, and its answers come when it ends. Clear
-	# changes `round`, which stops every job and the program that it runs.
-	# tag::stop-signatures[]
-	cells.signing.sent_by(
-		Engine.on_post(
-			|files| [Signatures.check.ask(files)],
-			Engine.react(
-				|_, answer| match answer {
-					Ok(found) => [cells.signatures.update(|held| { waiting: held.waiting - 1, found: held.found.concat(found) })]
-					Err(_) => [
-						cells.signatures.update(|held| { ..held, waiting: held.waiting - 1 }),
-						cells.message.set("Could not check the signatures. Choose fewer files at once."),
-					]
-				},
-			),
-		).restarted_by(cells.now.signal().map(|{ round, .. }| round)),
-	),
-	# end::stop-signatures[]
-	cells.reporting.sent_by(
-		Engine.on_post_by(
-			cells.now.signal(),
-			|now, _| [Checks.report.ask(run_of(now))],
-			Engine.react(
-				|_, result| match result {
-					Ok(file) => [cells.saving.post(file), cells.message.set("")]
-					Err(_) => [cells.message.set("Could not prepare the report. Free some space on the disk and try again.")]
-				},
-			),
-		).restarted_by(cells.now.signal().map(|{ round, .. }| round)),
-	),
-	# tag::save-report[]
-	cells.saving.sent_by(
-		Engine.on_post(
-			|file| [Files.save_file(file, { suggested_name: file.name() })],
-			Engine.react(|_, answer| report_saved(answer)),
-		),
-	),
-	# end::save-report[]
-	# tag::show-in-finder[]
-	# The page has no file for a row of a folder, so a job opens it once more.
-	cells.finding.sent_by(
-		Engine.on_post_by(
-			cells.folder.signal(),
-			|held, { path, .. }| match held {
-				In(folder) => [Checks.find.ask({ folder, path })]
-				NoFolder => []
-			},
-			Engine.react(
-				|{ path, in_app }, answer| match (answer, in_app) {
-					(Ok(file), Finder) => [cells.showing.post(file)]
-					(Ok(file), QuickLook) => [cells.previewing.set(Previewing(file))]
-					(Err(_), _) => [cells.message.set("${path} is no longer there, or can’t be opened.")]
-				},
-			),
-		).restarted_by(cells.now.signal().map(|{ round, .. }| round)),
-	),
-	cells.showing.sent_by(
-		Engine.on_post(
-			|file| [Workspace.show_in_finder([file])],
-			Engine.react(|file, answer| if (answer.is_ok()) [] else [cells.message.set("${file.name()} could not be shown in Finder.")]),
-		),
-	),
-	# end::show-in-finder[]
-	# tag::copy-digest[]
-	cells.copying.sent_by(
-		Engine.on_post(
-			|{ digest, .. }| [Clipboard.copy_text(digest)],
-			Engine.react(
-				|{ name, .. }, answer| match answer {
-					Ok({}) => [cells.message.set("Copied the SHA-256 of ${name}.")]
-					Err(_) => [cells.message.set("The SHA-256 of ${name} could not be copied. Try again.")]
-				},
-			),
-		),
-	),
-	# end::copy-digest[]
-]
-
 ## Say whether the report was saved, and what to do if it was not. The user
 ## who cancels knows that, so the app stays quiet.
 # tag::report-saved[]
-report_saved : Try(Files.SaveResult, Files.SaveError) -> List(Engine.Write(_))
-report_saved = |answer| match answer {
-	Ok(Saved(file)) => [cells.message.set("Saved ${file.name()}.")]
-	Ok(Canceled) => []
-	Err(DiskFull) => [cells.message.set("The disk is full, so the report was not saved. Free some space and try again.")]
-	Err(AccessDenied) => [cells.message.set("Checksum may not write there, so the report was not saved. Choose another folder.")]
-	Err(_) => [cells.message.set("The report could not be written there. Try again or choose another folder.")]
+report_saved : Model, Try(Files.SaveResult, Files.SaveError) -> Model
+report_saved = |model, answer| match answer {
+	Ok(Saved(file)) => { ..model, message: "Saved ${file.name()}." }
+	Ok(Canceled) => model
+	Err(DiskFull) => { ..model, message: "The disk is full, so the report was not saved. Free some space and try again." }
+	Err(AccessDenied) => { ..model, message: "Checksum may not write there, so the report was not saved. Choose another folder." }
+	Err(_) => { ..model, message: "The report could not be written there. Try again or choose another folder." }
 }
 
 # end::report-saved[]
 
 ## Expose messages as readable text, without relying on a colour.
-notice : Signal(ctx, Str) -> Elem(ctx)
-notice = |value| Engine.when(value.map(Str.is_empty), || Ui.empty(), || Ui.text(value, { width: Fill, style: Caption1, overflow: Wrap }))
+notice : Str -> View(Msg)
+notice = |value| if (value.is_empty()) Ui.empty() else Ui.text(value, { width: Fill, style: Caption1, overflow: Wrap })
 
 ## The jobs have the rows, and the page only those near the ones in sight. So a folder of
 ## thousands mounts no more views than a drop of ten.
-results : Format.Region -> Elem(Engine.StoreRoot(_))
-results = |region| Ui.paged_list(
-	{
-		label: "Results",
-		filter: cells.page.signal().map(|{ list, .. }| if (list.question.only_problems) "problems" else ""),
-		opening_height: 270,
-		width: Fill,
-		height: Fill,
-	},
-	{
-		page: cells.page.signal().map2(is_checking_now(), |{ list, .. }, is_checking| { ..list, rows: list.rows.map(|row| Verdict.seen(row, is_checking)) }),
-		key: |row| "${if (row.verdict == Missing or row.verdict == Unseen) "lacking " else ""}${row.id.to_str()}",
-		on_window: Engine.handle(|window| [want(|wanted| { ..wanted, window })]),
-	},
-	|row| Ui.table_row({}, [result_card(region, row.item())]),
-)
+results : Model, Bool -> View(Msg)
+results = |model, is_checking| {
+	page = { ..model.page.list, rows: model.page.list.rows.map(|row| Verdict.seen(row, is_checking)) }
+	Ui.paged_list(
+		{
+			label: "Results",
+			filter: if (model.page.list.question.only_problems) "problems" else "",
+			opening_height: 270,
+			width: Fill,
+			height: Fill,
+		},
+		{
+			page,
+			key: |row| "${if (row.verdict == Missing or row.verdict == Unseen) "lacking " else ""}${row.id.to_str()}",
+			on_window: |window| WindowChanged(window),
+		},
+		|row| result_card(model.region, row),
+	)
+}
 
 ## Why the list has no rows.
 no_rows : Status, Bool -> Str
@@ -597,8 +675,7 @@ no_rows = |{ totals, is_checking, is_judged, .. }, only_problems| {
 
 ## Name and size identify the file. A symbol accompanies each verdict.
 ## The two lines of a mismatch mark the exact differing hex digits.
-result_card : Format.Region, Signal(ctx, Verdict.Row) -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
+result_card : Format.Region, Verdict.Row -> View(Msg)
 result_card = |region, item| Ui.vstack(
 	{ align: Fill, spacing: 5, width: Fill },
 	[
@@ -606,34 +683,29 @@ result_card = |region, item| Ui.vstack(
 			{ align: Center, spacing: 8 },
 			[
 				Ui.image("doc", { color: SecondaryLabel }),
-				Ui.text(item.map(|i| i.name), { style: Headline, overflow: TruncateMiddle, width: Fill }),
-				Ui.text(item.map(|i| if (i.verdict == Missing or i.verdict == Unseen) "" else Format.bytes(i.size, region)), { style: Caption1, color: SecondaryLabel }),
-				Ui.text(item.map(|i| Verdict.symbol(i.verdict)), { weight: Bold }),
-				Ui.text(item.map(|i| Verdict.label(i.verdict)), { weight: Medium }),
+				Ui.text(item.name, { style: Headline, overflow: TruncateMiddle, width: Fill }),
+				Ui.text(if (item.verdict == Missing or item.verdict == Unseen) "" else Format.bytes(item.size, region), { style: Caption1, color: SecondaryLabel }),
+				Ui.text(Verdict.symbol(item.verdict), { weight: Bold }),
+				Ui.text(Verdict.label(item.verdict), { weight: Medium }),
 			],
 		),
 		Ui.hstack(
 			{ align: Center, spacing: 8 },
 			[
-				Ui.text(item.map(Verdict.digest_lines), { design: Monospaced, style: Caption1, width: Fill, overflow: Wrap }),
+				Ui.text(Verdict.digest_lines(item), { design: Monospaced, style: Caption1, width: Fill, overflow: Wrap }),
 				icon_button(
 					"Copy this digest",
 					"doc.on.doc",
-					item.map(|i| "Copy SHA-256 of ${i.name}"),
-					item.map(|i| !i.digest.is_empty()),
-					Engine.handle_by(item, |i, _| [cells.copying.post({ name: i.name, digest: i.digest })]),
+					"Copy SHA-256 of ${item.name}",
+					!item.digest.is_empty(),
+					CopyDigest({ name: item.name, digest: item.digest }),
 				),
-				Engine.when(
-					item.map(
-						|i| match i.verdict {
-							# A link, or a file that can't be opened.
-							Failed(_) => Bool.False
-							_ => i.is_in_folder
-						},
-					),
-					|| row_menu(item),
-					Ui.empty,
-				),
+				match item.verdict {
+					# A link, or a file that can't be opened.
+					Failed(_) => Ui.empty()
+					_ if item.is_in_folder => row_menu(item.name)
+					_ => Ui.empty()
+				},
 			],
 		),
 		Ui.divider(),
@@ -641,44 +713,33 @@ result_card = |region, item| Ui.vstack(
 )
 
 ## What else a person can do with a file of the folder.
-row_menu : Signal(ctx, Verdict.Row) -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
-row_menu = |item| {
-	open = |in_app| Engine.handle_by(item, |i, _| [cells.finding.post({ path: i.name, in_app })])
-	Ui.menu_button(
-		item.map(|i| "Actions for ${i.name}"),
-		{
-			items: [
-				Ui.menu_action({ title: "Quick Look", on_run: open(QuickLook) }),
-				Ui.menu_action({ title: "Show in Finder", on_run: open(Finder) }),
-			],
-			icon: Symbol("ellipsis.circle"),
-			title_display: Hidden,
-			bezel: Borderless,
-			size: Small,
-		},
-	)
-}
-
-## A small button in a row. VoiceOver reads its title, which names the file.
-icon_button : Str, Str, Signal(ctx, Str), Signal(ctx, Bool), Engine.HandlerOf(ctx, Engine.Click) -> Elem(ctx)
-icon_button = |help, symbol, title, enabled, on_press| Ui.tooltip(
-	Engine.const(help),
-	Ui.button(title, { enabled, on_press, icon: Symbol(symbol), title_display: Hidden, bezel: Borderless, size: Small }),
+row_menu : Str -> View(Msg)
+row_menu = |path| Ui.menu_button(
+	"Actions for ${path}",
+	{
+		items: [
+			Ui.menu_action({ title: "Quick Look", on_run: OpenRow({ path, in_app: QuickLook }) }),
+			Ui.menu_action({ title: "Show in Finder", on_run: OpenRow({ path, in_app: Finder }) }),
+		],
+		icon: Symbol("ellipsis.circle"),
+		title_display: Hidden,
+		bezel: Borderless,
+		size: Small,
+	},
 )
 
-## Only one panel opens at a time.
-pick : Engine.Write(_) -> List(Engine.Write(_))
-pick = |panel| [cells.panel_open.set(Bool.True), panel]
-
-## What the page compares with at the time.
-Given : { now : Now, input : Input }
+## A small button in a row. VoiceOver reads its title, which names the file.
+icon_button : Str, Str, Str, Bool, Msg -> View(Msg)
+icon_button = |help, symbol, title, enabled, on_press| Ui.tooltip(
+	help,
+	Ui.button(title, { enabled, on_press, icon: Symbol(symbol), title_display: Hidden, bezel: Borderless, size: Small }),
+)
 
 ## The lists among the files are for comparing, and the others for checking. A job can
 ## take 64 files. A folder in a drop is checked as one that was chosen, with the files
 ## and the list that came beside it.
-receive : Given, Engine.Received -> List(Engine.Write(_))
-receive = |given, { files, folders, refused }| {
+receive : Model, Received -> Model
+receive = |model, { files, folders, refused }| {
 	lists = files.keep_if(|file| Sums.is_list(file.name()))
 	var $rest = files.drop_if(|file| Sums.is_list(file.name()))
 	var $parts = []
@@ -693,17 +754,14 @@ receive = |given, { files, folders, refused }| {
 		_ => Compare(Broken("Choose one checksum list at a time."), Nothing)
 	}
 	match folders {
-		[folder] => take_folder(given, folder, { list, more, refused })
+		[folder] => take_folder(model, folder, { list, more, refused })
 		_ => {
 			expected = match list {
-				NoList => []
-				Compare(input, digests) => compare_with(input, digests)
+				NoList => model
+				Compare(input, digests) => compare_with(model, input, digests)
 			}
-			expected.concat([
-				check_also(more),
-				cells.refused.set(refused),
-				cells.message.set(if (folders.is_empty()) "" else "Check one folder at a time."),
-			])
+			message = if (folders.is_empty()) "" else "Check one folder at a time."
+			{ ..check_also(expected, more), refused, message }
 		}
 	}
 }
@@ -711,51 +769,63 @@ receive = |given, { files, folders, refused }| {
 ## A folder begins a new round, as Clear does. What the person gave to compare with stays,
 ## and a list that was found in the folder before goes with it. `list` came with the folder
 ## and counts for more.
-take_folder : Given, Files.Folder, { list : [NoList, Compare(Input, Checks.Expected)], more : List(Checks.Source), refused : U64 } -> List(Engine.Write(_))
-take_folder = |{ now, input }, folder, { list, more, refused }| {
-	begin = |expected| new_round({ expected, folder: In(folder), refused })
-	kept = match (list, now.expected, input) {
-		(Compare(new, digests), _, _) => begin(Ask(digests)).append(cells.input.set(new))
-		(_, Ask(Listed(_)), _) | (_, Ask(Pasted(_)), _) => begin(now.expected)
-		(_, _, Typed(_)) => begin(Unasked)
-		_ => begin(Unasked).append(cells.input.set(Typed("")))
+take_folder : Model, Files.Folder, { list : [NoList, Compare(Input, Checks.Expected)], more : List(Checks.Source), refused : U64 } -> Model
+take_folder = |model, folder, { list, more, refused }| {
+	started = new_round(model, { expected: Unasked, folder: In(folder), refused })
+	(next_expected, next_input) = match (list, model.now.expected, model.input) {
+		(Compare(new_input, digests), _, _) => (Ask(digests), new_input)
+		(_, Ask(Listed(_)), _) | (_, Ask(Pasted(_)), _) => (model.now.expected, model.input)
+		(_, _, Typed(_)) => (Unasked, model.input)
+		_ => (Unasked, Typed(""))
 	}
-	kept.append(check_also([Chosen(folder)].concat(more)))
+	now = started.now
+	check_also({ ..started, now: { ..now, expected: next_expected }, input: next_input }, [Chosen(folder)].concat(more))
 }
 
 ## Compare the files with something else. The job that does it judges every row again.
-compare_with : Input, Checks.Expected -> List(Engine.Write(_))
-compare_with = |input, expected| [
-	cells.input.set(input),
-	cells.now.update(|now| if (now.expected == Ask(expected) or (now.expected == Unasked and expected == Nothing)) now else { ..now, list: now.list + 1, expected: Ask(expected) }),
-]
+compare_with : Model, Input, Checks.Expected -> Model
+compare_with = |model, input, expected| {
+	now = model.now
+	next_now = if (now.expected == Ask(expected) or (now.expected == Unasked and expected == Nothing)) now else { ..now, list: now.list + 1, expected: Ask(expected) }
+	{ ..model, input, now: next_now }
+}
 
-type_digest : Str -> List(Engine.Write(_))
-type_digest = |text| compare_with(
-	Typed(text),
-	match Digest.from_str(text) {
-		Ok(digest) => Pasted(digest.to_str())
-		Err(_) => Nothing
-	},
-).append(cells.message.set(""))
-
-clear : List(Engine.Write(_))
-clear = new_round({ expected: Ask(Nothing), folder: NoFolder, refused: 0 }).append(cells.input.set(Typed("")))
+type_digest : Model, Str -> Model
+type_digest = |model, text| {
+	updated = compare_with(
+		model,
+		Typed(text),
+		match Digest.from_str(text) {
+			Ok(digest) => Pasted(digest.to_str())
+			Err(_) => Nothing
+		},
+	)
+	{ ..updated, message: "" }
+}
 
 ## The jobs of the round before stop, and what they still write is not in this one.
-new_round : { expected : [Unasked, Ask(Checks.Expected)], folder : [NoFolder, In(Files.Folder)], refused : U64 } -> List(Engine.Write(_))
-new_round = |{ expected, folder, refused }| [
-	cells.now.update(|now| { ..now, round: now.round + 1, list: now.list + 1, expected }),
-	cells.page.set(nothing_in_sight),
-	want(|wanted| { ..first_look, round: wanted.round + 1, only_problems: wanted.only_problems, change: wanted.change + 1 }),
-	cells.checking.update(|{ next, .. }| { ..nothing_to_check, next }),
-	cells.read.set(Bytes.nothing),
-	cells.folder.set(folder),
-	cells.previewing.set(NotPreviewing),
-	cells.refused.set(refused),
-	cells.message.set(""),
-	cells.signatures.set(no_signatures),
-]
+new_round : Model, { expected : [Unasked, Ask(Checks.Expected)], folder : [NoFolder, In(Files.Folder)], refused : U64 } -> Model
+new_round = |model, { expected, folder, refused }| {
+	now = model.now
+	checking = model.checking
+	want(
+		{
+			..model,
+			now: { ..now, round: now.round + 1, list: now.list + 1, expected },
+			page: nothing_in_sight,
+			checking: { ..nothing_to_check, next: checking.next },
+			read: Bytes.nothing,
+			folder,
+			previewing: NotPreviewing,
+			preview_serial: model.preview_serial + 1,
+			refused,
+			message: "",
+			signatures: no_signatures,
+			active_signs: [],
+		},
+		|wanted| { ..first_look, round: wanted.round + 1, only_problems: wanted.only_problems, change: wanted.change + 1 },
+	)
+}
 
 refusal : U64, Format.Region -> Str
 refusal = |count, region| match count {
@@ -773,32 +843,35 @@ omission = |count, region| match count {
 
 ## A job has ended. Files that it left say so, because no job is there to check them.
 ## The next bar begins when nothing is left to check.
-checked : { input : Input, checking : Checking }, U64, { run : Results.Run, job : Job }, Try(List(Str), Worker.Error(Checks.Failure)) -> List(Engine.Write(_))
-checked = |{ input, checking }, place, { job, .. }, answer| [
-	cells.checking.update(|held| start({ ..held, jobs: held.jobs.map(|other| if (other == job) Free else other) })),
-	has_changed,
-	match job {
-		Taken({ source, .. }) if !checking.waiting.is_empty() or checking.jobs.any(|other| other != Free and other != job) => cells.read.update(|read| Bytes.leave(read, place, size_of(source)))
-		_ => cells.read.set(Bytes.nothing)
-	},
-].concat(
+checked : Model, U64, Job, Try(List(Str), Worker.Error(Checks.Failure)) -> Model
+checked = |model, place, job, answer| {
+	held = model.checking
+	next_read = match job {
+		Taken({ source, .. }) if !held.waiting.is_empty() or held.jobs.any(|other| other != Free and other != job) => Bytes.leave(model.read, place, size_of(source))
+		_ => Bytes.nothing
+	}
+	base = has_changed({
+		..model,
+		checking: start({ ..held, jobs: held.jobs.map(|other| if (other == job) Free else other) }),
+		read: next_read,
+	})
 	match (job, answer) {
-		(Taken({ source: Chosen(folder), .. }), Ok(lists)) => take_lists(input, folder, lists)
-		(Taken({ source, .. }), Err(problem)) => [cells.message.set(check_problem(source, problem))]
-		_ => []
-	},
-)
+		(Taken({ source: Chosen(folder), .. }), Ok(lists)) => take_lists(base, folder, lists)
+		(Taken({ source, .. }), Err(problem)) => { ..base, message: check_problem(source, problem) }
+		_ => base
+	}
+}
 
 ## Compare a folder with the list at its top, unless the person gave something else to
 ## compare with, which counts for more, also a list that is of no use.
-take_lists : Input, Files.Folder, List(Str) -> List(Engine.Write(_))
-take_lists = |input, folder, lists| match input {
+take_lists : Model, Files.Folder, List(Str) -> Model
+take_lists = |model, folder, lists| match model.input {
 	Typed("") => match lists {
-		[] => compare_with(Broken("${folder.name()} has no checksum list at its top. Drop the list, or paste a digest."), Nothing)
-		[name] => compare_with(Reading(name), InFolder(folder, name))
-		_ => compare_with(Broken("This folder has ${lists.len().to_str()} checksum lists. Drop the one to compare with."), Nothing)
+		[] => compare_with(model, Broken("${folder.name()} has no checksum list at its top. Drop the list, or paste a digest."), Nothing)
+		[name] => compare_with(model, Reading(name), InFolder(folder, name))
+		_ => compare_with(model, Broken("This folder has ${lists.len().to_str()} checksum lists. Drop the one to compare with."), Nothing)
 	}
-	_ => []
+	_ => model
 }
 
 check_problem : Checks.Source, Worker.Error(Checks.Failure) -> Str
@@ -811,17 +884,18 @@ check_problem = |source, problem| match (problem, source) {
 }
 
 ## The list was read, or the digest taken, and every row judged again.
-compared : Input, Now, Try(Checks.ListProblem, Worker.Error(Checks.Failure)) -> List(Engine.Write(_))
-compared = |input, { list, .. }, answer| match answer {
-	Ok(problem) => [cells.judged.set(list), has_changed].concat(
-		match (input, problem) {
-			(Reading(name), Fine) => [cells.input.set(Loaded(name))]
-			(Reading(name), _) => [cells.input.set(Broken(list_problem(name, problem)))]
-			_ => []
-		},
-	)
-	Err(Failed(NotKept(text))) => [cells.input.set(Broken(text)), has_changed]
-	Err(_) => [cells.input.set(Broken("The files could not be compared. Press Clear and try again.")), has_changed]
+compared : Model, U64, Try(Checks.ListProblem, Worker.Error(Checks.Failure)) -> Model
+compared = |model, list, answer| match answer {
+	Ok(problem) => {
+		base = has_changed({ ..model, judged: list })
+		match (model.input, problem) {
+			(Reading(name), Fine) => { ..base, input: Loaded(name) }
+			(Reading(name), _) => { ..base, input: Broken(list_problem(name, problem)) }
+			_ => base
+		}
+	}
+	Err(Failed(NotKept(text))) => has_changed({ ..model, input: Broken(text) })
+	Err(_) => has_changed({ ..model, input: Broken("The files could not be compared. Press Clear and try again.") })
 }
 
 list_problem : Str, Checks.ListProblem -> Str
@@ -858,18 +932,38 @@ can_save = |{ totals, input, is_checking, is_judged }| {
 	Verdict.files(totals) > 0 and totals.reading == 0 and totals.waiting == 0 and is_judged and !is_checking and !is_reading
 }
 
-request_report : Status -> List(Engine.Write(_))
-request_report = |status| if (can_save(status)) [
-	cells.reporting.post({}),
-	cells.message.set("Preparing Checksums.csv…"),
-] else []
+request_report : Model -> (Model, List(Cmd(Msg)))
+request_report = |model| if can_save(status_of(model)) {
+	round = model.now.round
+	(
+		{ ..model, message: "Preparing Checksums.csv…" },
+		[Tea.latest("report", Checks.report.ask(run_of(model.now)), |result| ReportBuilt(round, result))],
+	)
+} else {
+	(model, [])
+}
 
 ## A signature needs no digest to compare with, so these files get no row.
-ask_signatures : Engine.Received -> List(Engine.Write(_))
-ask_signatures = |{ files, refused, .. }| [
-	cells.refused.set(refused),
-	cells.message.set(""),
-].concat(if (files.is_empty()) [] else [cells.signing.post(files), cells.signatures.update(|held| { ..held, waiting: held.waiting + 1 })])
+ask_signatures : Model, Received -> (Model, List(Cmd(Msg)))
+ask_signatures = |model, { files, refused, .. }| {
+	base = { ..model, refused, message: "" }
+	if files.is_empty() {
+		(base, [])
+	} else {
+		round = model.now.round
+		id = model.next_sign
+		held = model.signatures
+		(
+			{
+				..base,
+				next_sign: id + 1,
+				active_signs: model.active_signs.append(id),
+				signatures: { ..held, waiting: held.waiting + 1 },
+			},
+			[Tea.latest(sign_key(id), Signatures.check.ask(files), |answer| SignaturesChecked(round, id, answer))],
+		)
+	}
+}
 
 ## A useful refusal message.
 expect refusal(0, Format.en_us).is_empty() and refusal(2, Format.en_us).contains("2 items") and refusal(2, Format.en_us).contains("4,096 files")

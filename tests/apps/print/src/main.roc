@@ -1,56 +1,67 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine exposing [Elem]
 import pf.Grants
 import pf.Print
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 
 grants = Grants.use([Grants.print])
 
 ## Each button prints a document. The last text of the window is the latest answer.
-main : Engine.Program(_)
-main = Engine.program_store({}, |_boot| store.sending([printing]), |_boot| view())
+main : Tea.Program(Model, Msg)
+main = Tea.program({ init, update, view })
 
 ## What to print: the title and the document.
 Order : { title : Str, document : Print.Document }
 
-store = Engine.store(
-	Printing,
-	{
-		orders: Engine.outbox_cell({}),
-		answer: Engine.cell("Nothing asked"),
-		has_card: Engine.cell(Bool.False),
-		asked: Engine.cell(0.U64),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-cells : {
-	orders : Engine.OutboxCell(_, Order),
-	answer : Engine.Cell(_, Str),
-	has_card : Engine.Cell(_, Bool),
-	asked : Engine.Cell(_, U64),
+Model : {
+	answer : Str,
+	has_card : Bool,
 }
-cells = store.cells()
+
+Msg : [
+	PrintOrder(Order),
+	PrintTwo,
+	ToggleCard,
+	PrintWide,
+	Printed(Str, Try(Print.Answer, Print.ShowError)),
+	WidePrinted(Try(Print.Answer, Print.ShowError)),
+]
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || ({ answer: "Nothing asked", has_card: Bool.False }, Tea.none())
 
 # tag::print-sender[]
-printing : Engine.StoreSender(_)
-printing = cells.orders.sent_by(
-	Engine.on_post(
-		|{ title, document }| [Print.show(document, { title, orientation: Portrait })],
-		Engine.react(
-			|{ title, .. }, answer| match answer {
-				Ok(Printed) => [cells.answer.set("Printed ${title}")]
-				Ok(Canceled) => [cells.answer.set("Canceled ${title}")]
-				Err(TooLarge) => [cells.answer.set("${title} is too long to print.")]
-				Err(NotPrinted) => [cells.answer.set("macOS could not print ${title}.")]
-				Err(why) => [cells.answer.set("${title} was not printed: ${Str.inspect(why)}")]
-			},
-		),
-	),
-)
+print_order : Order -> Tea.Cmd(Msg)
+print_order = |{ title, document }|
+	Tea.send(Print.show(document, { title, orientation: Portrait }), |answer| Printed(title, answer))
 
 # end::print-sender[]
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	PrintOrder(order) => (model, print_order(order))
+	PrintTwo => (model, Tea.batch([print_order({ title: "First", document: card }), print_order({ title: "Second", document: tall })]))
+	ToggleCard => ({ ..model, has_card: !model.has_card }, Tea.none())
+	PrintWide => (
+		{ ..model, has_card: Bool.True },
+		Tea.send(Print.show(card, { title: "Wide", orientation: Landscape }), |res| WidePrinted(res)),
+	)
+	Printed(title, answer) => (
+		{
+			..model,
+			answer: match answer {
+				Ok(Printed) => "Printed ${title}"
+				Ok(Canceled) => "Canceled ${title}"
+				Err(TooLarge) => "${title} is too long to print."
+				Err(NotPrinted) => "macOS could not print ${title}."
+				Err(why) => "${title} was not printed: ${Str.inspect(why)}"
+			},
+		},
+		Tea.none(),
+	)
+	WidePrinted(answer) => ({ ..model, answer: "Wide: ${Str.inspect(answer)}" }, Tea.none())
+}
 
 # tag::print-card[]
 card : Print.Document
@@ -95,29 +106,27 @@ orders = [
 	{ title: "Everything", document: Print.of([Text(Str.repeat("a", 300_000))]) },
 ]
 
-view : () -> Elem(Engine.StoreRoot(_))
-view = || Ui.vstack(
+view : Model -> Tea.View(Msg)
+view = |model| Ui.vstack(
 	{ spacing: 10, padding: All(12) },
 	[
-		Ui.menu_bar({ file: [Ui.menu_action({ title: "Print…", key: Key(Ui.command_key("p")), on_run: Engine.does([cells.orders.post({ title: "Card", document: card })]) })] }, []),
-		Ui.vstack({}, orders.map(|order| Ui.button(Engine.const(order.title), { on_press: Engine.does([cells.orders.post(order)]) }))),
-		Ui.button("Two at Once", { on_press: Engine.does([cells.orders.post({ title: "First", document: card }), cells.orders.post({ title: "Second", document: tall })]) }),
-		Ui.button("Show Card", { on_press: Engine.handle(|_| [cells.has_card.update(|shown| !shown)]) }),
-		Engine.when(cells.has_card.signal(), shown_card, || Ui.empty()),
-		Ui.text(cells.answer.signal(), {}),
+		Ui.menu_bar({ file: [Ui.menu_action({ title: "Print…", key: Key(Ui.command_key("p")), on_run: PrintOrder({ title: "Card", document: card }) })] }, []),
+		Ui.vstack({}, orders.map(|order| Ui.button(order.title, { on_press: PrintOrder(order) }))),
+		Ui.button("Two at Once", { on_press: PrintTwo }),
+		Ui.button("Show Card", { on_press: ToggleCard }),
+		if model.has_card {
+			shown_card()
+		} else {
+			Ui.empty()
+		},
+		Ui.text(model.answer, {}),
 	],
 )
 
-## It asks by itself, so nobody gets the answer once it is gone.
-shown_card : () -> Elem(Engine.StoreRoot(_))
+shown_card : () -> Tea.View(Msg)
 shown_card = || Ui.vstack(
 	{},
 	[
-		Ui.button("Print Wide", { on_press: Engine.handle(|_| [cells.asked.update(|n| n + 1), cells.has_card.set(Bool.True)]) }),
-		Engine.watch_changes(
-			cells.asked.signal(),
-			|_| [Print.show(card, { title: "Wide", orientation: Landscape })],
-			Engine.react(|_, answer| [cells.answer.set("Wide: ${Str.inspect(answer)}")]),
-		),
+		Ui.button("Print Wide", { on_press: PrintWide }),
 	],
 )

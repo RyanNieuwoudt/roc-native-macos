@@ -3,8 +3,9 @@ app [target] {
 	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst",
 }
 
-import pf.Engine
-import pf.Ui
+import pf.App
+import pf.Signals
+import pf.SignalsUi as Ui
 import pf.UiWords
 import star.Bench
 import star.Star
@@ -110,11 +111,11 @@ target = Star.suite([
 ## Measure the actual mount batch, including the engine's text command.
 encode_message : Str -> U64
 encode_message = |message|
-	Engine.mounts(
-		Engine.program(
+	App.mounts(
+		Signals.program(
 			|| Ui.alert(
-				Engine.const(message),
-				{ presentation: Engine.const(Presented), detail: Engine.const(""), buttons: [{ title: "OK", on_press: Engine.handle(|_| []) }] },
+				Signals.const(message),
+				{ presentation: Signals.const(Presented), detail: Signals.const(""), buttons: [{ title: "OK", on_press: Signals.handle(|_| []) }] },
 			),
 		),
 	)

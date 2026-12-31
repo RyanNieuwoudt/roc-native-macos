@@ -1,10 +1,12 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine exposing [Elem]
+import pf.App
+import pf.Clock
 import pf.Grants
 import pf.RowSet
+import pf.Signals exposing [Elem]
+import pf.SignalsUi as Ui
 import pf.System
-import pf.Ui
 import pf.Worker
 
 grants = Grants.use([Grants.workers])
@@ -15,16 +17,16 @@ grants = Grants.use([Grants.workers])
 ## `records` in local storage sets how many rows the worker prepares.
 ## *Change Records* takes the first record away and adds one at the end.
 # tag::paged-program[]
-main : Engine.Program(_)
+main : App.Program(_)
 main =
-	Engine.program_store(
+	Signals.program_store(
 		{ storage_keys: ["records", "delete", "again", "clock", "next", "single"] },
 		|_| store,
 		|boot| {
-			flag = |key, part| if (Engine.boot_storage(boot, key).is_ok()) [part()] else []
+			flag = |key, part| if (App.boot_storage(boot, key).is_ok()) [part()] else []
 			view(
-				U64.from_str(Engine.boot_storage(boot, "records") ?? "") ?? 1000,
-				if (Engine.boot_storage(boot, "single").is_ok()) One else Many,
+				U64.from_str(App.boot_storage(boot, "records") ?? "") ?? 1000,
+				if (App.boot_storage(boot, "single").is_ok()) One else Many,
 				[flag("delete", deleting), flag("again", reading_again), flag("clock", counting), flag("next", selecting_next)].join(),
 			)
 		},
@@ -53,7 +55,7 @@ records = Worker.preparation({ name: "roc-native-macos.fixture/paged/records", p
 
 ## `Finish` keeps the worker, and the rows it prepared, when a newer
 ## question replaces this one. The answer repeats its question.
-find : Worker.PreparedTask(Source, Prepared, { question : Question, window : Engine.Window }, Page, Failure)
+find : Worker.PreparedTask(Source, Prepared, { question : Question, window : Signals.Window }, Page, Failure)
 find = records.task({
 	name: "roc-native-macos.fixture/paged/find",
 	run!: |data, { question, window }|
@@ -83,7 +85,7 @@ choose = records.task({
 line_of : Record -> RowSet.Line
 line_of = |{ id, .. }| Row(id)
 
-page_of : Prepared, Question, Engine.Window -> Page
+page_of : Prepared, Question, Signals.Window -> Page
 page_of = |{ version, all }, question, window| {
 	found = matches(all, question)
 	total = found.len()
@@ -126,40 +128,40 @@ expect page_of(records_at(10), { search: "Record 7", order: Oldest }, { start: 4
 expect page_of(records_at(2), { search: "none", order: Newest }, { start: 4, count: 3 }).total == 0
 
 # tag::paged-store[]
-store = Engine.store(
+store = Signals.store(
 	Paged,
 	{
-		question: Engine.cell(everything),
-		wanted: Engine.cell(first_window),
-		version: Engine.cell(0.U64),
-		attempt: Engine.cell(0.U64),
-		page: Engine.cell(no_page),
-		page_failed: Engine.cell(Bool.False),
-		choice_problem: Engine.cell(NoProblem),
-		chosen: Engine.cell(no_rows),
-		ticks: Engine.cell(0.U64),
-	}.Engine.Cells,
+		question: Signals.cell(everything),
+		wanted: Signals.cell(first_window),
+		version: Signals.cell(0.U64),
+		attempt: Signals.cell(0.U64),
+		page: Signals.cell(no_page),
+		page_failed: Signals.cell(Bool.False),
+		choice_problem: Signals.cell(NoProblem),
+		chosen: Signals.cell(no_rows),
+		ticks: Signals.cell(0.U64),
+	}.Signals.Cells,
 )
 
 # end::paged-store[]
 
 # TODO(open-top-level)
 cells : {
-	question : Engine.Cell(_, Question),
-	wanted : Engine.Cell(_, Engine.Window),
-	version : Engine.Cell(_, U64),
-	attempt : Engine.Cell(_, U64),
-	page : Engine.Cell(_, Page),
-	page_failed : Engine.Cell(_, Bool),
-	choice_problem : Engine.Cell(_, [NoProblem, Unread, Changed]),
-	chosen : Engine.Cell(_, RowSet(Question)),
-	ticks : Engine.Cell(_, U64),
+	question : Signals.Cell(_, Question),
+	wanted : Signals.Cell(_, Signals.Window),
+	version : Signals.Cell(_, U64),
+	attempt : Signals.Cell(_, U64),
+	page : Signals.Cell(_, Page),
+	page_failed : Signals.Cell(_, Bool),
+	choice_problem : Signals.Cell(_, [NoProblem, Unread, Changed]),
+	chosen : Signals.Cell(_, RowSet(Question)),
+	ticks : Signals.Cell(_, U64),
 }
 cells = store.cells()
 
 ## The list asks for nothing until it holds a row, so start with a window.
 ## A new search sends the list to its first row, and it asks for the rows there.
-first_window : Engine.Window
+first_window : Signals.Window
 first_window = { start: 0, count: 64 }
 
 no_page : Page
@@ -168,32 +170,32 @@ no_page = { question: everything, version: 0, total: 0, start: 0, rows: [] }
 no_rows : RowSet(Question)
 no_rows = RowSet.none()
 
-view : U64, [One, Many], List(Elem(Engine.StoreRoot(_))) -> Elem(Engine.StoreRoot(_))
+view : U64, [One, Many], List(Elem(Signals.StoreRoot(_))) -> Elem(Signals.StoreRoot(_))
 view = |count, selects, more| Ui.vstack(
 	{ padding: All(16), align: Fill, width: AtLeast(360) },
 	[
 		Ui.search_field(
 			cells.question.signal().map(|{ search, .. }| search),
-			{ label: "Find records", on_input: Engine.handle(|search| [cells.question.update(|question| { ..question, search })]) },
+			{ label: "Find records", on_input: Signals.handle(|search| [cells.question.update(|question| { ..question, search })]) },
 		),
-		Ui.button("Reverse", { on_press: Engine.does([cells.question.update(|question| { ..question, order: if (question.order == Oldest) Newest else Oldest })]) }),
-		Ui.button("Change Records", { on_press: Engine.does([cells.version.update(|version| version + 1)]) }),
+		Ui.button("Reverse", { on_press: Signals.does([cells.question.update(|question| { ..question, order: if (question.order == Oldest) Newest else Oldest })]) }),
+		Ui.button("Change Records", { on_press: Signals.does([cells.version.update(|version| version + 1)]) }),
 		pages(count),
 		choosing(count),
 		list(selects),
 		Ui.text(cells.chosen.signal().map(|set| "${set.count().to_str()} selected"), {}),
-		Engine.when(
+		Signals.when(
 			cells.page_failed.signal().map2(cells.choice_problem.signal(), |page, choice| page or choice == Unread),
 			|| Ui.hstack(
 				{},
 				[
 					Ui.text("The records could not be read.", {}),
-					Ui.button("Try Again", { on_press: Engine.does([cells.attempt.update(|n| n + 1)]) }),
+					Ui.button("Try Again", { on_press: Signals.does([cells.attempt.update(|n| n + 1)]) }),
 				],
 			),
 			|| Ui.empty(),
 		),
-		Engine.when(
+		Signals.when(
 			cells.choice_problem.signal().map(|problem| problem == Changed),
 			|| Ui.text("The records changed. Select the record again.", {}),
 			|| Ui.empty(),
@@ -204,8 +206,8 @@ view = |count, selects, more| Ui.vstack(
 # tag::paged-delete[]
 ## Delete says what it would remove, so that a spec can tell whether an
 ## earlier click came first. The line below says whether one still waits.
-deleting : () -> Elem(Engine.StoreRoot(_))
-deleting = || Engine.state(
+deleting : () -> Elem(Signals.StoreRoot(_))
+deleting = || Signals.state(
 	"",
 	|deleted| Ui.vstack(
 		{},
@@ -232,11 +234,11 @@ deleting = || Engine.state(
 # end::paged-delete[]
 
 ## The app selects the next record itself. The list doesn't scroll to it.
-selecting_next : () -> Elem(Engine.StoreRoot(_))
+selecting_next : () -> Elem(Signals.StoreRoot(_))
 selecting_next = || Ui.button(
 	"Select Next",
 	{
-		on_press: Engine.does([
+		on_press: Signals.does([
 			cells.chosen.update(
 				|set| match set.rows() {
 					Ok(rows) => set.only(RowSet.Rows.of(rows.runs().map(|{ first, .. }| first + 1)))
@@ -248,25 +250,25 @@ selecting_next = || Ui.button(
 )
 
 ## Ask for the same rows of the same records once more.
-reading_again : () -> Elem(Engine.StoreRoot(_))
-reading_again = || Ui.button("Read Again", { on_press: Engine.does([cells.attempt.update(|n| n + 1)]) })
+reading_again : () -> Elem(Signals.StoreRoot(_))
+reading_again = || Ui.button("Read Again", { on_press: Signals.does([cells.attempt.update(|n| n + 1)]) })
 
 ## A clock that starts its own timer again. It has nothing to do with the records.
-counting : () -> Elem(Engine.StoreRoot(_))
-counting = || Engine.watch_latest(
+counting : () -> Elem(Signals.StoreRoot(_))
+counting = || Signals.watch_latest(
 	cells.ticks.signal(),
-	|_| [Engine.timer(1000)],
-	Engine.react(|_, _| [cells.ticks.update(|n| n + 1)]),
+	|_| [Clock.timer(1000)],
+	Signals.react(|_, _| [cells.ticks.update(|n| n + 1)]),
 )
 
 # tag::paged-list[]
 ## Ask again when the question, the version, the window or the attempt changes. The latest
 ## wins. A failure keeps the last page, so the list never empties.
-pages : U64 -> Elem(Engine.StoreRoot(_))
-pages = |count| Engine.watch_latest(
-	{ question: cells.question.signal(), version: cells.version.signal(), window: cells.wanted.signal(), attempt: cells.attempt.signal() }.Engine.Signal,
+pages : U64 -> Elem(Signals.StoreRoot(_))
+pages = |count| Signals.watch_latest(
+	{ question: cells.question.signal(), version: cells.version.signal(), window: cells.wanted.signal(), attempt: cells.attempt.signal() }.Signals.Signal,
 	|{ question, version, window, .. }| [find.ask({ init: Value({ count, version }), input: { question, window } })],
-	Engine.react(
+	Signals.react(
 		|_, answer| match answer {
 			Ok(page) => [cells.page.set(page), cells.page_failed.set(Bool.False)]
 			Err(_) => [cells.page_failed.set(Bool.True)]
@@ -274,16 +276,16 @@ pages = |count| Engine.watch_latest(
 	),
 )
 
-list : [One, Many] -> Elem(Engine.StoreRoot(_))
+list : [One, Many] -> Elem(Signals.StoreRoot(_))
 list = |selects| {
 	selecting = {
 		chosen: cells.chosen.signal(),
 		line: line_of,
-		on_gesture: Engine.handle(|gesture| [cells.chosen.update(|set| set.asked(gesture)), cells.choice_problem.set(NoProblem)]),
+		on_gesture: Signals.handle(|gesture| [cells.chosen.update(|set| set.asked(gesture)), cells.choice_problem.set(NoProblem)]),
 		menu: |rows| [
 			Ui.menu_action({
 				title: "Select Only",
-				on_run: Engine.handle_by(rows, |these, _| [cells.chosen.update(|set| set.only(these))]),
+				on_run: Signals.handle_by(rows, |these, _| [cells.chosen.update(|set| set.only(these))]),
 			}),
 		],
 	}
@@ -296,7 +298,7 @@ list = |selects| {
 		{
 			page: cells.page.signal(),
 			key: |{ id, .. }| id.to_str(),
-			on_window: Engine.handle(|asked| [cells.wanted.set(asked)]),
+			on_window: Signals.handle(|asked| [cells.wanted.set(asked)]),
 			selection: if (selects == Many) SelectMany(selecting) else SelectOne(selecting),
 		},
 		|record| Ui.table_row({}, [Ui.text(record.item().map(|{ name, .. }| name), {})]),
@@ -305,11 +307,11 @@ list = |selects| {
 
 ## Ask the worker while gestures wait. They stay in the set until they are
 ## decided, so a failure loses none, and the next click asks again for all.
-choosing : U64 -> Elem(Engine.StoreRoot(_))
-choosing = |count| Engine.watch_latest(
-	{ chosen: cells.chosen.signal(), version: cells.version.signal(), search: cells.question.signal().map(|{ search, .. }| search), attempt: cells.attempt.signal() }.Engine.Signal,
+choosing : U64 -> Elem(Signals.StoreRoot(_))
+choosing = |count| Signals.watch_latest(
+	{ chosen: cells.chosen.signal(), version: cells.version.signal(), search: cells.question.signal().map(|{ search, .. }| search), attempt: cells.attempt.signal() }.Signals.Signal,
 	|{ chosen, version, search, .. }| if (chosen.is_waiting()) [choose.ask({ init: Value({ count, version }), input: { chosen, search } })] else [],
-	Engine.react(
+	Signals.react(
 		|_, answer| match answer {
 			Ok(Applied(set)) => [cells.chosen.update(|here| here.answered(set)), cells.choice_problem.set(NoProblem)]
 			Ok(RowsChanged(set)) => [cells.chosen.update(|here| here.answered(set)), cells.choice_problem.set(Changed)]

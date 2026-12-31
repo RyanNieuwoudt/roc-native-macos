@@ -2,11 +2,11 @@ import logic.Book
 import logic.Cards
 import logic.Contact
 import logic.Desk
-import pf.Engine exposing [Elem, File, Signal]
+import pf.Files exposing [File]
 import pf.Format
-import pf.Files
 import pf.RowSet
-import pf.Ui
+import pf.Signals exposing [Elem, Signal]
+import pf.SignalsUi as Ui
 import Editor
 import Shelf
 import State
@@ -18,11 +18,11 @@ Directory := [].{
 
 	# tag::contact-sidebar[]
 	## Everyone, and the largest companies. The job picks and counts them, so the page
-	## has at most 100. They have a cell of their own, and `Engine.derive` lets only a
+	## has at most 100. They have a cell of their own, and `Signals.derive` lets only a
 	## new total or another choice through. So the list does nothing when a person types.
 	sidebar : Format.Region -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	sidebar = |region| Engine.derive(
+		where [ctx.store : () -> Signals.Reach(ctx, _)]
+	sidebar = |region| Signals.derive(
 		State.cells.desk.signal().map(
 			|desk| {
 				{ total, is_ready, .. } = desk.shown()
@@ -31,14 +31,14 @@ Directory := [].{
 		),
 		|book| Ui.list(
 			{ label: "Groups", style: SourceList, width: Fill, height: Fill },
-			Engine.each(
-				book.map2(State.cells.companies.signal(), groups).map(|found| Engine.Rows.distinct(found, |{ group, .. }| Str.inspect(group))),
+			Signals.each(
+				book.map2(State.cells.companies.signal(), groups).map(|found| Signals.Rows.distinct(found, |{ group, .. }| Str.inspect(group))),
 				|line| {
 					entry = line.item()
 					Ui.row(
 						{
 							selected: entry.map(|{ is_chosen, .. }| if (is_chosen) Selected else Unselected),
-							on_select: Engine.handle_by(entry, |{ group, .. }, _| State.at_desk(|desk| desk.show_group(group))),
+							on_select: Signals.handle_by(entry, |{ group, .. }, _| State.at_desk(|desk| desk.show_group(group))),
 						},
 						[
 							Ui.text(entry.map(|{ name, .. }| name), { width: Fill, squeeze: Yield }),
@@ -56,17 +56,17 @@ Directory := [].{
 	## The list holds the rows near those in sight, and asks for others as the
 	## person scrolls. The group, the search and the order decide which rows there are.
 	table : () -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
+		where [ctx.store : () -> Signals.Reach(ctx, _)]
 	table = || {
 		page = State.shown()
 		Ui.overlay(
 			{ horizontal: Center, vertical: Center, height: Fill },
 			# Derived apart, so that a typed letter looks at no row.
-			Engine.derive(
+			Signals.derive(
 				page.map(|{ question, version, rows, start: first, lines, .. }| { question, version, total: rows, start: first, rows: lines }),
 				people_list,
 			),
-			Engine.when(page.map(|{ is_ready, people, .. }| is_ready and people == 0), || nobody(page.map(|{ question: { search, .. }, .. }| search)), Ui.empty),
+			Signals.when(page.map(|{ is_ready, people, .. }| is_ready and people == 0), || nobody(page.map(|{ question: { search, .. }, .. }| search)), Ui.empty),
 		)
 	}
 
@@ -82,7 +82,7 @@ Directory := [].{
 				Ui.text(hint, { style: Subheadline, color: SecondaryLabel, overflow: Wrap, align: Center }),
 			],
 		)
-		Engine.when(
+		Signals.when(
 			search.map(|typed| typed.trim().is_empty()),
 			|| message("person.2", "No contacts yet", "Add one with File > New Contact, or drop a vCard here."),
 			|| message("magnifyingglass", search.map(|typed| "No contacts match “${typed.trim()}”"), "Check the spelling or try another search."),
@@ -94,12 +94,12 @@ Directory := [].{
 	## The preview describes the selected people that the search lets the person
 	## see. The job that answered counted them, and read the card if it is one.
 	card : Format.Region -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
+		where [ctx.store : () -> Signals.Reach(ctx, _)]
 	card = |region| {
 		chosen = State.shown().map(|now| now.card)
 		Ui.box(
 			{ fill: TextBackground, padding: All(20), border: Line({ color: Separator, width: 1 }), radius: 12, width: Fill, height: Fill },
-			Engine.when(
+			Signals.when(
 				chosen.map(|s| s == Nobody),
 				|| Ui.vstack(
 					{ spacing: 8, align: Center, width: Fill },
@@ -108,7 +108,7 @@ Directory := [].{
 						Ui.text("No contact selected", { style: Headline, color: SecondaryLabel }),
 					],
 				),
-				|| Engine.when(
+				|| Signals.when(
 					chosen.map(
 						|state| match state {
 							Several(_) => Bool.True
@@ -124,9 +124,9 @@ Directory := [].{
 
 	## Ask before the selected people go that the page lets the person see. While a
 	## click waits for its row, nobody knows whom the person means, so ask about no one.
-	delete_chosen : () -> Engine.HandlerOf(ctx, payload)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	delete_chosen = || Engine.handle_by(
+	delete_chosen : () -> Signals.HandlerOf(ctx, payload)
+		where [ctx.store : () -> Signals.Reach(ctx, _)]
+	delete_chosen = || Signals.handle_by(
 		State.cells.desk.signal(),
 		|desk, _| match desk.chosen().rows() {
 			Ok(rows) => ask_about(rows)
@@ -139,7 +139,7 @@ Directory := [].{
 	## The one question before people go from the directory, however the person asked for
 	## it. The desk holds whom it is about. Return chooses the first button.
 	delete_alert : Format.Region -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
+		where [ctx.store : () -> Signals.Reach(ctx, _)]
 	delete_alert = |region| {
 		question = State.cells.desk.signal().map(|desk| desk.asking())
 		Ui.alert(
@@ -152,11 +152,11 @@ Directory := [].{
 			),
 			{
 				presentation: question.map(|asked| if (asked == NoQuestion) Dismissed else Presented),
-				detail: Engine.const("You can’t undo this."),
+				detail: Signals.const("You can’t undo this."),
 				style: Warning,
 				buttons: [
-					{ title: "Cancel", role: Cancel, on_press: Engine.handle(|_| State.at_desk(|desk| desk.cancel())) },
-					{ title: "Delete", role: Destructive, on_press: Engine.handle_by({ asked: question, drafts: State.cells.drafts.signal(), cards: State.cells.cards.signal() }.Engine.Signal, |{ asked, drafts, cards }, _| delete_people(asked, drafts, cards)) },
+					{ title: "Cancel", role: Cancel, on_press: Signals.handle(|_| State.at_desk(|desk| desk.cancel())) },
+					{ title: "Delete", role: Destructive, on_press: Signals.handle_by({ asked: question, drafts: State.cells.drafts.signal(), cards: State.cells.cards.signal() }.Signals.Signal, |{ asked, drafts, cards }, _| delete_people(asked, drafts, cards)) },
 				],
 			},
 		)
@@ -189,7 +189,7 @@ groups = |{ chosen, total, is_ready }, companies| {
 }
 
 people_list : Signal(ctx, Ui.ListPage(Book.Question, Book.Line)) -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
+	where [ctx.store : () -> Signals.Reach(ctx, _)]
 people_list = |page| Ui.paged_list(
 	{
 		label: "Contacts",
@@ -210,13 +210,13 @@ people_list = |page| Ui.paged_list(
 		# Save the user's column widths and order across launches.
 		remember: Remember("contacts"),
 		sort: State.cells.order.signal(),
-		on_sort: Handled(Engine.handle(|requested| [State.cells.order.set(requested)].concat(State.at_desk(|desk| desk.sort(directory_order(requested), is_grouped(requested)))))),
+		on_sort: Handled(Signals.handle(|requested| [State.cells.order.set(requested)].concat(State.at_desk(|desk| desk.sort(directory_order(requested), is_grouped(requested)))))),
 		# end::contact-columns[]
 	},
 	{
 		page,
 		key: line_key,
-		on_window: Engine.handle(|asked| State.at_desk(|desk| desk.scroll(asked))),
+		on_window: Signals.handle(|asked| State.at_desk(|desk| desk.scroll(asked))),
 		# The set takes each click and key press. Those about rows that the page
 		# does not have wait in it for the next job.
 		selection: SelectMany({
@@ -225,13 +225,13 @@ people_list = |page| Ui.paged_list(
 				Person({ id, .. }) => Row(id)
 				Letter(_) => Heading
 			},
-			on_gesture: Engine.handle(|gesture| State.at_desk(|desk| chosen_by(desk, gesture))),
+			on_gesture: Signals.handle(|gesture| State.at_desk(|desk| chosen_by(desk, gesture))),
 			# tag::contact-drag[]
 			# The file is made after the drop, by a job. The name has to be there
 			# before, so it says nothing about who is in the file.
 			drag_out: DragOut({
-				name: Engine.const("Contacts.vcf"),
-				on_drop: Engine.handle_by(State.cells.drops.signal(), |drops, { dragged, place }| dropped(drops, dragged, place)),
+				name: Signals.const("Contacts.vcf"),
+				on_drop: Signals.handle_by(State.cells.drops.signal(), |drops, { dragged, place }| dropped(drops, dragged, place)),
 			}),
 			# end::contact-drag[]
 			# tag::contact-menu[]
@@ -240,7 +240,7 @@ people_list = |page| Ui.paged_list(
 			menu: |rows| [
 				Ui.menu_action({
 					title: "Delete",
-					on_run: Engine.handle_by(rows, |these, _| ask_about(these)),
+					on_run: Signals.handle_by(rows, |these, _| ask_about(these)),
 				}),
 			],
 			# end::contact-menu[]
@@ -253,7 +253,7 @@ people_list = |page| Ui.paged_list(
 ## Somebody waits for a vCard of the people who were selected when the drag
 ## began. The export waits at the desk for the edits before it. A search can hide
 ## some of the people, and the question leaves them out.
-dropped : State.Drops, Try(RowSet.Dragged(Book.Question), [Waiting, RowsChanged]), Files.DropPlace -> List(Engine.Write(_))
+dropped : State.Drops, Try(RowSet.Dragged(Book.Question), [Waiting, RowsChanged]), Files.DropPlace -> List(Signals.Write(_))
 dropped = |{ last, places }, dragged, place| match dragged {
 	Ok({ rows, question }) => {
 		number = last + 1
@@ -306,8 +306,8 @@ sort_column = |key| match key {
 
 ## A letter has one child spanning all the columns. A person has one
 ## child per column, in declaration order even after the user moves one.
-row : Engine.RowRef(ctx, Book.Line) -> Ui.TableRow(Engine.Row(ctx, Book.Line))
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
+row : Signals.RowRef(ctx, Book.Line) -> Ui.TableRow(Signals.Row(ctx, Book.Line))
+	where [ctx.store : () -> Signals.Reach(ctx, _)]
 row = |line| {
 	person = line.item().map(
 		|entry| match entry {
@@ -316,7 +316,7 @@ row = |line| {
 		},
 	)
 	is_person = person.map(|{ is_person: is, .. }| is)
-	cell = |read| Engine.when(is_person, || Ui.text(person.map(read), { style: Caption1, color: SecondaryLabel, squeeze: Yield }), Ui.empty)
+	cell = |read| Signals.when(is_person, || Ui.text(person.map(read), { style: Caption1, color: SecondaryLabel, squeeze: Yield }), Ui.empty)
 	Ui.table_row(
 		{ kind: is_person.map(|is| if (is) Item else SectionHeader) },
 		[
@@ -338,7 +338,7 @@ field = |chosen, read| match chosen {
 
 ## Show the committed card, with a button to edit it.
 detail : Signal(ctx, Desk.Card(File)) -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _)]
+	where [ctx.store : () -> Signals.Reach(ctx, _)]
 detail = |chosen|
 	Ui.vstack(
 		{ spacing: 11, align: Fill, width: Fill },
@@ -354,9 +354,9 @@ detail = |chosen|
 							},
 						),
 						# The name is beside it.
-						Engine.const(Decorative),
-						Engine.handle_by(
-							{ chosen, desk: State.cells.desk.signal() }.Engine.Signal,
+						Signals.const(Decorative),
+						Signals.handle_by(
+							{ chosen, desk: State.cells.desk.signal() }.Signals.Signal,
 							|at, why| photo_not_shown(at, why),
 						),
 					),
@@ -377,14 +377,14 @@ detail = |chosen|
 				],
 			),
 			Ui.spacer(),
-			Ui.button("Edit", { on_press: Engine.handle_by(State.cells.cards.signal().map2(chosen, |cards, selection| (cards, selection)), |(cards, selection), _| Editor.edit_contact(cards, selection)) }),
+			Ui.button("Edit", { on_press: Signals.handle_by(State.cells.cards.signal().map2(chosen, |cards, selection| (cards, selection)), |(cards, selection), _| Editor.edit_contact(cards, selection)) }),
 		],
 	)
 
 ## Say that the photo is not shown, and give the card the one back that it had if Save
 ## was faster than the look at the new one. A file that could not be read can still be a
 ## good photo that the book has already, as when the person ejected its disk after Save.
-photo_not_shown : { chosen : Desk.Card(File), desk : State.People }, Ui.PictureFailure -> List(Engine.Write(_))
+photo_not_shown : { chosen : Desk.Card(File), desk : State.People }, Ui.PictureFailure -> List(Signals.Write(_))
 photo_not_shown = |{ chosen, desk }, why| match chosen {
 	One({ id, contact, .. }) => match (why, desk.replaced_photo(id)) {
 		(Unreadable, _) => [State.cells.notice.set("The photo of ${contact.name} could not be read.")]
@@ -414,7 +414,7 @@ selection_summary = |region, chosen| Ui.text(
 )
 
 ## Ask about these people, except those that the group or the search hides.
-ask_about : RowSet.Rows -> List(Engine.Write(_))
+ask_about : RowSet.Rows -> List(Signals.Write(_))
 ask_about = |rows| State.at_desk(|desk| desk.ask_to_drop(RowSet.none().only(rows)))
 
 ## Delete the people of the question. Their cards close, unless somebody typed in one.
@@ -443,13 +443,13 @@ tag_chips = |chosen| {
 			_ => []
 		},
 	)
-	Engine.when(
+	Signals.when(
 		tags.map(|items| !items.is_empty()),
 		|| Ui.wrap(
 			{ spacing_x: 6, spacing_y: 6 },
 			[
-				Engine.each(
-					tags.map(Engine.Rows.by_position),
+				Signals.each(
+					tags.map(Signals.Rows.by_position),
 					|tag|
 						Ui.box(
 							{ fill: ControlBackground, radius: 10, padding: Axes({ horizontal: 10, vertical: 4 }) },
@@ -468,7 +468,7 @@ tag_chips = |chosen| {
 ## The portrait and the search field already have a name beside or on them.
 detail_line : Str, Str, Signal(ctx, Str) -> Elem(ctx)
 detail_line = |symbol, label, value|
-	Engine.when(
+	Signals.when(
 		value.map(|text| !text.is_empty()),
 		|| Ui.form_row([Ui.image(symbol, { description: Described(label), color: SecondaryLabel }), Ui.text(value, { overflow: Wrap, width: Fill })]),
 		|| Ui.empty(),

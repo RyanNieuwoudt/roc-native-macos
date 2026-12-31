@@ -1,9 +1,11 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
+import pf.App
 import pf.Audio
-import pf.Engine exposing [Elem, File, Signal]
+import pf.Files
 import pf.Grants
-import pf.Ui
+import pf.Signals exposing [Elem, Signal]
+import pf.SignalsUi as Ui
 
 grants = Grants.use([Grants.audio, Grants.files])
 
@@ -11,56 +13,56 @@ grants = Grants.use([Grants.audio, Grants.files])
 ## bundled track. The host's `Audio` session handles transport, equalization
 ## and level measurement. The app posts commands and reads back status.
 ## Escape Assets demonstrates rejection of paths outside `assets/`.
-main : Engine.Program(_)
-main = Engine.program_store({}, |_boot| store.sending([sender]), |_boot| view())
+main : App.Program(_)
+main = Signals.program_store({}, |_boot| store.sending([sender]), |_boot| view())
 
 ## The initial playback status, before the host reports its own.
 idle : Audio.Status
 idle = { track: 0, generation: 0, state: Idle, position_ms: 0, duration_ms: 0, volume: 1, latency_ms: 0, visual_offset_ms: 0, output: { name: "", uid: "" }, eq: { processing: Equalized, preamp_db: 0, gains_db: List.repeat(0, 10) } }
 
-store = Engine.store(
+store = Signals.store(
 	Player,
 	{
 
 		## The commands that a press posts (`sender`).
-		outbox: Engine.outbox_cell({}),
-		track: Engine.cell(0.U64),
-		name: Engine.cell(""),
-		status: Engine.cell(idle),
-		equalizer: Engine.cell(idle.eq),
-		event: Engine.cell("Choose or drop an audio file."),
-		measuring: Engine.cell(Bool.False),
-		level: Engine.cell(Nothing),
-		ended: Engine.cell(0.U64),
-	}.Engine.Cells,
+		outbox: Signals.outbox_cell({}),
+		track: Signals.cell(0.U64),
+		name: Signals.cell(""),
+		status: Signals.cell(idle),
+		equalizer: Signals.cell(idle.eq),
+		event: Signals.cell("Choose or drop an audio file."),
+		measuring: Signals.cell(Bool.False),
+		level: Signals.cell(Nothing),
+		ended: Signals.cell(0.U64),
+	}.Signals.Cells,
 )
 
 # TODO(open-top-level)
 cells : {
-	outbox : Engine.OutboxCell(_, Audio.Command),
-	track : Engine.Cell(_, U64),
-	name : Engine.Cell(_, Str),
-	status : Engine.Cell(_, Audio.Status),
-	equalizer : Engine.Cell(_, Audio.Eq),
-	event : Engine.Cell(_, Str),
-	measuring : Engine.Cell(_, Bool),
-	level : Engine.Cell(_, Level),
-	ended : Engine.Cell(_, U64),
+	outbox : Signals.OutboxCell(_, Audio.Command),
+	track : Signals.Cell(_, U64),
+	name : Signals.Cell(_, Str),
+	status : Signals.Cell(_, Audio.Status),
+	equalizer : Signals.Cell(_, Audio.Eq),
+	event : Signals.Cell(_, Str),
+	measuring : Signals.Cell(_, Bool),
+	level : Signals.Cell(_, Level),
+	ended : Signals.Cell(_, U64),
 }
 cells = store.cells()
 
 ## What sends each command, for as long as the app runs.
-sender : Engine.StoreSender(_)
-sender = cells.outbox.sent_by(Engine.on_post(|command| [Audio.send(command)], Engine.ignore({})))
+sender : Signals.StoreSender(_)
+sender = cells.outbox.sent_by(Signals.on_post(|command| [Signals.command(Audio.send(command))], Signals.ignore({})))
 
 ## Post commands, which are sent in order.
-send : List(Audio.Command) -> List(Engine.Write(_))
+send : List(Audio.Command) -> List(Signals.Write(_))
 send = |commands| commands.map(|command| cells.outbox.post(command))
 
 caption : Ui.TextProps
 caption = { style: Caption1, color: SecondaryLabel }
 
-view : () -> Elem(Engine.StoreRoot(_))
+view : () -> Elem(Signals.StoreRoot(_))
 view = || {
 	status = cells.status.signal()
 	loaded = status.map(|s| s.state != Idle and s.state != Loading)
@@ -83,13 +85,13 @@ view = || {
 						{ label: "Playback position", size: Small },
 					),
 					Ui.spacer(),
-					Ui.button("Play Sample", { on_press: Engine.handle_by(cells.track.signal(), |track, _| sample(track + 1, "sample.wav")), icon: Symbol("music.note.list") }),
-					Ui.button("Escape Assets", { on_press: Engine.handle_by(cells.track.signal(), |track, _| sample(track + 1, "../tests/fixtures/clicks.wav")), size: Small }),
-					Ui.file_button("Choose Audio…", { on_files: Engine.handle_by(cells.track.signal(), received), filters: [Audio], icon: Symbol("waveform") }),
+					Ui.button("Play Sample", { on_press: Signals.handle_by(cells.track.signal(), |track, _| sample(track + 1, "sample.wav")), icon: Symbol("music.note.list") }),
+					Ui.button("Escape Assets", { on_press: Signals.handle_by(cells.track.signal(), |track, _| sample(track + 1, "../tests/fixtures/clicks.wav")), size: Small }),
+					Ui.file_button("Choose Audio…", { on_files: Signals.handle_by(cells.track.signal(), received), filters: [Audio], icon: Symbol("waveform") }),
 				],
 			),
 			Ui.drop_zone(
-				{ on_drop: Engine.handle_by(cells.track.signal(), received), padding: All(10) },
+				{ on_drop: Signals.handle_by(cells.track.signal(), received), padding: All(10) },
 				Ui.text("Drop an audio file here", { style: Headline, color: SecondaryLabel, align: Center, width: Fill }),
 			),
 			Ui.box(
@@ -98,17 +100,17 @@ view = || {
 					{ spacing: 8, align: Fill },
 					[
 						Ui.text({ name: cells.name.signal(), status }.Signal.map(|{ name, status: s }| headline(name, s)), { style: Headline, digits: Monospaced, overflow: TruncateMiddle, width: Fill }),
-						Ui.slider(status.map(|s| s.position_ms.to_i64_wrap()), { label: "Position", range: Engine.const({ min: 0, max: 60_000 }), on_input: Engine.handle(seeked), enabled: loaded, width: Fill }),
+						Ui.slider(status.map(|s| s.position_ms.to_i64_wrap()), { label: "Position", range: Signals.const({ min: 0, max: 60_000 }), on_input: Signals.handle(seeked), enabled: loaded, width: Fill }),
 						Ui.hstack(
 							{ spacing: 8 },
 							[
-								Ui.button("Play", { on_press: Engine.handle(|_| send([Play])), enabled: loaded, icon: Symbol("play.fill") }),
-								Ui.button("Pause", { on_press: Engine.handle(|_| send([Pause])), enabled: loaded, icon: Symbol("pause.fill") }),
-								Ui.button("Resume", { on_press: Engine.handle(|_| send([Resume])), enabled: loaded }),
-								Ui.button("Stop", { on_press: Engine.handle(|_| send([Stop])), enabled: loaded, icon: Symbol("stop.fill") }),
+								Ui.button("Play", { on_press: Signals.handle(|_| send([Play])), enabled: loaded, icon: Symbol("play.fill") }),
+								Ui.button("Pause", { on_press: Signals.handle(|_| send([Pause])), enabled: loaded, icon: Symbol("pause.fill") }),
+								Ui.button("Resume", { on_press: Signals.handle(|_| send([Resume])), enabled: loaded }),
+								Ui.button("Stop", { on_press: Signals.handle(|_| send([Stop])), enabled: loaded, icon: Symbol("stop.fill") }),
 								Ui.spacer(),
 								Ui.text("Volume", caption),
-								Ui.slider(status.map(|s| whole(s.volume * 100)), { label: "Volume", range: Engine.const({ min: 0, max: 100 }), on_input: Engine.handle(|value| send([Volume(value.to_f32() / 100)])), width: Fixed(120) }),
+								Ui.slider(status.map(|s| whole(s.volume * 100)), { label: "Volume", range: Signals.const({ min: 0, max: 100 }), on_input: Signals.handle(|value| send([Volume(value.to_f32() / 100)])), width: Fixed(120) }),
 							],
 						),
 					],
@@ -124,8 +126,8 @@ view = || {
 							[
 								Ui.text("Equalizer", { style: Headline }),
 								Ui.spacer(),
-								Ui.checkbox("Bypass", { checked: cells.equalizer.signal().map(|eq| eq.processing == Bypassed), on_change: Engine.handle(|on| send([Process(if (on) Bypassed else Equalized)])) }),
-								Ui.button("Flat", { on_press: Engine.handle(|_| send([Flat])) }),
+								Ui.checkbox("Bypass", { checked: cells.equalizer.signal().map(|eq| eq.processing == Bypassed), on_change: Signals.handle(|on| send([Process(if (on) Bypassed else Equalized)])) }),
+								Ui.button("Flat", { on_press: Signals.handle(|_| send([Flat])) }),
 							],
 						),
 						Ui.vstack({ spacing: 2, align: Fill }, band_sliders(cells.equalizer.signal())),
@@ -140,7 +142,7 @@ view = || {
 						Ui.hstack(
 							{},
 							[
-								Ui.checkbox("Measure levels", { checked: cells.measuring.signal(), on_change: Engine.handle(|on| [cells.measuring.set(on), cells.level.set(Nothing)]) }),
+								Ui.checkbox("Measure levels", { checked: cells.measuring.signal(), on_change: Signals.handle(|on| [cells.measuring.set(on), cells.level.set(Nothing)]) }),
 								Ui.spacer(),
 								Ui.text(cells.level.signal().map(readout), { digits: Monospaced }),
 							],
@@ -151,12 +153,12 @@ view = || {
 			),
 			Ui.text(cells.event.signal(), caption),
 			# What happened, and where playback stands, for the window's life.
-			Engine.watch(Engine.const({}), |_| [Audio.events()], Engine.react_by(cells.ended.signal(), happened)),
-			Engine.watch(
-				Engine.const({}),
+			Signals.watch(Signals.const({}), |_| [Audio.events()], Signals.react_by(cells.ended.signal(), happened)),
+			Signals.watch(
+				Signals.const({}),
 				|_| [Audio.status({ every_ms: 200 })],
 				# Playback advances without making every gain slider recompute.
-				Engine.react_by(
+				Signals.react_by(
 					cells.equalizer.signal(),
 					|equalizer, _, result| match result {
 						Ok(s) if s.eq == equalizer => [cells.status.set(s)]
@@ -167,10 +169,10 @@ view = || {
 			),
 			# Measuring only while the box is checked: unchecking ends the
 			# subscription, which turns the host's analysis off.
-			Engine.watch_latest(
+			Signals.watch_latest(
 				cells.measuring.signal(),
 				|on| if (on) [Audio.analysis({ every_ms: 100 })] else [],
-				Engine.react(
+				Signals.react(
 					|_, result| match result {
 						Ok(snap) => [cells.level.set(Measured({ rms: snap.rms_db, peak: snap.peak_db, band: loudest(snap.bands_db) }))]
 						Err(_) => []
@@ -186,23 +188,23 @@ level_meter : Signal(ctx, Audio.Status), Signal(ctx, Bool), Signal(ctx, I64) -> 
 level_meter = |status, measuring, level|
 	Ui.overlay(
 		{ vertical: Center, padding: Axes({ horizontal: 12, vertical: 0 }), height: Fixed(32) },
-		Engine.when(
+		Signals.when(
 			measuring,
-			|| Engine.when(status.map(|s| s.state == Playing), meter_surface, meter_panel),
+			|| Signals.when(status.map(|s| s.state == Playing), meter_surface, meter_panel),
 			meter_panel,
 		),
-		Ui.level_indicator(level, { label: "RMS level", range: Engine.const({ min: 0, max: 60 }), warning: Engine.const(From(48)), critical: Engine.const(From(57)), width: Fill }),
+		Ui.level_indicator(level, { label: "RMS level", range: Signals.const({ min: 0, max: 60 }), warning: Signals.const(From(48)), critical: Signals.const(From(57)), width: Fill }),
 	)
 
 meter_surface : () -> Elem(ctx)
 meter_surface = ||
 	Ui.surface(
-		Engine.const([]),
+		Signals.const([]),
 		{
 			description: Decorative,
-			pacing: Engine.const(Display),
-			background: Engine.const(meter_background),
-			shader: Engine.const(Shaders({ composite: Stage(meter_glow) })),
+			pacing: Signals.const(Display),
+			background: Signals.const(meter_background),
+			shader: Signals.const(Shaders({ composite: Stage(meter_glow) })),
 			height: Fixed(32),
 		},
 	)
@@ -224,7 +226,7 @@ meter_glow =
 
 ## One row per EQ band and one for the preamp: a label, a slider in whole
 ## dB and the gain the host applies.
-band_sliders : Signal(Engine.StoreRoot(_), Audio.Eq) -> List(Elem(Engine.StoreRoot(_)))
+band_sliders : Signal(Signals.StoreRoot(_), Audio.Eq) -> List(Elem(Signals.StoreRoot(_)))
 band_sliders = |equalizer| {
 	bands = Audio.band_centres_hz.map_with_index(
 		|hz, index| {
@@ -236,37 +238,37 @@ band_sliders = |equalizer| {
 	bands.append(row("Preamp", equalizer.map(|eq| eq.preamp_db), { min: -24, max: 12 }, |db| Preamp(db)))
 }
 
-row : Str, Signal(Engine.StoreRoot(_), F32), { min : I64, max : I64 }, (F32 -> Audio.Command) -> Elem(Engine.StoreRoot(_))
+row : Str, Signal(Signals.StoreRoot(_), F32), { min : I64, max : I64 }, (F32 -> Audio.Command) -> Elem(Signals.StoreRoot(_))
 row = |label, gain, range, command|
 	Ui.hstack(
 		{ spacing: 8 },
 		[
-			Ui.text(Engine.const(label), { ..caption, align: Trailing, width: Fixed(56) }),
-			Ui.slider(gain.map(whole), { label: Engine.const("${label} gain"), range: Engine.const(range), on_input: Engine.handle(|value| send([command(value.to_f32())])), size: Small, width: Fill }),
+			Ui.text(Signals.const(label), { ..caption, align: Trailing, width: Fixed(56) }),
+			Ui.slider(gain.map(whole), { label: Signals.const("${label} gain"), range: Signals.const(range), on_input: Signals.handle(|value| send([command(value.to_f32())])), size: Small, width: Fill }),
 			Ui.text(gain.map(|db| "${signed(whole(db))} dB"), { ..caption, digits: Monospaced, align: Trailing, width: Fixed(52) }),
 		],
 	)
 
 ## Files from the button or the drop zone: the first is loaded as the next
 ## track.
-received : U64, Engine.Received -> List(Engine.Write(_))
+received : U64, Files.Received -> List(Signals.Write(_))
 received = |track, { files, .. }|
 	match files.first() {
 		Ok(file) => load(track + 1, file)
 		Err(_) => []
 	}
 
-load : U64, File -> List(Engine.Write(_))
+load : U64, Files.File -> List(Signals.Write(_))
 load = |track, file| [cells.track.set(track), cells.name.set(file.name()), cells.event.set("Loading ${file.name()}…")].concat(send([Load({ track, file })]))
 
 ## `LoadAsset` takes a path relative to `assets/` without a file handle.
-sample : U64, Str -> List(Engine.Write(_))
+sample : U64, Str -> List(Signals.Write(_))
 sample = |track, path| [cells.track.set(track), cells.name.set(path), cells.event.set("Loading ${path}…")].concat(send([LoadAsset({ track, path })]))
 
-seeked : I64 -> List(Engine.Write(_))
+seeked : I64 -> List(Signals.Write(_))
 seeked = |value| send([Seek(value.max(0).to_u64_wrap())])
 
-happened : U64, {}, Try(Audio.Event, Audio.AudioError) -> List(Engine.Write(_))
+happened : U64, {}, Try(Audio.Event, Audio.AudioError) -> List(Signals.Write(_))
 happened = |ended, _, result|
 	match result {
 		Ok(Loaded(l)) => [cells.event.set("Loaded: ${clock(l.duration_ms)}, ${l.sample_rate.to_str()} Hz, ${l.channels.to_str()} channel${if (l.channels == 1) "" else "s"}")]

@@ -17,7 +17,8 @@ titles, checkmark and whether the queue can move.
 include::../examples/media-player/src/Commands.roc[tag=music-menu]
 ----
 
-File > Open… posts to an outbox, whose sender opens the panel. The songs then go
+File > Open… emits `OpenPanelAsked`, and `update` opens the panel with
+`Tea.send(Files.pick_files(...))`. The songs then go
 where dropped ones do, so nobody needs a mouse to add one.
 
 Pick `Ui.command_key("l")` for Command-L. A menu key takes precedence over
@@ -104,7 +105,7 @@ that `OrderedTable.apply` takes: `Put`, `Move` or `Remove`. Give the history a b
 include::../examples/todos/logic/Todos.roc[tag=task-history]
 ----
 
-Let everything that the user does go through one function, which here is `did`. It gets the name
+Let everything that the user does go through one function, which here is `apply_did`. It gets the name
 of the step and its changes:
 
 [source,roc]
@@ -112,7 +113,7 @@ of the step and its changes:
 include::../examples/todos/src/main.roc[tag=remove-task]
 ----
 
-`did` works out the way back while the old task and its place are still there. *Undo* makes
+`apply_did` works out the way back while the old task and its place are still there. *Undo* makes
 those changes and moves the step to the list for *Redo*, and a new step empties that list. The
 row that came back is selected, so that the user sees what happened:
 
@@ -150,8 +151,8 @@ include::../examples/todos/src/main.roc[tag=cut-task]
 ----
 
 Remove what was cut only when the answer is `Ok`. If the clipboard did not take it, the
-task stays and the page says so. Keep what to remove in the post, beside the text, because
-the user can cut another task before the answer comes:
+task stays and the page says so. Keep what to remove in the `Copy` value passed to the
+reply message, because the user can cut another task before the answer comes:
 
 [source,roc]
 ----

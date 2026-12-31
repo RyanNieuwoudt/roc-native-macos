@@ -52,9 +52,10 @@ Try these steps from the Counter example's directory.
 `roc test src/main.roc` runs the app's `expect` tests: those of every
 module of the app, and of the packages its header names by path, such as
 `logic/`. It works on any system. See the `expect` tests in
-`examples/todos` for an app that exercises its logic this way. Keep decisions
-(functions that return a store's writes) and logic pure, and test them there: `Store.store.after(writes).read(cell)` is the
-state after the writes, with no window.
+`examples/todos` for an app that exercises its logic this way. Keep TEA
+`update` transitions and pure logic free of side effects, and test them there
+(in a Signals app, `Store.store.after(writes).read(cell)` computes the state
+after a list of writes with no window).
 
 `roc run macos test` runs those `expect` tests, then the app's specs: each
 `tests/specs/<name>.scm` holds one behaviour spec, steps a person could take

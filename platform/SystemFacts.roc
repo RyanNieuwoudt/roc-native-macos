@@ -1,4 +1,6 @@
-import Engine
+import Boot
+import Effect
+import Environment
 
 ## The user's display settings at launch and as they change. Declare
 ## `media: SystemFacts.queries` in the program, initialize a store cell
@@ -23,9 +25,9 @@ SystemFacts := {
 
 	## Read every setting in the launch sample. A missing declaration
 	## names the first query to add to the program.
-	at_boot : Engine.Boot -> Try(SystemFacts, [Undeclared(Str)])
+	at_boot : Boot.Facts -> Try(SystemFacts, [Undeclared(Str)])
 	at_boot = |boot|
-		SystemFacts.from_matches(|name| Engine.boot_media(boot, name).map_ok(match_of))
+		SystemFacts.from_matches(|name| Boot.boot_media(boot, name).map_ok(match_of))
 
 	## Decode the same settings from a lookup supplied by the caller.
 	## Each query is read once, stopping at the first missing one.
@@ -53,9 +55,9 @@ SystemFacts := {
 
 	## Subscribe to the five settings in one effect site. Each subscription
 	## reports differences from boot, then later changes to its setting.
-	changes : () -> List(Engine.Ask(Change, [Refused]))
+	changes : () -> List(Effect.Ask(Change, [Refused]))
 	changes = ||
-		settings.map(|(name, decode)| Engine.media_changes(name).map_ok(|flag| decode(match_of(flag))))
+		settings.map(|(name, decode)| Environment.media_changes(name).map_ok(|flag| decode(match_of(flag))))
 
 	## Replace only the field named by this change.
 	apply : SystemFacts, Change -> SystemFacts

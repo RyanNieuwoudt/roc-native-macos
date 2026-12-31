@@ -342,13 +342,16 @@ commit. Keep dependencies used only by an app in its own header.
 
 The platform imports the roc-signals 0.11.0 engine package as `engine`.
 A platform can expose only its own modules. To let an app write
-`import pf.Engine`, `scripts/src/Facade.roc` generates `platform/Engine.roc`
-from the package's `Engine` and the platform's `HostEffects`, `Boot`,
-`ProgramCore` and `FileInternal`, in that order. The first definition
-of a name wins. The same generator produces `platform/Layout.roc`.
+`import pf.Signals`, `scripts/src/Facade.roc` generates `platform/Signals.roc`
+from the package's `Engine` and the platform's `ProgramCore`,
+`GivenInternal` and `WorkerRuntime`, in that order. The first
+definition of a name wins. The same generator produces `platform/Layout.roc`.
 Regenerate both files with `blueprint run build -- engine` and commit
-them. Edit `platform/Wire.roc` and `platform/Worker.roc` directly when
-their service contracts change.
+them. Edit `platform/Wire.roc`, `platform/Worker.roc`, `platform/Tea.roc`,
+`platform/TeaRuntime.roc`, `platform/TeaUi.roc`, `platform/SignalsUi.roc`
+and `platform/Look.roc` directly when their contracts change. Run
+`roc run scripts/ui_gen.roc -- --check` to verify declaration parity
+between `SignalsUi` and `TeaUi`.
 
 To take a newer engine, change the `engine` URL in `platform/main.roc` to
 the release's engine package, run `blueprint run build -- engine`, review

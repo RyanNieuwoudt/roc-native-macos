@@ -1,16 +1,17 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine
+import pf.Signals
+import pf.App
 import pf.Grants
-import pf.Ui
+import pf.SignalsUi as Ui
 
 grants = Grants.none
 
 ## A view-bearing element needs its own window.
-main : Engine.Program(_)
-main = Engine.program(
+main : App.Program(_)
+main = Signals.program(
 	|| Ui.windows([
-		Ui.window({ close: Handle(Engine.handle(|_| [])) }, Ui.text("First", {})),
+		Ui.window({ close: Handle(Signals.handle(|_| [])) }, Ui.text("First", {})),
 		Ui.text("Outside a window", {}),
 	]),
 )

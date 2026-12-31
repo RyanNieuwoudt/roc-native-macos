@@ -1,8 +1,10 @@
 import engine.Engine as Shared
 import engine.EngineHost
 import Boot
+import Clock
+import Effect
 import Environment
-import HostEffects
+import Program
 import ServiceWire
 import WorkerRuntime
 
@@ -10,115 +12,115 @@ import WorkerRuntime
 ## handing them to the pure engine. It stores no mounted application data.
 ProgramCore := [].{
 
-	## The shared program builder plus the platform declarations and worker registrations.
-	Program(st) :: {
-		shared : Shared.Program(st),
-		snapshot_declarations : List(U8),
-		workers : List(WorkerRuntime.Registration),
-		worker_names : List(Str),
-	}.{
-
-		## Register the worker tasks the program's requests may use.
-		with_workers : Program(st), List(WorkerRuntime.Registration) -> Program(st)
-		with_workers = |held, registrations| {
-			combined = held.workers.concat(registrations)
-			catalogue = match WorkerRuntime.catalogue(combined) {
-				Ok(task_names) => task_names
-				Err(err) => crash WorkerRuntime.format_catalogue_error(err)
-			}
-			{ ..held, workers: combined, worker_names: catalogue }
-		}
-
-	}
-
 	## An app can omit boot facts while still supplying a view.
-	program : (() -> Shared.Elem(Shared.Root)) -> Program({})
+	program : (() -> Shared.Elem(Shared.Root)) -> Program.Program(EngineHost.App({}))
 	program = |view| ProgramCore.program_boot({}, |_| view())
 
 	## Initialize directly from the sample taken at mount.
-	program_boot : Boot.ProgramProps, (Boot.Facts -> Shared.Elem(Shared.Root)) -> Program({})
-	program_boot = |props, view| wrap(props, EngineHost.program_raw({ max_inflight: props.max_inflight }, |bytes| view(boot_facts(props, bytes))))
+	program_boot : Boot.ProgramProps, (Boot.Facts -> Shared.Elem(Shared.Root)) -> Program.Program(EngineHost.App({}))
+	program_boot = |props, view| to_program(wrap_raw(props, EngineHost.program_raw({ max_inflight: props.max_inflight }, |bytes| view(boot_facts(props, bytes)))))
 
 	## Store and view receive the same checked boot sample.
-	program_store : Boot.ProgramProps, (Boot.Facts -> Shared.Store(st, h)), (Boot.Facts -> Shared.Elem(Shared.StoreRoot(st))) -> Program(st)
-	program_store = |props, start, view| wrap(
-		props,
-		EngineHost.program_raw_store(
-			{ max_inflight: props.max_inflight },
-			|bytes| {
-				facts = boot_facts(props, bytes)
-				{ start: start(facts), view: view(facts) }
-			},
+	program_store : Boot.ProgramProps, (Boot.Facts -> Shared.Store(st, h)), (Boot.Facts -> Shared.Elem(Shared.StoreRoot(st))) -> Program.Program(EngineHost.App(st))
+	program_store = |props, start, view| to_program(
+		wrap_raw(
+			props,
+			EngineHost.program_raw_store(
+				{ max_inflight: props.max_inflight },
+				|bytes| {
+					facts = boot_facts(props, bytes)
+					{ start: start(facts), view: view(facts) }
+				},
+			),
 		),
 	)
 
 	## Validate boot input without making live facts available to the first frame.
-	program_startup : Boot.ProgramProps, Shared.Entries(route), (route -> Shared.Elem(Shared.Root)) -> Program({})
-	program_startup = |props, entries, view| wrap(
-		props,
-		EngineHost.program_startup(
-			{ max_inflight: props.max_inflight },
-			entries,
-			{
-				check: |bytes| {
-					_ = boot_facts(props, bytes)
-					{}
+	program_startup : Boot.ProgramProps, Shared.Entries(route), (route -> Shared.Elem(Shared.Root)) -> Program.Program(EngineHost.App({}))
+	program_startup = |props, entries, view| to_program(
+		wrap_raw(
+			props,
+			EngineHost.program_startup(
+				{ max_inflight: props.max_inflight },
+				entries,
+				{
+					check: |bytes| {
+						_ = boot_facts(props, bytes)
+						{}
+					},
+					view,
 				},
-				view,
-			},
+			),
 		),
 	)
 
 	## The fixed route constructs both the initial store and the view.
-	program_startup_store : Boot.ProgramProps, Shared.Entries(route), (route -> Shared.Store(st, h)), (route -> Shared.Elem(Shared.StoreRoot(st))) -> Program(st)
-	program_startup_store = |props, entries, start, view| wrap(
-		props,
-		EngineHost.program_startup_store(
-			{ max_inflight: props.max_inflight },
-			entries,
-			{
-				check: |bytes| {
-					_ = boot_facts(props, bytes)
-					{}
+	program_startup_store : Boot.ProgramProps, Shared.Entries(route), (route -> Shared.Store(st, h)), (route -> Shared.Elem(Shared.StoreRoot(st))) -> Program.Program(EngineHost.App(st))
+	program_startup_store = |props, entries, start, view| to_program(
+		wrap_raw(
+			props,
+			EngineHost.program_startup_store(
+				{ max_inflight: props.max_inflight },
+				entries,
+				{
+					check: |bytes| {
+						_ = boot_facts(props, bytes)
+						{}
+					},
+					start,
+					view,
 				},
-				start,
-				view,
-			},
+			),
 		),
 	)
-
-	## Check the default page with an empty boot sample. Calling this in a
-	## top-level constant checks the mount at compile time, including the
-	## platform's service declarations. The result is the command batch size.
-	mounts : Program(st) -> U64
-	mounts = |program_to_check| {
-		(_, commands, _) = (ProgramCore.driver(program_to_check).init)([])
-		commands.len()
-	}
-
-	## Bind the engine driver with platform declarations and service checks.
-	driver : Program(st) -> EngineHost.Driver(st)
-	driver = engine_driver
-
-	## Give an answer to its request in a turn of its own, after the platform has
-	## added to an answer of its environment service what this program declared.
-	deliver_answer : Program(st), EngineHost.App(st), List(U8), List(U8), { id : U64, record : List(U8), handles : List(Box(U64)) } -> (EngineHost.App(st), List(U8), List(U8))
-	deliver_answer = |Program.({ snapshot_declarations, .. }), state, cmds, work, { id, record, handles }| EngineHost.deliver_answer(state, cmds, work, id, Environment.prepare_result(snapshot_declarations, record), handles)
-
-	## Run the handler of an answer in a turn that answers share, after the same
-	## addition. The host gives every answer to the program through this.
-	collect_answer : Program(st), EngineHost.App(st), { id : U64, record : List(U8), handles : List(Box(U64)) } -> EngineHost.App(st)
-	collect_answer = |Program.({ snapshot_declarations, .. }), state, { id, record, handles }| EngineHost.collect_answer(state, id, Environment.prepare_result(snapshot_declarations, record), handles)
-
-	## The worker catalogue a worker thread uses without mounting a window.
-	workers : Program(st) -> List(WorkerRuntime.Registration)
-	workers = |Program.({ workers: catalogue, .. })| catalogue
-
 }
 
-engine_driver : ProgramCore.Program(st) -> EngineHost.Driver(st)
-engine_driver = |program| {
-	ProgramCore.Program.({ shared, worker_names, .. }) = program
+RawProgram(st) : { shared : Shared.Program(st), snapshot_declarations : List(U8) }
+
+to_program : RawProgram(st) -> Program.Program(EngineHost.App(st))
+to_program = |raw| Program.with_driver_builder(
+	program_drivers(raw, []),
+	|worker_names| program_drivers(raw, worker_names),
+)
+
+program_drivers : RawProgram(st), List(Str) -> (Program.Driver(EngineHost.App(st)), Program.HostDriver(EngineHost.App(st)))
+program_drivers = |raw, worker_names| {
+	plain = engine_driver(raw, worker_names)
+	driver : Program.Driver(EngineHost.App(st))
+	driver = {
+		version: plain.version,
+		keys: plain.keys,
+		init: plain.init,
+		event: EngineHost.deliver_event,
+		handles: EngineHost.deliver_handles,
+		collect: plain.collect,
+		settle: EngineHost.settle_answers,
+	}
+	host : Program.HostDriver(EngineHost.App(st))
+	host = {
+		init: |boot| {
+			(state, cmds, work) = (plain.init)(boot)
+			{ cmds, state: Box.box(state), work }
+		},
+		event: |boxed, buf, wbuf, node, handler, payload| {
+			(next, cmds, work) = EngineHost.deliver_event(Box.unbox(boxed), buf, wbuf, node, handler, payload)
+			{ cmds, state: Box.box(next), work }
+		},
+		handles: |boxed, buf, wbuf, node, handler, record, blobs| {
+			(next, cmds, work) = EngineHost.deliver_handles(Box.unbox(boxed), buf, wbuf, node, handler, record, blobs)
+			{ cmds, state: Box.box(next), work }
+		},
+		collect: |boxed, id, record, handles| Box.box((plain.collect)(Box.unbox(boxed), id, record, handles)),
+		settle: |boxed, buf, wbuf| {
+			(next, cmds, work) = EngineHost.settle_answers(Box.unbox(boxed), buf, wbuf)
+			{ cmds, state: Box.box(next), work }
+		},
+	}
+	(driver, host)
+}
+
+engine_driver : RawProgram(st), List(Str) -> EngineHost.Driver(st)
+engine_driver = |{ shared, snapshot_declarations }, worker_names| {
 	checked = EngineHost.with_service_check(
 		shared,
 		|kind, bytes| WorkerRuntime.check(worker_names, kind, bytes).map_err(WorkerRuntime.format_check_error),
@@ -133,13 +135,13 @@ engine_driver = |program| {
 			}
 			do_init(boot)
 		},
-		answer: |state, cmds, work, id, record, handles| ProgramCore.deliver_answer(program, state, cmds, work, { id, record, handles }),
-		collect: |state, id, record, handles| ProgramCore.collect_answer(program, state, { id, record, handles }),
+		answer: |state, cmds, work, id, record, handles| EngineHost.deliver_answer(state, cmds, work, id, Environment.prepare_result(snapshot_declarations, record), handles),
+		collect: |state, id, record, handles| EngineHost.collect_answer(state, id, Environment.prepare_result(snapshot_declarations, record), handles),
 	}
 }
 
-wrap : Boot.ProgramProps, Shared.Program(st) -> ProgramCore.Program(st)
-wrap = |props, raw| {
+wrap_raw : Boot.ProgramProps, Shared.Program(st) -> RawProgram(st)
+wrap_raw = |props, raw| {
 	if props.zone_days > 7305 {
 		crash "contract: ProgramProps.zone_days must be at most 7305"
 	}
@@ -159,14 +161,10 @@ wrap = |props, raw| {
 		declared,
 		|kind, bytes| check_media_service(media, kind, bytes).map_err(format_media_check_error),
 	)
-	ProgramCore.Program.(
-		{
-			shared,
-			snapshot_declarations: Environment.snapshot_declarations(props),
-			workers: [],
-			worker_names: [],
-		},
-	)
+	{
+		shared,
+		snapshot_declarations: Environment.snapshot_declarations(props),
+	}
 }
 
 MediaCheckError : [InvalidPayload(Environment.MediaQueryError), UndeclaredQuery(Str)]
@@ -209,7 +207,7 @@ expect {
 		{ storage_keys: ["state"], media: ["(color)"], zone_days: 10, session_keys: ["draft"], env_vars: ["APP_FLAG"] },
 		|_| Shared.text(""),
 	)
-	bytes = (ProgramCore.driver(program).keys)()
+	bytes = (Program.driver(program).keys)()
 	var $at = 0.U64
 	var $sections = []
 	while $at < bytes.len() {
@@ -224,29 +222,29 @@ expect {
 
 ## Through the driver a non-final interval tick updates the view and keeps the request live.
 expect {
-	program = ProgramCore.program(
-		|| Shared.state(
-			"waiting",
-			|status| Shared.element(
-				"main",
-				[],
-				[
-					Shared.text_s(status.signal()),
-					Shared.watch_latest(
-						Shared.const({}),
-						|_| [HostEffects.interval(47)],
-						status.on_result(
-							|_, _, outcome| match outcome {
-								Ok(ms) => "tick ${ms.to_str()}"
-								Err(_) => "clock error"
-							},
-						),
+	props : Boot.ProgramProps
+	props = {}
+	view = || Shared.state(
+		"waiting",
+		|status| Shared.element(
+			"main",
+			[],
+			[
+				Shared.text_s(status.signal()),
+				Shared.watch_latest(
+					Shared.const({}),
+					|_| [Clock.interval(47)],
+					status.on_result(
+						|_, _, outcome| match outcome {
+							Ok(ms) => "tick ${ms.to_str()}"
+							Err(_) => "clock error"
+						},
 					),
-				],
-			),
+				),
+			],
 		),
 	)
-	driver = ProgramCore.driver(program)
+	driver = engine_driver(wrap_raw(props, EngineHost.program_raw({ max_inflight: props.max_inflight }, |_| view())), [])
 	(initial, issued, _) = (driver.init)([])
 	tick = |ms| ServiceWire.put_i64([32, 0, 5, 0, 0, 0, 0, 0, 8, 0, 0, 0], ms)
 	(first, update_one, _) = (driver.answer)(initial, [], [], 1, tick(100), [])
@@ -260,31 +258,30 @@ expect {
 ## A subscription delivers each non-final frame through its ordinary reader.
 expect {
 	query = "(prefers-color-scheme: dark)"
-	program = ProgramCore.program_boot(
-		{ media: [query] },
-		|_| Shared.state(
-			"waiting",
-			|status| Shared.element(
-				"main",
-				[],
-				[
-					Shared.text_s(status.signal()),
-					Shared.watch_latest(
-						Shared.const({}),
-						|_| [HostEffects.media_changes(query)],
-						status.on_result(
-							|_, _, result| match result {
-								Ok(Bool.True) => "dark"
-								Ok(Bool.False) => "light"
-								Err(_) => "refused"
-							},
-						),
+	props : Boot.ProgramProps
+	props = { media: [query] }
+	view = |_| Shared.state(
+		"waiting",
+		|status| Shared.element(
+			"main",
+			[],
+			[
+				Shared.text_s(status.signal()),
+				Shared.watch_latest(
+					Shared.const({}),
+					|_| [Environment.media_changes(query)],
+					status.on_result(
+						|_, _, result| match result {
+							Ok(Bool.True) => "dark"
+							Ok(Bool.False) => "light"
+							Err(_) => "refused"
+						},
 					),
-				],
-			),
+				),
+			],
 		),
 	)
-	driver = ProgramCore.driver(program)
+	driver = engine_driver(wrap_raw(props, EngineHost.program_raw({ max_inflight: props.max_inflight }, |bytes| view(boot_facts(props, bytes)))), [])
 	(initial, _, _) = (driver.init)([])
 	media = |flag| [32.U8, 0, 22, 0, 0, 0, 0, 0, 1, 0, 0, 0, flag]
 	(first, dark, _) = (driver.answer)(initial, [], [], 1, media(1), [])
@@ -297,34 +294,33 @@ expect {
 ## An environment answer reads the same whether it has a turn of its own or
 ## shares one. Each path has to add the declarations first.
 expect {
-	program = ProgramCore.program_boot(
-		{ media: ["(color)"], storage_keys: ["theme"], session_keys: ["draft"] },
-		|_| Shared.state(
-			"waiting",
-			|status| Shared.element(
-				"main",
-				[],
-				[
-					Shared.text_s(status.signal()),
-					Shared.watch_latest(
-						Shared.const({}),
-						|_| [HostEffects.environment({})],
-						status.on_result(
-							|_, _, result| match result {
-								Ok(fresh) => fresh.storage.fold("", |text, (key, value)| "${text}${key}=${value}")
-								Err(_) => "refused"
-							},
-						),
+	props : Boot.ProgramProps
+	props = { media: ["(color)"], storage_keys: ["theme"], session_keys: ["draft"] }
+	view = |_| Shared.state(
+		"waiting",
+		|status| Shared.element(
+			"main",
+			[],
+			[
+				Shared.text_s(status.signal()),
+				Shared.watch_latest(
+					Shared.const({}),
+					|_| [Environment.snapshot({})],
+					status.on_result(
+						|_, _, result| match result {
+							Ok(fresh) => fresh.storage.fold("", |text, (key, value)| "${text}${key}=${value}")
+							Err(_) => "refused"
+						},
 					),
-				],
-			),
+				),
+			],
 		),
 	)
 	facts : Boot.Facts
 	facts = { url: "/", now_ms: 1, seed: 2, media: [("(color)", True)], storage: [("theme", "dark")], session: [] }
 	body = Boot.write_snapshot(facts)
 	answer = ServiceWire.put_u32([32, 1, 31, 0, 0, 0, 0, 0], body.len().to_u32_wrap()).concat(body)
-	driver = ProgramCore.driver(program)
+	driver = engine_driver(wrap_raw(props, EngineHost.program_raw({ max_inflight: props.max_inflight }, |bytes| view(boot_facts(props, bytes)))), [])
 	mounted = || {
 		(state, _, _) = (driver.init)([])
 		state

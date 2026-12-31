@@ -1,13 +1,14 @@
 app [grants, main] { pf: platform "../../../platform/main.roc" }
 
-import pf.Engine
+import pf.App
 import pf.Grants
-import pf.Ui
+import pf.Signals
+import pf.SignalsUi as Ui
 
 ## One list in an order of its own, with as many rows as the boot storage says, of
 ## which three move, and then many leave and come back. Its rows can be dragged (README.adoc).
-main : Engine.Program(_)
-main = Engine.program_store(
+main : App.Program(_)
+main = Signals.program_store(
 	{ storage_keys: [size_key, picked_key] },
 	|boot| store.with_initial(cells.steps.rows, steps(size_of(boot))),
 	|boot| view(size_of(boot), number(boot, picked_key)),
@@ -22,22 +23,22 @@ size_of = |boot| number(boot, size_key)
 ## How many rows "Pick many" selects, for a drag of them all.
 picked_key = "ordered-picked"
 
-number = |boot, key| U64.from_str(Engine.boot_storage(boot, key) ?? "") ?? 1000
+number = |boot, key| U64.from_str(App.boot_storage(boot, key) ?? "") ?? 1000
 
-store = Engine.store(
+store = Signals.store(
 	Bench,
 	{
-		steps: Engine.selectable_ordered_table({ rows: Engine.OrderedTable.empty({}), selectable: |_, _| Bool.True }),
-		evens: Engine.cell(Bool.False),
-	}.Engine.Cells,
+		steps: Signals.selectable_ordered_table({ rows: Signals.OrderedTable.empty({}), selectable: |_, _| Bool.True }),
+		evens: Signals.cell(Bool.False),
+	}.Signals.Cells,
 )
 
 # TODO(open-top-level)
-cells : { steps : Engine.SelectableOrderedTable(_, U64, U64), evens : Engine.Cell(_, Bool) }
+cells : { steps : Signals.SelectableOrderedTable(_, U64, U64), evens : Signals.Cell(_, Bool) }
 cells = store.cells()
 
-steps : U64 -> Engine.OrderedTable(U64, U64)
-steps = |size| Engine.OrderedTable.from_list((0.U64).until(size).fold(List.with_capacity(size), |rows, key| rows.append({ key, row: 0 }))) ?? Engine.OrderedTable.empty({})
+steps : U64 -> Signals.OrderedTable(U64, U64)
+steps = |size| Signals.OrderedTable.from_list((0.U64).until(size).fold(List.with_capacity(size), |rows, key| rows.append({ key, row: 0 }))) ?? Signals.OrderedTable.empty({})
 
 ## Remove one row in 32 in one turn, as "Clear Completed" does. A write that went over the
 ## whole table, or over the writes before it, would cost the square of the size.
@@ -50,7 +51,7 @@ many_back = |size| (0.U64).until(size // 32).fold(List.with_capacity(size // 32)
 
 ## A move in sight, one out of sight, and one from the top to the end, which the list then
 ## shows.
-view : U64, U64 -> Engine.Elem(Engine.StoreRoot(_))
+view : U64, U64 -> Signals.Elem(Signals.StoreRoot(_))
 view = |size, picked| {
 	middle = size // 2
 	Ui.vstack(
@@ -70,13 +71,13 @@ view = |size, picked| {
 			),
 			Ui.ordered_list(
 				{ label: "Bench steps", opening_height: 420 },
-				SelectMany({ table: cells.steps, on_move: Handled(Engine.handle(|{ keys, place }| [cells.steps.rows.update(|rows| rows.apply(keys.map(|key| Move(key, place))))])) }),
+				SelectMany({ table: cells.steps, on_move: Handled(Signals.handle(|{ keys, place }| [cells.steps.rows.update(|rows| rows.apply(keys.map(|key| Move(key, place))))])) }),
 				{ query: cells.evens.signal(), keep: |evens| |key, _| !evens or key % 2 == 0 },
-				|key, step| Ui.table_row({}, [Ui.editable_text(key.map2(step.signal(), |k, changes| if (changes == 0) "Item ${k.to_str()}" else "Item ${k.to_str()} changed ${changes.to_str()}"), { on_commit: Engine.handle(|_| []) })]),
+				|key, step| Ui.table_row({}, [Ui.editable_text(key.map2(step.signal(), |k, changes| if (changes == 0) "Item ${k.to_str()}" else "Item ${k.to_str()} changed ${changes.to_str()}"), { on_commit: Signals.handle(|_| []) })]),
 			),
 		],
 	)
 }
 
-command : Str, List(_) -> Engine.Elem(Engine.StoreRoot(_))
-command = |caption, writes| Ui.button(Engine.const(caption), { on_press: Engine.does(writes), size: Small })
+command : Str, List(_) -> Signals.Elem(Signals.StoreRoot(_))
+command = |caption, writes| Ui.button(Signals.const(caption), { on_press: Signals.does(writes), size: Small })

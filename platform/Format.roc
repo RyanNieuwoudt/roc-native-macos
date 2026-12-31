@@ -8,12 +8,27 @@ import time.GregorianDate
 Format := [].{
 
 	## How one region writes dates, times and numbers. `boot.region` and
-	## `Engine.environment({})` give the user's.
+	## `App.environment({})` give the user's.
 	##
 	## Its parts are in a box, so a cell or a signal that holds it copies one reference.
 	Region :: { parts : Box(Parts) }.{
 		is_eq : Region, Region -> Bool
 		is_eq = |Region.(a), Region.(b)| Box.unbox(a.parts) == Box.unbox(b.parts)
+
+		## Encode a region's conventions for `Wire.Sendable` or other Roc codecs.
+		encoder_for = |format| {
+			encode = WireConventions.encoder_for(format)
+			|r, state| encode(WireConventions.(Format.conventions(r)), state)
+		}
+
+		## Decode a region's conventions and rebuild its compiled date/time parts.
+		parser_for = |format| {
+			parse = WireConventions.parser_for(format)
+			|state| {
+				{ value: WireConventions.(c), rest } = parse(state)?
+				Ok({ value: Format.region(c), rest })
+			}
+		}
 	}
 
 	## What the host reports of a region. The patterns are those of Unicode, as in
@@ -155,6 +170,13 @@ Format := [].{
 }
 
 Parts : { said : Format.Conventions, date : List(DatePart), time : List(TimePart) }
+
+## Private nominal wrapper so `Format.Region` can derive `encoder_for` and `parser_for`
+## for any Roc codec format without pulling wire dependencies into `Format`.
+WireConventions := Format.Conventions.{
+	encoder_for : _
+	parser_for : _
+}
 
 DatePart : [Text(Str), Year, ShortYear, Month, PaddedMonth, MonthName, Day, PaddedDay]
 

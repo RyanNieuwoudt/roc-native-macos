@@ -1,5 +1,5 @@
 import engine.EngineHost
-import Engine
+import Clock
 import HostName
 import ServiceWire
 import TcpHost
@@ -20,12 +20,12 @@ Tcp := [].{
 		## Covers the name lookup and every address tried. When the app first
 		## reaches an address on the local network, macOS asks the person, who can
 		## take longer than this.
-		connect_timeout : [Ms(Engine.Milliseconds)] ?? Ms(5_000),
+		connect_timeout : [Ms(Clock.Milliseconds)] ?? Ms(5_000),
 
 		## The longest that a read waits, and that a write waits for the server to
 		## take more. A long write that moves on does not time out, and nor does a
 		## long line that keeps coming.
-		io_timeout : [Ms(Engine.Milliseconds), Unlimited] ?? Ms(30_000),
+		io_timeout : [Ms(Clock.Milliseconds), Unlimited] ?? Ms(30_000),
 
 		## Only for `connect_tls!`: who may vouch for the server. `SystemAnd(pem)`
 		## adds the certificates of a company's own authority, for example, to the

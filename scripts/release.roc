@@ -21,6 +21,7 @@ import src/Spec
 import src/SpecFile
 import src/SpecRun
 import src/Tar
+import src/TcpServer
 import src/Release
 
 ## The `release` task: the steps of `.github/workflows/release.yml` after the
@@ -452,8 +453,8 @@ test! = |root, dir, binaries, require_fixtures, nightly_report| {
 			{ programs: "${work}/apps", apps: "${work}/apps", require_bundles: Bool.False }
 		}
 	}
-	var $failed = []
-	var $passed = 0.U64
+	var $planned = []
+	var $all_specs = []
 	for project in archived {
 		# The app's bare program, and the one inside its bundle when
 		# `roc run macos build` made one there (the cross-compiling jobs do).
@@ -470,30 +471,47 @@ test! = |root, dir, binaries, require_fixtures, nightly_report| {
 		# program uses its own copy in Contents/Resources.
 		bundled = if (has_bundle) [{ exe: in_app, label: "${project.output}.app" }] else []
 		cases = SpecRun.tests!(project.dir, SpecFile.names(names_in!("${project.dir}/tests/specs") ?? []).map(|file| "tests/specs/${file}"))
-		if cases.is_empty() {
-			$failed = $failed.append("${project.output} has no spec")
+		for name in cases {
+			$all_specs = $all_specs.append({ dir: project.dir, spec: name })
 		}
-		for { exe, label } in [{ exe: "${programs}/${project.output}", label: project.output }].concat(bundled) {
-			for name in cases {
-				match run_case!(project.dir, exe, name) {
-					Ok({}) => {
-						note!("release: PASS ${label}/${name}")
-						$passed = $passed + 1
-					}
-					Err(problem) => {
-						warn!("release: FAIL ${label}/${name}: ${problem}")
-						$failed = $failed.append("${label}/${name}")
+		$planned = $planned.append({ project, runners: [{ exe: "${programs}/${project.output}", label: project.output }].concat(bundled), cases })
+	}
+	TcpServer.during!(
+		$all_specs,
+		|| {
+			var $failed = []
+			var $passed = 0.U64
+			for { project, runners, cases } in $planned {
+				if cases.is_empty() {
+					$failed = $failed.append("${project.output} has no spec")
+				}
+				for { exe, label } in runners {
+					for name in cases {
+						match run_case!(project.dir, exe, name) {
+							Ok({}) => {
+								note!("release: PASS ${label}/${name}")
+								$passed = $passed + 1
+							}
+							Err(problem) => {
+								warn!("release: FAIL ${label}/${name}: ${problem}")
+								$failed = $failed.append("${label}/${name}")
+							}
+						}
 					}
 				}
 			}
-		}
+			if $failed.is_empty() {
+				note!("release: ${$passed.to_str()} specs passed against ${bundle}")
+				Ok({})
+			} else {
+				Err(Failed("${$failed.len().to_str()} failed: ${Str.join_with($failed, ", ")}"))
+			}
+		},
+	) ? |problem| match problem {
+		NoServer(msg) => msg
+		Failed(msg) => msg
 	}
-	if $failed.is_empty() {
-		note!("release: ${$passed.to_str()} specs passed against ${bundle}")
-		Ok({})
-	} else {
-		Err("${$failed.len().to_str()} failed: ${Str.join_with($failed, ", ")}")
-	}
+	Ok({})
 }
 
 unpack! : Str, Str, Str, Str, Str => Try(List(App), Str)

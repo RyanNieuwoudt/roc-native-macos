@@ -85,7 +85,7 @@ enum ElementKindTests {
             }
             let emitted = try uiNames()
             let missing = emitted.subtracting(registered)
-            try check(missing.isEmpty, "Unregistered Ui.roc names: \(missing.sorted()).")
+            try check(missing.isEmpty, "Unregistered SignalsUi.roc / TeaUi.roc names: \(missing.sorted()).")
         })
         cases.append(Case("ElementKindTests.usualWordsHaveAFixture") {
             var named: Set<String> = ["length", "squeeze"]
@@ -93,7 +93,7 @@ enum ElementKindTests {
                 for (name, _) in fixture.layout + fixture.paint + fixture.model { usualKey(fixture.name, name).map { _ = named.insert($0) } }
             }
             let keys = Set(try usualWords.get().keys)
-            try check(named == keys, "No fixture has the attribute of these usual words in Ui.roc, or Ui.roc has no such word: \(named.symmetricDifference(keys).sorted()).")
+            try check(named == keys, "No fixture has the attribute of these usual words in Look.roc, or Look.roc has no such word: \(named.symmetricDifference(keys).sorted()).")
         })
         cases.append(Case("ElementKindTests.sharedFrameAttributes") { try sharedFrameAttributes() })
         cases.append(Case("ElementKindTests.lateAppKitCallbacks") { try lateAppKitCallbacks() })
@@ -104,23 +104,26 @@ enum ElementKindTests {
         return cases
     }()
 
-    /// Every `ui-` text in Ui.roc's code is the name of an element, however it
-    /// reaches Engine.element.
+    /// Every `ui-` text in SignalsUi.roc and TeaUi.roc is the name of an element.
     private static func uiNames() throws -> Set<String> {
-        let source = try String(contentsOf: checkout.appendingPathComponent("platform/Ui.roc"), encoding: .utf8)
-        let code = source.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
-            .joined(separator: "\n")
-        let names = Set(code.matches(of: #/"(ui-[^"]*)"/#).map { String($0.1) })
-        try check(!names.isEmpty, "Ui.roc names no element.")
+        var names: Set<String> = []
+        for file in ["platform/SignalsUi.roc", "platform/TeaUi.roc"] {
+            let source = try String(contentsOf: checkout.appendingPathComponent(file), encoding: .utf8)
+            let code = source.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
+                .joined(separator: "\n")
+            let found = Set(code.matches(of: #/"(ui-[^"]*)"/#).map { String($0.1) })
+            try check(!found.isEmpty, "\(file) names no element.")
+            names.formUnion(found)
+        }
         return names
     }
 
-    /// The `usual` record of Ui.roc: the words that a builder doesn't send.
+    /// The `usual` record of Look.roc: the words that a builder doesn't send.
     private static let usualWords = Result { () throws -> [String: String] in
-        let source = try String(contentsOf: checkout.appendingPathComponent("platform/Ui.roc"), encoding: .utf8)
-        let record = try require(source.firstMatch(of: #/\nusual = \{\n([^}]*)\}/#), "Ui.roc has no record of usual words.").1
-        let fields = record.matches(of: #/\t(\w+): "([^"]*)",\n/#).map { (String($0.1), String($0.2)) }
-        try check(fields.count == record.split(separator: "\n").count, "A usual word in Ui.roc is not a plain text.")
+        let source = try String(contentsOf: checkout.appendingPathComponent("platform/Look.roc"), encoding: .utf8)
+        let record = try require(source.firstMatch(of: #/\n\tusual = \{\n([^}]*)\t\}/#), "Look.roc has no record of usual words.").1
+        let fields = record.matches(of: #/\t\t(\w+): "([^"]*)",\n/#).map { (String($0.1), String($0.2)) }
+        try check(fields.count == record.split(separator: "\n").count, "A usual word in Look.roc is not a plain text.")
         return Dictionary(uniqueKeysWithValues: fields)
     }
 

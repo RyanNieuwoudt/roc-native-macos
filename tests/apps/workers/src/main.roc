@@ -1,11 +1,13 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine exposing [Elem, File, Signal]
+import pf.Files exposing [File]
+import pf.App
+import pf.Signals exposing [Elem, Signal]
 import pf.Grants
-import pf.Files
 import pf.System
-import pf.Ui
+import pf.SignalsUi as Ui
 import pf.Worker
+import pf.Clock
 
 grants = Grants.use([Grants.workers, Grants.files])
 
@@ -16,9 +18,9 @@ grants = Grants.use([Grants.workers, Grants.files])
 ## The Lab demonstrates a crash, a batch of jobs, `on_cancel: Finish`, and
 ## a timeout. A file job builds a report, and a worker keeps the original
 ## file's lines prepared for repeated searches.
-main : Engine.Program(_)
+main : App.Program(_)
 main =
-	Engine.program_store({}, |_boot| store.sending(senders), |_boot| view())
+	Signals.program_store({}, |_boot| store.sending(senders), |_boot| view())
 		.with_workers([
 			band.registration(),
 			crasher.registration(),
@@ -185,113 +187,113 @@ Slow : [Still, Run(U64)]
 ## A march and whether the page follows it.
 March : [NoMarch, Followed(U64), Unfollowed(U64)]
 
-store = Engine.store(
+store = Signals.store(
 	Workers,
 	{
-		tab: Engine.cell("Mandelbrot"),
-		view: Engine.cell(home),
-		detail: Engine.cell("Fine"),
-		job: Engine.cell(Idle),
-		bands: Engine.cell([]),
-		done: Engine.cell(0.U64),
-		status: Engine.cell("Press Draw."),
-		ticks: Engine.cell(0.U64),
-		serial: Engine.cell(0.U64),
-		crash_run: Engine.cell(0.U64),
-		crash_status: Engine.cell(""),
-		many_run: Engine.cell(0.U64),
-		many_count: Engine.cell(0.U64),
-		many_sum: Engine.cell(0.U64),
-		slow_run: Engine.cell(Still),
-		slow_status: Engine.cell(""),
-		late_run: Engine.cell(0.U64),
-		late_status: Engine.cell(""),
-		march: Engine.cell(NoMarch),
-		marched: Engine.cell(Idle),
-		march_status: Engine.cell(""),
-		file: Engine.cell(NoFile),
-		file_status: Engine.cell("Drop a file to inspect it in a worker."),
-		report: Engine.cell(NoReport),
-		digest: Engine.cell(""),
-		lines: Engine.cell(NoLines),
-		query: Engine.cell(""),
-		found: Engine.cell(""),
-		saving: Engine.cell(NotYet),
-		part: Engine.cell(Bool.False),
-		posted: Engine.cell(0.U64),
-		answered: Engine.cell([]),
-		posts: Engine.outbox_cell({}),
-		rewrite_run: Engine.cell(0.U64),
-		rewritten: Engine.cell(""),
-		rewriting: Engine.cell(""),
-		rewriting_later: Engine.cell(""),
-		rewritten_again: Engine.cell(""),
-	}.Engine.Cells,
+		tab: Signals.cell("Mandelbrot"),
+		view: Signals.cell(home),
+		detail: Signals.cell("Fine"),
+		job: Signals.cell(Idle),
+		bands: Signals.cell([]),
+		done: Signals.cell(0.U64),
+		status: Signals.cell("Press Draw."),
+		ticks: Signals.cell(0.U64),
+		serial: Signals.cell(0.U64),
+		crash_run: Signals.cell(0.U64),
+		crash_status: Signals.cell(""),
+		many_run: Signals.cell(0.U64),
+		many_count: Signals.cell(0.U64),
+		many_sum: Signals.cell(0.U64),
+		slow_run: Signals.cell(Still),
+		slow_status: Signals.cell(""),
+		late_run: Signals.cell(0.U64),
+		late_status: Signals.cell(""),
+		march: Signals.cell(NoMarch),
+		marched: Signals.cell(Idle),
+		march_status: Signals.cell(""),
+		file: Signals.cell(NoFile),
+		file_status: Signals.cell("Drop a file to inspect it in a worker."),
+		report: Signals.cell(NoReport),
+		digest: Signals.cell(""),
+		lines: Signals.cell(NoLines),
+		query: Signals.cell(""),
+		found: Signals.cell(""),
+		saving: Signals.cell(NotYet),
+		part: Signals.cell(Bool.False),
+		posted: Signals.cell(0.U64),
+		answered: Signals.cell([]),
+		posts: Signals.outbox_cell({}),
+		rewrite_run: Signals.cell(0.U64),
+		rewritten: Signals.cell(""),
+		rewriting: Signals.cell(""),
+		rewriting_later: Signals.cell(""),
+		rewritten_again: Signals.cell(""),
+	}.Signals.Cells,
 )
 
 # TODO(open-top-level)
 cells : {
-	tab : Engine.Cell(_, Str),
-	view : Engine.Cell(_, View),
-	detail : Engine.Cell(_, Str),
-	job : Engine.Cell(_, Job),
-	bands : Engine.Cell(_, List(Str)),
-	done : Engine.Cell(_, U64),
-	status : Engine.Cell(_, Str),
-	ticks : Engine.Cell(_, U64),
-	serial : Engine.Cell(_, U64),
-	crash_run : Engine.Cell(_, U64),
-	crash_status : Engine.Cell(_, Str),
-	many_run : Engine.Cell(_, U64),
-	many_count : Engine.Cell(_, U64),
-	many_sum : Engine.Cell(_, U64),
-	slow_run : Engine.Cell(_, Slow),
-	slow_status : Engine.Cell(_, Str),
-	late_run : Engine.Cell(_, U64),
-	late_status : Engine.Cell(_, Str),
-	march : Engine.Cell(_, March),
-	marched : Engine.Cell(_, Ui.Progress),
-	march_status : Engine.Cell(_, Str),
-	file : Engine.Cell(_, [NoFile, Picked(File)]),
-	file_status : Engine.Cell(_, Str),
-	report : Engine.Cell(_, [NoReport, Done(Report)]),
-	digest : Engine.Cell(_, Str),
-	lines : Engine.Cell(_, [NoLines, Here(Worker.Kept(File))]),
-	query : Engine.Cell(_, Str),
-	found : Engine.Cell(_, Str),
-	saving : Engine.Cell(_, [NotYet, Save(File, U64)]),
-	part : Engine.Cell(_, Bool),
-	posted : Engine.Cell(_, U64),
-	answered : Engine.Cell(_, List(Str)),
-	posts : Engine.OutboxCell(_, [Sum(U64), Saved(U64)]),
-	rewrite_run : Engine.Cell(_, U64),
-	rewritten : Engine.Cell(_, Str),
-	rewriting : Engine.Cell(_, Str),
-	rewriting_later : Engine.Cell(_, Str),
-	rewritten_again : Engine.Cell(_, Str),
+	tab : Signals.Cell(_, Str),
+	view : Signals.Cell(_, View),
+	detail : Signals.Cell(_, Str),
+	job : Signals.Cell(_, Job),
+	bands : Signals.Cell(_, List(Str)),
+	done : Signals.Cell(_, U64),
+	status : Signals.Cell(_, Str),
+	ticks : Signals.Cell(_, U64),
+	serial : Signals.Cell(_, U64),
+	crash_run : Signals.Cell(_, U64),
+	crash_status : Signals.Cell(_, Str),
+	many_run : Signals.Cell(_, U64),
+	many_count : Signals.Cell(_, U64),
+	many_sum : Signals.Cell(_, U64),
+	slow_run : Signals.Cell(_, Slow),
+	slow_status : Signals.Cell(_, Str),
+	late_run : Signals.Cell(_, U64),
+	late_status : Signals.Cell(_, Str),
+	march : Signals.Cell(_, March),
+	marched : Signals.Cell(_, Ui.Progress),
+	march_status : Signals.Cell(_, Str),
+	file : Signals.Cell(_, [NoFile, Picked(File)]),
+	file_status : Signals.Cell(_, Str),
+	report : Signals.Cell(_, [NoReport, Done(Report)]),
+	digest : Signals.Cell(_, Str),
+	lines : Signals.Cell(_, [NoLines, Here(Worker.Kept(File))]),
+	query : Signals.Cell(_, Str),
+	found : Signals.Cell(_, Str),
+	saving : Signals.Cell(_, [NotYet, Save(File, U64)]),
+	part : Signals.Cell(_, Bool),
+	posted : Signals.Cell(_, U64),
+	answered : Signals.Cell(_, List(Str)),
+	posts : Signals.OutboxCell(_, [Sum(U64), Saved(U64)]),
+	rewrite_run : Signals.Cell(_, U64),
+	rewritten : Signals.Cell(_, Str),
+	rewriting : Signals.Cell(_, Str),
+	rewriting_later : Signals.Cell(_, Str),
+	rewritten_again : Signals.Cell(_, Str),
 }
 cells = store.cells()
 
 ## More posts than the app may have requests in flight. Each has its own turn
 ## to be sent, and says when it was answered.
-senders : List(Engine.StoreSender(_))
+senders : List(Signals.StoreSender(_))
 senders = [
 	cells.posts.sent_by(
-		Engine.on_post(
+		Signals.on_post(
 			|post| match post {
 				Sum(n) => [named(n.to_str(), squares.ask(n))]
 				Saved(n) => [named("saved ${n.to_str()}", saved.ask(n))]
 			},
-			Engine.react(|_, answer| [logged(answer)]),
+			Signals.react(|_, answer| [logged(answer)]),
 		),
 	),
 ]
 
 ## Only its name matters of a job here.
-named : Str, Engine.Ask(U64, Worker.Error(e)) -> Engine.Ask(Str, Str)
+named : Str, Signals.Ask(U64, Worker.Error(e)) -> Signals.Ask(Str, Str)
 named = |name, ask| ask.map_ok(|_| name).map_err(|why| "${name} ${ended(why)}")
 
-logged : Try(Str, Str) -> Engine.Write(_)
+logged : Try(Str, Str) -> Signals.Write(_)
 logged = |answer| cells.answered.update(
 	|all| all.append(
 		match answer {
@@ -305,7 +307,7 @@ logged = |answer| cells.answered.update(
 
 # TODO(omitted-signals)
 
-view : () -> Elem(Engine.StoreRoot(_))
+view : () -> Elem(Signals.StoreRoot(_))
 view = ||
 	Ui.vstack(
 		{ spacing: 14, align: Fill, padding: All(6), width: AtLeast(560) },
@@ -323,7 +325,7 @@ view = ||
 				{
 					label: "Worker test",
 					choices: Ui.choices(["Mandelbrot", "Lab", "March", "Posts"]),
-					on_change: Engine.handle(|choice| [cells.tab.set(choice)]),
+					on_change: Signals.handle(|choice| [cells.tab.set(choice)]),
 					page: |name| match name {
 						"Lab" => lab()
 						"March" => march_page()
@@ -336,7 +338,7 @@ view = ||
 	)
 
 ## A march that the page follows, and one whose reports nobody asks for.
-march_page : () -> Elem(Engine.StoreRoot(_))
+march_page : () -> Elem(Signals.StoreRoot(_))
 march_page = ||
 	Ui.vstack(
 		{ spacing: 10, align: Fill },
@@ -344,28 +346,28 @@ march_page = ||
 			Ui.hstack(
 				{ spacing: 8 },
 				[
-					Ui.button("Follow", { on_press: Engine.does([cells.march.set(Followed(3)), cells.march_status.set("Marching…")]) }),
-					Ui.button("Don’t Follow", { on_press: Engine.does([cells.march.set(Unfollowed(3)), cells.march_status.set("Marching…")]) }),
-					Ui.button("Stop", { on_press: Engine.does([cells.march.set(NoMarch), cells.march_status.set("Stopped.")]) }),
+					Ui.button("Follow", { on_press: Signals.does([cells.march.set(Followed(3)), cells.march_status.set("Marching…")]) }),
+					Ui.button("Don’t Follow", { on_press: Signals.does([cells.march.set(Unfollowed(3)), cells.march_status.set("Marching…")]) }),
+					Ui.button("Stop", { on_press: Signals.does([cells.march.set(NoMarch), cells.march_status.set("Stopped.")]) }),
 				],
 			),
 			Ui.progress_bar(cells.marched.signal(), { label: "March" }),
 			Ui.text(cells.march_status.signal(), { style: Callout }),
-			Engine.watch_latest(
+			Signals.watch_latest(
 				cells.march.signal(),
 				|asked| match asked {
 					Followed(steps) => [march.ask(steps)]
 					_ => []
 				},
-				Engine.react(|_, res| marched(res)).with_progress({ every_ms: 100 }, Engine.react_progress(|_, { done, total, .. }| [cells.marched.set(share_of(done, total))])),
+				Signals.react(|_, res| marched(res)).with_progress({ every_ms: 100 }, Signals.react_progress(|_, { done, total, .. }| [cells.marched.set(share_of(done, total))])),
 			),
-			Engine.watch_latest(
+			Signals.watch_latest(
 				cells.march.signal(),
 				|asked| match asked {
 					Unfollowed(steps) => [march.ask(steps)]
 					_ => []
 				},
-				Engine.react(|_, res| marched(res)),
+				Signals.react(|_, res| marched(res)),
 			),
 			Ui.divider(),
 			rewrites(),
@@ -373,22 +375,22 @@ march_page = ||
 	)
 
 ## Jobs that write their input while they read it, and what each made of it.
-rewrites : () -> Elem(Engine.StoreRoot(_))
+rewrites : () -> Elem(Signals.StoreRoot(_))
 rewrites = || {
 	run = cells.rewrite_run.signal()
 	five = |n| if (n == 0) [] else [[5.U64, 5, 5, 5]]
 	Ui.vstack(
 		{ spacing: 6, align: Fill },
 		[
-			Ui.button("Rewrite", { on_press: Engine.handle(|_| [cells.rewrite_run.update(|n| n + 1)]) }),
+			Ui.button("Rewrite", { on_press: Signals.handle(|_| [cells.rewrite_run.update(|n| n + 1)]) }),
 			Ui.text(cells.rewritten.signal().map(|text| "Job: ${text}"), {}),
 			Ui.text(cells.rewriting.signal().map(|text| "Stream: ${text}"), {}),
 			Ui.text(cells.rewriting_later.signal().map(|text| "Later: ${text}"), {}),
 			Ui.text(cells.rewritten_again.signal().map(|text| "Prepared: ${text}"), {}),
-			Engine.watch_latest(run, |n| five(n).map(|list| rewritten.ask(list)), Engine.react(|_, res| [cells.rewritten.set(outcome(res))])),
-			Engine.watch_latest(run, |n| five(n).map(|list| rewriting.ask(list)), Engine.react(|_, res| [cells.rewriting.update(|text| sent_text(text, res))])),
-			Engine.watch_latest(run, |n| five(n).map(|list| rewriting_later.ask(list)), Engine.react(|_, res| [cells.rewriting_later.update(|text| sent_text(text, res))])),
-			Engine.watch_latest(run, |n| five(n).map(|list| rewritten_again.ask({ init: Value(list), input: list })), Engine.react(|_, res| [cells.rewritten_again.set(outcome(res))])),
+			Signals.watch_latest(run, |n| five(n).map(|list| rewritten.ask(list)), Signals.react(|_, res| [cells.rewritten.set(outcome(res))])),
+			Signals.watch_latest(run, |n| five(n).map(|list| rewriting.ask(list)), Signals.react(|_, res| [cells.rewriting.update(|text| sent_text(text, res))])),
+			Signals.watch_latest(run, |n| five(n).map(|list| rewriting_later.ask(list)), Signals.react(|_, res| [cells.rewriting_later.update(|text| sent_text(text, res))])),
+			Signals.watch_latest(run, |n| five(n).map(|list| rewritten_again.ask({ init: Value(list), input: list })), Signals.react(|_, res| [cells.rewritten_again.set(outcome(res))])),
 		],
 	)
 }
@@ -400,7 +402,7 @@ sent_text = |text, res| match res {
 	Err(_) => "No answer"
 }
 
-marched : Try(U64, Worker.Error(Worker.Never)) -> List(Engine.Write(_))
+marched : Try(U64, Worker.Error(Worker.Never)) -> List(Signals.Write(_))
 marched = |res| [cells.march.set(NoMarch), cells.march_status.set(outcome(res.map_ok(|steps| "${steps.to_str()} steps")))]
 
 share_of : U64, [Known(U64), Unknown] -> Ui.Progress
@@ -411,7 +413,7 @@ share_of = |completed, whole| match whole {
 
 ## The picture, its controls, the heartbeat and the site that asks for its
 ## bands. Leaving the tab disposes the site, which stops its jobs.
-mandelbrot : () -> Elem(Engine.StoreRoot(_))
+mandelbrot : () -> Elem(Signals.StoreRoot(_))
 mandelbrot = || {
 	job = cells.job.signal()
 	drawing = job.map(|j| j != Idle)
@@ -421,12 +423,12 @@ mandelbrot = || {
 			Ui.hstack(
 				{ spacing: 8 },
 				[
-					Ui.button("Draw", { enabled: Engine.const(Bool.True), on_press: Engine.handle_by({ v: cells.view.signal(), d: cells.detail.signal(), s: cells.serial.signal() }.Signal.map(|x| x), |x, _| draw(x.v, x.d, x.s)), role: Default }),
-					Ui.button("Cancel", { on_press: Engine.handle(|_| [cells.job.set(Idle), cells.status.set("Cancelled.")]), enabled: drawing }),
-					Ui.button("Zoom In", { enabled: Engine.const(Bool.True), on_press: Engine.handle_by({ v: cells.view.signal(), d: cells.detail.signal(), s: cells.serial.signal() }.Signal.map(|x| x), |x, _| draw(zoom(x.v), x.d, x.s)) }),
-					Ui.button("Reset", { enabled: Engine.const(Bool.True), on_press: Engine.handle_by({ d: cells.detail.signal(), s: cells.serial.signal() }.Signal.map(|x| x), |x, _| draw(home, x.d, x.s)) }),
+					Ui.button("Draw", { enabled: Signals.const(Bool.True), on_press: Signals.handle_by({ v: cells.view.signal(), d: cells.detail.signal(), s: cells.serial.signal() }.Signal.map(|x| x), |x, _| draw(x.v, x.d, x.s)), role: Default }),
+					Ui.button("Cancel", { on_press: Signals.handle(|_| [cells.job.set(Idle), cells.status.set("Cancelled.")]), enabled: drawing }),
+					Ui.button("Zoom In", { enabled: Signals.const(Bool.True), on_press: Signals.handle_by({ v: cells.view.signal(), d: cells.detail.signal(), s: cells.serial.signal() }.Signal.map(|x| x), |x, _| draw(zoom(x.v), x.d, x.s)) }),
+					Ui.button("Reset", { enabled: Signals.const(Bool.True), on_press: Signals.handle_by({ d: cells.detail.signal(), s: cells.serial.signal() }.Signal.map(|x| x), |x, _| draw(home, x.d, x.s)) }),
 					Ui.spacer(),
-					Ui.segmented(cells.detail.signal(), { label: "Render detail", enabled: Engine.const(Bool.True), choices: Engine.const(Ui.choices(["Fast", "Fine", "Extreme"])), on_change: Engine.handle(|choice| [cells.detail.set(choice)]) }),
+					Ui.segmented(cells.detail.signal(), { label: "Render detail", enabled: Signals.const(Bool.True), choices: Signals.const(Ui.choices(["Fast", "Fine", "Extreme"])), on_change: Signals.handle(|choice| [cells.detail.set(choice)]) }),
 				],
 			),
 			Ui.hstack(
@@ -452,101 +454,101 @@ mandelbrot = || {
 						{ label: "Worker activity", size: Small },
 					),
 					# end::band-progress[]
-					Engine.when(drawing, || heartbeat(), || Ui.empty()),
+					Signals.when(drawing, || heartbeat(), || Ui.empty()),
 				],
 			),
 			Ui.box(
 				{ fill: Adaptive({ light: 0x142326, dark: 0x142326 }), radius: 12, padding: All(14), width: Fill },
 				Ui.text(cells.bands.signal().map(picture), { color: Adaptive({ light: 0xAFF2DC, dark: 0xAFF2DC }), design: Monospaced, size: Fixed(10), overflow: Wrap, width: Fill }),
 			),
-			Engine.watch_latest(
+			Signals.watch_latest(
 				job,
 				plan_bands,
-				Engine.react_by(cells.done.signal(), drawn),
+				Signals.react_by(cells.done.signal(), drawn),
 			),
 			# The heartbeat: an interval that ticks only while a picture is
 			# drawn. It goes on ticking because the jobs are not on the main
 			# thread.
-			Engine.watch_latest(
+			Signals.watch_latest(
 				drawing,
-				|on| if (on) [Engine.interval(100)] else [],
-				Engine.react(|_, _| [cells.ticks.update(|n| n + 1)]),
+				|on| if (on) [Clock.interval(100)] else [],
+				Signals.react(|_, _| [cells.ticks.update(|n| n + 1)]),
 			),
 		],
 	)
 }
 
 ## Count heartbeats since the picture was asked for.
-heartbeat : () -> Elem(Engine.StoreRoot(_))
+heartbeat : () -> Elem(Signals.StoreRoot(_))
 heartbeat = ||
 	Ui.text(cells.ticks.signal().map(|n| "heartbeat ${n.to_str()}"), { style: Caption1, digits: Monospaced, color: SecondaryLabel })
 
 ## The Lab: one row per kind of job, then the file panel.
-lab : () -> Elem(Engine.StoreRoot(_))
+lab : () -> Elem(Signals.StoreRoot(_))
 lab = || {
 	slow_running = cells.slow_run.signal().map(|s| s != Still)
 	Ui.vstack(
 		{ spacing: 10, align: Fill },
 		[
-			lab_row("Crash a job", Engine.handle_by(cells.crash_run.signal(), |n, _| [cells.crash_run.set(n + 1), cells.crash_status.set("Running…")]), cells.crash_status.signal()),
-			lab_row("Run 24 jobs", Engine.handle_by(cells.many_run.signal(), |n, _| [cells.many_run.set(n + 1), cells.many_count.set(0), cells.many_sum.set(0)]), { count: cells.many_count.signal(), sum: cells.many_sum.signal() }.Signal.map(many_text)),
+			lab_row("Crash a job", Signals.handle_by(cells.crash_run.signal(), |n, _| [cells.crash_run.set(n + 1), cells.crash_status.set("Running…")]), cells.crash_status.signal()),
+			lab_row("Run 24 jobs", Signals.handle_by(cells.many_run.signal(), |n, _| [cells.many_run.set(n + 1), cells.many_count.set(0), cells.many_sum.set(0)]), { count: cells.many_count.signal(), sum: cells.many_sum.signal() }.Signal.map(many_text)),
 			Ui.hstack(
 				{ spacing: 8 },
 				[
-					Ui.button("Slow job", { enabled: Engine.const(Bool.True), on_press: Engine.handle_by(cells.serial.signal(), |n, _| [cells.serial.set(n + 1), cells.slow_run.set(Run(n + 1)), cells.slow_status.set("Running…")]), width: Fixed(110) }),
-					Ui.button("Cancel", { on_press: Engine.handle(|_| [cells.slow_run.set(Still), cells.slow_status.set("Cancelled; the job finishes and its answer is dropped.")]), enabled: slow_running }),
+					Ui.button("Slow job", { enabled: Signals.const(Bool.True), on_press: Signals.handle_by(cells.serial.signal(), |n, _| [cells.serial.set(n + 1), cells.slow_run.set(Run(n + 1)), cells.slow_status.set("Running…")]), width: Fixed(110) }),
+					Ui.button("Cancel", { on_press: Signals.handle(|_| [cells.slow_run.set(Still), cells.slow_status.set("Cancelled; the job finishes and its answer is dropped.")]), enabled: slow_running }),
 					Ui.text(cells.slow_status.signal(), { style: Callout, squeeze: Yield }),
 				],
 			),
-			lab_row("Timed job", Engine.handle_by(cells.late_run.signal(), |n, _| [cells.late_run.set(n + 1), cells.late_status.set("Running…")]), cells.late_status.signal()),
+			lab_row("Timed job", Signals.handle_by(cells.late_run.signal(), |n, _| [cells.late_run.set(n + 1), cells.late_status.set("Running…")]), cells.late_status.signal()),
 			Ui.divider(),
 			Ui.drop_zone(
-				{ on_drop: Engine.handle(picked), padding: All(10) },
+				{ on_drop: Signals.handle(picked), padding: All(10) },
 				Ui.hstack(
 					{ spacing: 8 },
 					[
 						Ui.image("doc.text.magnifyingglass", { style: Title2, color: Accent }),
 						Ui.text(cells.file_status.signal(), { style: Callout, squeeze: Yield }),
 						Ui.spacer(),
-						Ui.file_button("Choose…", { on_files: Engine.handle(picked) }),
+						Ui.file_button("Choose…", { on_files: Signals.handle(picked) }),
 					],
 				),
 			),
-			Engine.when(
+			Signals.when(
 				cells.report.signal().map(|r| r != NoReport),
 				|| report_panel(),
 				|| Ui.empty(),
 			),
 			# One site per kind of job.
-			Engine.watch_latest(cells.crash_run.signal(), |n| if (n == 0) [] else [crasher.ask(n)], Engine.react(|_, res| [cells.crash_status.set(outcome(res.map_ok(|v| v.to_str())))])),
-			Engine.watch_latest(cells.many_run.signal(), |n| if (n == 0) [] else upto(24).map(|i| squares.ask((i + 1) * 1000)), Engine.react(|_, res| tallied(res))),
-			Engine.watch_latest(
+			Signals.watch_latest(cells.crash_run.signal(), |n| if (n == 0) [] else [crasher.ask(n)], Signals.react(|_, res| [cells.crash_status.set(outcome(res.map_ok(|v| v.to_str())))])),
+			Signals.watch_latest(cells.many_run.signal(), |n| if (n == 0) [] else upto(24).map(|i| squares.ask((i + 1) * 1000)), Signals.react(|_, res| tallied(res))),
+			Signals.watch_latest(
 				cells.slow_run.signal(),
 				|s|
 					match s {
 						Run(_) => [slow.ask(600)]
 						Still => []
 					},
-				Engine.react(|_, res| [cells.slow_status.set(outcome(res.map_ok(|v| "finished (${v.to_str()})"))), cells.slow_run.set(Still)]),
+				Signals.react(|_, res| [cells.slow_status.set(outcome(res.map_ok(|v| "finished (${v.to_str()})"))), cells.slow_run.set(Still)]),
 			),
-			Engine.watch_latest(cells.late_run.signal(), |n| if (n == 0) [] else [late.ask(6_000)], Engine.react(|_, res| [cells.late_status.set(outcome(res.map_ok(|v| v.to_str())))])),
-			Engine.watch_latest(
+			Signals.watch_latest(cells.late_run.signal(), |n| if (n == 0) [] else [late.ask(6_000)], Signals.react(|_, res| [cells.late_status.set(outcome(res.map_ok(|v| v.to_str())))])),
+			Signals.watch_latest(
 				cells.file.signal(),
 				|f|
 					match f {
 						Picked(file) => [inspect.ask(file)]
 						NoFile => []
 					},
-				Engine.react(|_, res| inspected(res)),
+				Signals.react(|_, res| inspected(res)),
 			),
-			Engine.watch_latest(
+			Signals.watch_latest(
 				cells.report.signal(),
 				|r|
 					match r {
-						Done(info) => [Engine.sha256([info.report])]
+						Done(info) => [Files.sha256([info.report])]
 						NoReport => []
 					},
-				Engine.react(
+				Signals.react(
 					|_, res|
 						match res {
 							Ok([{ digest: Ok(bytes), .. }]) => [cells.digest.set(hex(bytes))]
@@ -556,14 +558,14 @@ lab = || {
 				),
 			),
 			# tag::lines-keep[]
-			Engine.watch_latest(
+			Signals.watch_latest(
 				cells.file.signal(),
 				|f|
 					match f {
 						Picked(file) => [lines.keep(file)]
 						NoFile => []
 					},
-				Engine.react(
+				Signals.react(
 					|_, res|
 						match res {
 							Ok(kept) => [cells.lines.set(Here(kept))]
@@ -573,14 +575,14 @@ lab = || {
 			),
 			# end::lines-keep[]
 			# tag::lines-question[]
-			Engine.watch_latest(
+			Signals.watch_latest(
 				{ kept: cells.lines.signal(), query: cells.query.signal() }.Signal.map(|q| q),
 				|q|
 					match q.kept {
 						Here(kept) if !q.query.is_empty() => [find.ask({ init: Kept(kept), input: q.query })]
 						_ => []
 					},
-				Engine.react_by(cells.query.signal(), |text, _, res| [cells.found.set(found_text(text, res))]),
+				Signals.react_by(cells.query.signal(), |text, _, res| [cells.found.set(found_text(text, res))]),
 			),
 			# end::lines-question[]
 		],
@@ -588,12 +590,12 @@ lab = || {
 }
 
 ## Many posts in one turn, and a part of the page with posts of its own.
-posts : () -> Elem(Engine.StoreRoot(_))
+posts : () -> Elem(Signals.StoreRoot(_))
 posts = || {
 	count = cells.posted.signal()
 	many = |label, how_many, post| Ui.button(
 		label,
-		{ on_press: Engine.handle_by(count, |n, _| [cells.posted.set(n + how_many)].concat(upto(how_many).map(|i| cells.posts.post(post(n + i + 1))))) },
+		{ on_press: Signals.handle_by(count, |n, _| [cells.posted.set(n + how_many)].concat(upto(how_many).map(|i| cells.posts.post(post(n + i + 1))))) },
 	)
 	Ui.vstack(
 		{ spacing: 10, align: Fill },
@@ -604,22 +606,22 @@ posts = || {
 					many("Post 32", 32, |n| Sum(n)),
 					many("Post 40", 40, |n| Sum(n)),
 					many("Save 40", 40, |n| Saved(n)),
-					Ui.button("Show or hide the part", { on_press: Engine.does([cells.part.update(|shown| !shown)]) }),
+					Ui.button("Show or hide the part", { on_press: Signals.does([cells.part.update(|shown| !shown)]) }),
 				],
 			),
-			Engine.when(cells.part.signal(), part, || Ui.empty()),
+			Signals.when(cells.part.signal(), part, || Ui.empty()),
 			Ui.text(cells.answered.signal().map(|all| if (all.is_empty()) "No answers yet" else "Answered: ${Str.join_with(all, " ")}"), { overflow: Wrap, width: Fill }),
 		],
 	)
 }
 
 ## Its first request stops with it, and its second one goes on.
-part : () -> Elem(Engine.StoreRoot(_))
+part : () -> Elem(Signals.StoreRoot(_))
 part = ||
-	Engine.outbox(
-		Engine.on_post(
+	Signals.outbox(
+		Signals.on_post(
 			|_| [named("stopped", squares.ask(1)), named("kept", lasting.ask(1))],
-			Engine.react(|_, answer| [logged(answer)]),
+			Signals.react(|_, answer| [logged(answer)]),
 		),
 		|outbox| Ui.button("Post from the part", { on_press: outbox.post({}) }),
 	)
@@ -630,14 +632,14 @@ lab_row = |label, on_press, shown|
 	Ui.hstack(
 		{ spacing: 8 },
 		[
-			Ui.button(label, { enabled: Engine.const(Bool.True), on_press, width: Fixed(110) }),
+			Ui.button(label, { enabled: Signals.const(Bool.True), on_press, width: Fixed(110) }),
 			Ui.text(shown, { style: Callout, squeeze: Yield }),
 		],
 	)
 
 ## The report a job wrote: what it found, its digest as the page reads it,
 ## a search over the file's lines, and a button that saves it.
-report_panel : () -> Elem(Engine.StoreRoot(_))
+report_panel : () -> Elem(Signals.StoreRoot(_))
 report_panel = || {
 	report = cells.report.signal()
 	Ui.box(
@@ -650,7 +652,7 @@ report_panel = || {
 					[
 						Ui.text(report.map(report_title), { style: Headline, squeeze: Yield, overflow: TruncateMiddle }),
 						Ui.spacer(),
-						Ui.button("Save Report…", { enabled: Engine.const(Bool.True), on_press: Engine.handle_by(report, |r, _| save(r)), icon: Symbol("square.and.arrow.down") }),
+						Ui.button("Save Report…", { enabled: Signals.const(Bool.True), on_press: Signals.handle_by(report, |r, _| save(r)), icon: Symbol("square.and.arrow.down") }),
 					],
 				),
 				Ui.text(report.map(report_text), { style: Callout, color: SecondaryLabel }),
@@ -658,22 +660,22 @@ report_panel = || {
 				Ui.hstack(
 					{ spacing: 8 },
 					[
-						Ui.text_field(cells.query.signal(), { label: "Line filter", enabled: Engine.const(Bool.True), placeholder: "Find lines containing…", on_input: Engine.handle(|text| [cells.query.set(text)]), width: Fixed(220) }),
+						Ui.text_field(cells.query.signal(), { label: "Line filter", enabled: Signals.const(Bool.True), placeholder: "Find lines containing…", on_input: Signals.handle(|text| [cells.query.set(text)]), width: Fixed(220) }),
 						Ui.text(cells.found.signal(), { style: Callout }),
 						Ui.spacer(),
 						# The worker lets the lines go with the last copy of what was kept.
-						Ui.button("Close", { on_press: Engine.does([cells.file.set(NoFile), cells.report.set(NoReport), cells.lines.set(NoLines), cells.query.set(""), cells.found.set("")]) }),
+						Ui.button("Close", { on_press: Signals.does([cells.file.set(NoFile), cells.report.set(NoReport), cells.lines.set(NoLines), cells.query.set(""), cells.found.set("")]) }),
 					],
 				),
 				# A serial makes each press distinct, even for the same report.
-				Engine.watch_changes(
+				Signals.watch_changes(
 					cells.saving.signal(),
 					|s|
 						match s {
 							Save(f, _) => [Files.save_file(f, { suggested_name: f.name() })]
 							NotYet => []
 						},
-					Engine.ignore({}),
+					Signals.ignore({}),
 				),
 			],
 		),
@@ -683,7 +685,7 @@ report_panel = || {
 # ------------------------------------------------------------------ writes
 
 ## Ask for a picture of `v` at `detail`.
-draw : View, Str, U64 -> List(Engine.Write(_))
+draw : View, Str, U64 -> List(Signals.Write(_))
 draw = |v, detail, serial| {
 	sized = with_detail(v, detail)
 	[
@@ -698,7 +700,7 @@ draw = |v, detail, serial| {
 }
 
 ## One band's answer: its text, in its place.
-drawn : U64, Job, Try((U64, Str), Worker.Error(Worker.Never)) -> List(Engine.Write(_))
+drawn : U64, Job, Try((U64, Str), Worker.Error(Worker.Never)) -> List(Signals.Write(_))
 drawn = |done, job, res|
 	match (job, res) {
 		(Draw(_), Ok((index, text))) => {
@@ -713,28 +715,28 @@ drawn = |done, job, res|
 	}
 
 ## One of the 24 sums.
-tallied : Try(U64, Worker.Error(Worker.Never)) -> List(Engine.Write(_))
+tallied : Try(U64, Worker.Error(Worker.Never)) -> List(Signals.Write(_))
 tallied = |res|
 	match res {
 		Ok(sum) => [cells.many_count.update(|n| n + 1), cells.many_sum.update(|s| s + sum)]
 		Err(_) => []
 	}
 
-picked : Engine.Received -> List(Engine.Write(_))
+picked : Files.Received -> List(Signals.Write(_))
 picked = |{ files, .. }|
 	match files.first() {
 		Ok(file) => [cells.file.set(Picked(file)), cells.lines.set(NoLines), cells.file_status.set("Inspecting ${file.name()}…"), cells.report.set(NoReport), cells.digest.set(""), cells.found.set("")]
 		Err(_) => []
 	}
 
-inspected : Try(Report, Worker.Error([Unreadable, TooLarge])) -> List(Engine.Write(_))
+inspected : Try(Report, Worker.Error([Unreadable, TooLarge])) -> List(Signals.Write(_))
 inspected = |res|
 	match res {
 		Ok(info) => [cells.report.set(Done(info)), cells.file_status.set("Inspected in a worker.")]
 		Err(e) => [cells.file_status.set("Not inspected: ${ended(e)}")]
 	}
 
-save : [NoReport, Done(Report)] -> List(Engine.Write(_))
+save : [NoReport, Done(Report)] -> List(Signals.Write(_))
 save = |r|
 	match r {
 		Done(info) =>
@@ -833,7 +835,7 @@ band_count : U64
 band_count = 8
 
 ## The bands of a picture.
-plan_bands : Job -> List(Engine.Ask((U64, Str), Worker.Error(Worker.Never)))
+plan_bands : Job -> List(Signals.Ask((U64, Str), Worker.Error(Worker.Never)))
 plan_bands = |job|
 	match job {
 		Draw({ view: v, .. }) => upto(band_count).map(|i| band.ask({ index: i, top: i * band_rows, rows: band_rows, view: v }).map_ok(|text| (i, text)))

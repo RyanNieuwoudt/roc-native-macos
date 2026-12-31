@@ -108,9 +108,10 @@ def faults(listing, local=(), text=(), names=None, host=()):
         to = JUMP.match(name) and TARGET.search(rest.split(" ;")[0])
         functions[-1][1].append((at, name, rest, int(to[1], 16) if to else None))
 
+    reachable = follow_all(functions)
     count = 0
     for function, lines in functions:
-        code = follow(lines)
+        code = {at for at, *_ in lines if at in reachable}
         # Only a jump through a register can lead to code that was not found.
         hidden = any(at in code and THROUGH.match(f"{name} {rest}") for at, name, rest, _ in lines)
         # The page in each register, and the registers that have had another value
@@ -200,19 +201,26 @@ def changed_by(start, outlined, seen):
     return changed
 
 
-def follow(lines):
-    """The addresses that a function gets to from its start. The jumps through a
-    register, as in a table of cases, are not followed."""
-    after = {line[0]: next_line[0] for line, next_line in zip(lines, lines[1:])}
-    of = {at: (name, to) for at, name, _, to in lines}
-    code, open_at = set(), [lines[0][0]] if lines else []
+def follow_all(functions):
+    """The addresses reached from any function's start, including stripped local
+    functions called from within the same section. Jumps through a register, as
+    in a table of cases, are not followed."""
+    after, of, open_at = {}, {}, []
+    for _, lines in functions:
+        if lines:
+            open_at.append(lines[0][0])
+        for line, next_line in zip(lines, lines[1:]):
+            after[line[0]] = next_line[0]
+        for at, name, _, to in lines:
+            of[at] = (name, to)
+    code = set()
     while open_at:
         at = open_at.pop()
         if at in code or at not in of:
             continue
         code.add(at)
         name, to = of[at]
-        if to is not None and not name.startswith(("bl", "call")):
+        if to is not None:
             open_at.append(to)
         if not ENDS.match(name) and at in after:
             open_at.append(after[at])
@@ -245,6 +253,8 @@ KNOWN = [
     # An outlined function changes what its body writes, and that alone.
     ("uses _pthread_self", "adrp x8, 0x7000 <_a>\nbl 0x3000 <_OUTLINED_FUNCTION_3>\nldr x9, [x8, #0x8]"),
     ("uses _pthread_self", "adrp x8, 0x7000 <_a>\nbl 0x3100 <_OUTLINED_FUNCTION_4>\nldr x9, [x8, #0x8]"),
+    # A stripped local function placed after another function's `ret` is still checked when called.
+    ("uses a thread-local", "bl 0x1008 <_a+0x8>\nret\nadrp x0, 0x5000 <_a>\nadd x0, x0, #0x10"),
     ("which nothing names", "bl 0x9000 <_a>"),
     ("cannot be read", "<unknown>"),
     ("cannot be read", "(bad)"),
@@ -323,11 +333,15 @@ def check(program):
     found, count, skipped = listing("__text", code)
     if len(code) != 1 or not count:
         return [f"{program}: {len(code)} sections could hold Roc's code, and {count} instructions of it were read"]
-    # The host's own code has some, which shows that they are recognised here.
-    known = [fault for fault in listing("__host", host + code)[0] if "uses a thread-local" in fault]
-    if not known:
-        return [f"{program}: no thread-local was found in the host's code either, so the search is wrong"]
-    print(f"{program}: {count} instructions, {skipped} words of constants, {len(known)} thread-locals in the host's code and {len(found)} faults in Roc's")
+    # When the binary holds Mach-O thread-local sections (apps with the worker
+    # runtime linked), the host's own code uses them, which checks that our search sees them.
+    if facts["local"]:
+        known = [fault for fault in listing("__host", host + code)[0] if "uses a thread-local" in fault]
+        if not known:
+            return [f"{program}: no thread-local was found in the host's code either, so the search is wrong"]
+        print(f"{program}: {count} instructions, {skipped} words of constants, {len(known)} thread-locals in the host's code and {len(found)} faults in Roc's")
+    else:
+        print(f"{program}: {count} instructions, {skipped} words of constants, 0 thread-local sections and {len(found)} faults in Roc's")
     return [f"{program}: {fault}" for fault in found]
 
 

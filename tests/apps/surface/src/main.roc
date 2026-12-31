@@ -1,10 +1,12 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine exposing [Elem, Signal]
+import pf.Signals exposing [Elem, Signal]
+import pf.App
 import pf.Grants
 import pf.Audio
 import pf.SystemFacts
-import pf.Ui
+import pf.SignalsUi as Ui
+import pf.Files
 import Presets
 
 grants = Grants.use([Grants.audio, Grants.files])
@@ -16,78 +18,78 @@ grants = Grants.use([Grants.audio, Grants.files])
 ## Gallery plays chosen audio through twelve presets, with a separate preset
 ## for measuring audio and picture sync. Chart exposes its three bars as
 ## VoiceOver images with a shared summary.
-main : Engine.Program(_)
-main = Engine.program_store({ media: SystemFacts.queries }, |_boot| store.sending([sender]), |_boot| view())
+main : App.Program(_)
+main = Signals.program_store({ media: SystemFacts.queries }, |_boot| store.sending([sender]), |_boot| view())
 
-store = Engine.store(
+store = Signals.store(
 	Visualizer,
 	{
-		mode: Engine.cell("Scope"),
-		hand: Engine.cell(no_words),
-		next_week: Engine.cell(Bool.False),
-		room: Engine.cell(""),
-		shown: Engine.cell(Bool.True),
-		caption: Engine.cell(Bool.False),
-		pacing: Engine.cell(displayed),
-		resets: Engine.cell(0.U64),
-		test: Engine.cell("Warp"),
-		status: Engine.cell("Shaders: none"),
+		mode: Signals.cell("Scope"),
+		hand: Signals.cell(no_words),
+		next_week: Signals.cell(Bool.False),
+		room: Signals.cell(""),
+		shown: Signals.cell(Bool.True),
+		caption: Signals.cell(Bool.False),
+		pacing: Signals.cell(displayed),
+		resets: Signals.cell(0.U64),
+		test: Signals.cell("Warp"),
+		status: Signals.cell("Shaders: none"),
 
 		## The gallery: the preset shown, what its shaders are doing, and the
 		## playback the commands a press posts (`outbox`) drive.
-		preset: Engine.cell("Liquid Drift"),
-		shading: Engine.cell(""),
-		outbox: Engine.outbox_cell({}),
-		track: Engine.cell(0.U64),
-		song: Engine.cell(""),
-		playback: Engine.cell(idle),
-	}.Engine.Cells,
+		preset: Signals.cell("Liquid Drift"),
+		shading: Signals.cell(""),
+		outbox: Signals.outbox_cell({}),
+		track: Signals.cell(0.U64),
+		song: Signals.cell(""),
+		playback: Signals.cell(idle),
+	}.Signals.Cells,
 )
 
 # TODO(open-top-level)
 cells : {
-	mode : Engine.Cell(_, Str),
-	hand : Engine.Cell(_, List(Str)),
-	next_week : Engine.Cell(_, Bool),
-	room : Engine.Cell(_, Str),
-	shown : Engine.Cell(_, Bool),
-	caption : Engine.Cell(_, Bool),
-	pacing : Engine.Cell(_, Ui.Pacing),
-	resets : Engine.Cell(_, U64),
-	test : Engine.Cell(_, Str),
-	status : Engine.Cell(_, Str),
-	preset : Engine.Cell(_, Str),
-	shading : Engine.Cell(_, Str),
-	outbox : Engine.OutboxCell(_, Audio.Command),
-	track : Engine.Cell(_, U64),
-	song : Engine.Cell(_, Str),
-	playback : Engine.Cell(_, Audio.Status),
+	mode : Signals.Cell(_, Str),
+	hand : Signals.Cell(_, List(Str)),
+	next_week : Signals.Cell(_, Bool),
+	room : Signals.Cell(_, Str),
+	shown : Signals.Cell(_, Bool),
+	caption : Signals.Cell(_, Bool),
+	pacing : Signals.Cell(_, Ui.Pacing),
+	resets : Signals.Cell(_, U64),
+	test : Signals.Cell(_, Str),
+	status : Signals.Cell(_, Str),
+	preset : Signals.Cell(_, Str),
+	shading : Signals.Cell(_, Str),
+	outbox : Signals.OutboxCell(_, Audio.Command),
+	track : Signals.Cell(_, U64),
+	song : Signals.Cell(_, Str),
+	playback : Signals.Cell(_, Audio.Status),
 }
 cells = store.cells()
 
 displayed : Ui.Pacing
 displayed = Display
 
-view : () -> Elem(Engine.StoreRoot(_))
-view = || Engine.when(cells.mode.signal().map(|mode| mode == "Chart"), || chart(), || visualizer())
+view : () -> Elem(Signals.StoreRoot(_))
+view = || Signals.when(cells.mode.signal().map(|mode| mode == "Chart"), || chart(), || visualizer())
 
-visualizer : () -> Elem(Engine.StoreRoot(_))
+visualizer : () -> Elem(Signals.StoreRoot(_))
 visualizer = || {
 	mode = cells.mode.signal()
 	shown = cells.shown.signal()
-	Engine.when(
+	Signals.when(
 		mode.map(|m| m == "Gallery"),
 		|| gallery(),
 		|| Ui.vstack(
 			{ spacing: 12, align: Fill },
 			[
 				modes(),
-				Engine.when(
+				Signals.when(
 					mode.map(|m| m == "Shaders"),
 					|| Ui.hstack(
 						{ spacing: 12 },
 						[
-							Ui.segmented(cells.test.signal(), { label: "Surface test", choices: Engine.const(Ui.choices(tests)), on_change: Engine.handle(|chosen| [cells.test.set(chosen)]) }),
+							Ui.segmented(cells.test.signal(), { label: "Surface test", choices: Signals.const(Ui.choices(tests)), on_change: Signals.handle(|chosen| [cells.test.set(chosen)]) }),
 							Ui.text(cells.status.signal(), { style: Caption1, color: SecondaryLabel, overflow: Wrap, width: Fill }),
 						],
 					),
@@ -99,19 +101,19 @@ visualizer = || {
 						Ui.vstack(
 							{ spacing: 8, align: Fill, width: Fixed(120) },
 							[
-								Ui.button(shown.map(|on| if (on) "Hide plot" else "Show plot"), { on_press: Engine.handle_by(shown, |on, _| [cells.shown.set(!on)]) }),
-								Ui.button("Clear trail", { on_press: Engine.handle(|_| [cells.resets.update(|n| n + 1)]) }),
-								Ui.checkbox("Caption", { checked: cells.caption.signal(), on_change: Engine.handle(|on| [cells.caption.set(on)]) }),
+								Ui.button(shown.map(|on| if (on) "Hide plot" else "Show plot"), { on_press: Signals.handle_by(shown, |on, _| [cells.shown.set(!on)]) }),
+								Ui.button("Clear trail", { on_press: Signals.handle(|_| [cells.resets.update(|n| n + 1)]) }),
+								Ui.checkbox("Caption", { checked: cells.caption.signal(), on_change: Signals.handle(|on| [cells.caption.set(on)]) }),
 							],
 						),
-						Engine.when(shown, || plot(mode), || Ui.empty()),
+						Signals.when(shown, || plot(mode), || Ui.empty()),
 					],
 				),
 				# Reduce Motion changes the pacing.
-				Engine.watch(
-					Engine.const({}),
+				Signals.watch(
+					Signals.const({}),
 					|_| SystemFacts.changes(),
-					Engine.react(
+					Signals.react(
 						|_, change| match change {
 							Ok(Motion(motion)) => [cells.pacing.set(if (motion == Reduced) OnDemand else Display)]
 							_ => []
@@ -124,14 +126,14 @@ visualizer = || {
 }
 
 ## The modes, as a segmented control.
-modes : () -> Elem(Engine.StoreRoot(_))
-modes = || Ui.segmented(cells.mode.signal(), { label: "Surface mode", choices: Engine.const(Ui.choices(["Scope", "Echo", "Bands", "Shaders", "Gallery", "Chart"])), on_change: Engine.handle(|chosen| [cells.mode.set(chosen)]) })
+modes : () -> Elem(Signals.StoreRoot(_))
+modes = || Ui.segmented(cells.mode.signal(), { label: "Surface mode", choices: Signals.const(Ui.choices(["Scope", "Echo", "Bands", "Shaders", "Gallery", "Chart"])), on_change: Signals.handle(|chosen| [cells.mode.set(chosen)]) })
 
 no_words : List(Str)
 no_words = []
 
 ## The chart shows what it heard.
-hear : Str -> List(Engine.Write(_))
+hear : Str -> List(Signals.Write(_))
 hear = |words| [cells.hand.update(|before| before.append(words))]
 
 place : Ui.Point -> Str
@@ -148,7 +150,7 @@ pointer_words = |pointer|
 	}
 
 ## Use the same areas for the marks and the parts VoiceOver reads.
-chart : () -> Elem(Engine.StoreRoot(_))
+chart : () -> Elem(Signals.StoreRoot(_))
 chart = || {
 	days = cells.next_week.signal().map(week)
 	regions = days.map(bars)
@@ -161,7 +163,7 @@ chart = || {
 				regions.map(|parts| parts.map(|part| Fill(Rect(part.area), Blue)).concat(parts.map(day_name))),
 				{
 					description: Described({
-						label: Engine.const("Library visits"),
+						label: Signals.const("Library visits"),
 						details: days.map(
 							|rows| {
 								total = rows.fold(0.U64, |sum, row| sum + row.visits)
@@ -170,27 +172,27 @@ chart = || {
 						),
 					}),
 					regions,
-					space: Engine.const(Fit({ x: 0, y: 0, width: 300, height: 100 })),
-					on_pointer: Handled(Engine.handle(|pointer| hear(pointer_words(pointer)))),
-					on_scroll: Handled(Engine.handle(|{ by, at, unit }| hear("${if (unit == Lines) "lines" else "points"} ${place(by)} at ${place(at)}"))),
-					on_zoom: Handled(Engine.handle(|{ factor, at }| hear("zoom ${factor.to_str()} at ${place(at)}"))),
+					space: Signals.const(Fit({ x: 0, y: 0, width: 300, height: 100 })),
+					on_pointer: Handled(Signals.handle(|pointer| hear(pointer_words(pointer)))),
+					on_scroll: Handled(Signals.handle(|{ by, at, unit }| hear("${if (unit == Lines) "lines" else "points"} ${place(by)} at ${place(at)}"))),
+					on_zoom: Handled(Signals.handle(|{ factor, at }| hear("zoom ${factor.to_str()} at ${place(at)}"))),
 					on_hover: Handled(
-						Engine.handle(
+						Signals.handle(
 							|pointer| match pointer {
 								Over(at) => hear("over ${place(at)}")
 								Outside => hear("outside")
 							},
 						),
 					),
-					on_size: Handled(Engine.handle(|{ width, height }| [cells.room.set("${width.to_str()} by ${height.to_str()} points")])),
+					on_size: Handled(Signals.handle(|{ width, height }| [cells.room.set("${width.to_str()} by ${height.to_str()} points")])),
 				},
 			),
 			# end::accessible-bars[]
 			Ui.text(days.map(|rows| Str.join_with(rows.map(|row| "${row.day} ${row.visits.to_str()}"), " · ")), {}),
 			Ui.text(cells.room.signal(), {}),
-			Ui.checkbox("Next week", { checked: cells.next_week.signal(), on_change: Engine.handle(|next| [cells.next_week.set(next)].concat(hear("next week"))) }),
-			Engine.when(cells.hand.signal().map(|words| !words.is_empty()), || Ui.text(cells.hand.signal().map(|words| Str.join_with(words, "\n")), {}), || Ui.empty()),
-			Ui.shortcut([Ui.plain_key("k")], { on_key: Engine.handle(|_| hear("key")) }),
+			Ui.checkbox("Next week", { checked: cells.next_week.signal(), on_change: Signals.handle(|next| [cells.next_week.set(next)].concat(hear("next week"))) }),
+			Signals.when(cells.hand.signal().map(|words| !words.is_empty()), || Ui.text(cells.hand.signal().map(|words| Str.join_with(words, "\n")), {}), || Ui.empty()),
+			Ui.shortcut([Ui.plain_key("k")], { on_key: Signals.handle(|_| hear("key")) }),
 		],
 	)
 }
@@ -241,7 +243,7 @@ idle = { track: 0, generation: 0, state: Idle, position_ms: 0, duration_ms: 0, v
 ## The gallery: a picker of the presets, a file to play through them, and
 ## the preset filling the window, with what it is and what its shaders are
 ## doing beneath it.
-gallery : () -> Elem(Engine.StoreRoot(_))
+gallery : () -> Elem(Signals.StoreRoot(_))
 gallery = || {
 	preset = cells.preset.signal().map(Presets.named)
 	playback = cells.playback.signal()
@@ -253,26 +255,26 @@ gallery = || {
 			Ui.hstack(
 				{ spacing: 8 },
 				[
-					Ui.dropdown(cells.preset.signal(), { label: "Shader preset", choices: Engine.const(Ui.choices(Presets.names)), on_change: Engine.handle(|name| [cells.preset.set(name)]) }),
-					Ui.file_button("Choose Audio…", { on_files: Engine.handle_by(cells.track.signal(), chose), filters: [Audio], icon: Symbol("music.note") }),
-					Ui.button("Play", { on_press: Engine.handle(|_| send([Play])), enabled: loaded, icon: Symbol("play.fill") }),
-					Ui.button("Pause", { on_press: Engine.handle(|_| send([Pause])), enabled: loaded, icon: Symbol("pause.fill") }),
+					Ui.dropdown(cells.preset.signal(), { label: "Shader preset", choices: Signals.const(Ui.choices(Presets.names)), on_change: Signals.handle(|name| [cells.preset.set(name)]) }),
+					Ui.file_button("Choose Audio…", { on_files: Signals.handle_by(cells.track.signal(), chose), filters: [Audio], icon: Symbol("music.note") }),
+					Ui.button("Play", { on_press: Signals.handle(|_| send([Play])), enabled: loaded, icon: Symbol("play.fill") }),
+					Ui.button("Pause", { on_press: Signals.handle(|_| send([Pause])), enabled: loaded, icon: Symbol("pause.fill") }),
 					Ui.text({ song: cells.song.signal(), playback }.Signal.map(|{ song, playback: s }| playing(song, s)), { digits: Monospaced, overflow: TruncateTail, width: Fill }),
 				],
 			),
-			Ui.slider(playback.map(|s| s.position_ms.to_i64_wrap()), { label: "Position", range: Engine.const({ min: 0, max: 300_000 }), on_input: Engine.handle(|value| send([Seek(value.max(0).to_u64_wrap())])), enabled: loaded, width: Fill }),
+			Ui.slider(playback.map(|s| s.position_ms.to_i64_wrap()), { label: "Position", range: Signals.const({ min: 0, max: 300_000 }), on_input: Signals.handle(|value| send([Seek(value.max(0).to_u64_wrap())])), enabled: loaded, width: Fill }),
 			Ui.text(preset.map(|p| p.about), { overflow: Wrap, width: Fill }),
 			Ui.surface(
 				preset.map(|p| p.scene),
 				{
-					description: Described({ label: Engine.const("Gallery") }),
+					description: Described({ label: Signals.const("Gallery") }),
 					space: preset.map(|p| p.space),
 					background: preset.map(|p| p.background),
-					pacing: Engine.const(Display),
+					pacing: Signals.const(Display),
 					trail: preset.map(|p| p.trail),
 					reset: playback.map(|s| s.generation),
 					shader: preset.map(Presets.shader),
-					on_shader: Handled(Engine.handle(|status| [cells.shading.set(describe(status))])),
+					on_shader: Handled(Signals.handle(|status| [cells.shading.set(describe(status))])),
 					width: Fill,
 					height: FillAtLeast(500),
 				},
@@ -280,10 +282,10 @@ gallery = || {
 			Ui.text(cells.shading.signal(), note),
 			Ui.text(preset.map(Presets.ranges), note),
 			# Where playback stands, while the gallery is shown.
-			Engine.watch(
-				Engine.const({}),
+			Signals.watch(
+				Signals.const({}),
 				|_| [Audio.status({ every_ms: 250 })],
-				Engine.react(
+				Signals.react(
 					|_, result| match result {
 						Ok(s) => [cells.playback.set(s)]
 						Err(_) => []
@@ -295,15 +297,15 @@ gallery = || {
 }
 
 ## What sends each command, for as long as the app runs.
-sender : Engine.StoreSender(_)
-sender = cells.outbox.sent_by(Engine.on_post(|command| [Audio.send(command)], Engine.ignore({})))
+sender : Signals.StoreSender(_)
+sender = cells.outbox.sent_by(Signals.on_post(|command| [Signals.command(Audio.send(command))], Signals.ignore({})))
 
 ## Post commands, which are sent in order.
-send : List(Audio.Command) -> List(Engine.Write(_))
+send : List(Audio.Command) -> List(Signals.Write(_))
 send = |commands| commands.map(|command| cells.outbox.post(command))
 
 ## A chosen file: loaded as the next track, and played.
-chose : U64, Engine.Received -> List(Engine.Write(_))
+chose : U64, Files.Received -> List(Signals.Write(_))
 chose = |track, { files, .. }|
 	match files.first() {
 		Ok(file) => [cells.track.set(track + 1), cells.song.set(file.name())].concat(send([Load({ track: track + 1, file }), Play]))
@@ -331,25 +333,25 @@ clock = |ms| {
 }
 
 ## The surface, with the caption over it while it is on.
-plot : Engine.Signal(Engine.StoreRoot(_), Str) -> Elem(Engine.StoreRoot(_))
+plot : Signals.Signal(Signals.StoreRoot(_), Str) -> Elem(Signals.StoreRoot(_))
 plot = |mode| {
 	chosen = { mode, test: cells.test.signal() }.Signal
 	surface = Ui.surface(
 		mode.map(scene),
 		{
-			description: Described({ label: Engine.const("Visualizer") }),
+			description: Described({ label: Signals.const("Visualizer") }),
 			space: mode.map(space),
 			background: chosen.map(|{ mode: m, test }| if (m == "Shaders" and test == "Invert") black else Clear),
 			pacing: cells.pacing.signal(),
 			trail: mode.map(trail),
 			reset: cells.resets.signal(),
 			shader: chosen.map(|{ mode: m, test }| if (m == "Shaders") shader(test) else NoShader),
-			on_shader: Handled(Engine.handle(|status| [cells.status.set(describe(status))])),
+			on_shader: Handled(Signals.handle(|status| [cells.status.set(describe(status))])),
 			width: FillAtLeast(360),
 			height: Fixed(160),
 		},
 	)
-	caption = Engine.when(
+	caption = Signals.when(
 		cells.caption.signal(),
 		|| Ui.box({ fill: Solid(black), radius: 6, padding: Axes({ horizontal: 10, vertical: 4 }) }, Ui.text("Echo, echo, fading slow: the old light under the new.", { color: white, overflow: Wrap, align: Center, width: Fill })),
 		|| Ui.empty(),

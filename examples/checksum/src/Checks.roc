@@ -5,10 +5,9 @@ import logic.Digest
 import logic.Results
 import logic.Sums
 import logic.Verdict
-import pf.Engine exposing [File]
-import pf.Files
+import pf.Files exposing [File]
 import pf.Sqlite
-import pf.Ui
+import pf.TeaUi as Ui
 import pf.Worker
 
 ## The tasks that the page asks for. Each opens the database of the run by itself.
@@ -131,7 +130,7 @@ Checks := [].{
 
 	# tag::read-rows[]
 	## The rows that the list wants, with the totals of the same moment.
-	look : Worker.Task({ run : Results.Run, question : Results.Question, window : Engine.Window }, Page, Failure)
+	look : Worker.Task({ run : Results.Run, question : Results.Question, window : Ui.Window }, Page, Failure)
 	look = Worker.task({
 		name: "checksum/look",
 		run!: |{ run, question, window }| {

@@ -113,7 +113,8 @@ See xref:tool.adoc#metadata[`macos.json`].
 
 A Copy button saves people from selecting a value by hand. List `Grants.clipboard` in the
 app's xref:grants.adoc#select-grants[grants], and ask `Clipboard` from a handler. Checksum
-copies the digest of a file. The button posts the digest to an outbox, and the answer says
+copies the digest of a file. The button emits `CopyDigest`, which runs
+`Tea.send(Clipboard.copy_text(digest), ...)`, and the answer says
 what to tell the user:
 
 [source,roc]
@@ -171,11 +172,12 @@ dialog only once. To-Do asks when somebody turns on *Remind me*, and never at it
 include::../examples/todos/src/main.roc[tag=ask-permission]
 ----
 
-Then say at that place what keeps a notification from coming:
+Then say at that place what keeps a notification from coming (this view lives
+inside To-Do's Signals island, `src/TaskListIsland.roc`):
 
 [source,roc]
 ----
-include::../examples/todos/src/main.roc[tag=reminder-note]
+include::../examples/todos/src/TaskListIsland.roc[tag=reminder-note]
 ----
 
 macOS keeps notifications apart from your data, so the two can differ: a task is done, gets
@@ -351,7 +353,7 @@ include::../tests/apps/print/src/main.roc[tag=print-card]
 ----
 
 Then ask `Print.show`, which opens the print panel of macOS. There the person chooses the printer,
-the pages and the paper, or saves a PDF. Ask from a sender of the store, so that the answer has
+the pages and the paper, or saves a PDF. Return it from `update` with `Tea.send`, so that the answer has
 somewhere to go when the view changes under the panel:
 
 [source,roc]
@@ -372,7 +374,7 @@ include::../examples/contacts/src/Shelf.roc[tag=contact-export]
 
 Give the job what the person sees at the press, such as the search and the order, because they can type on
 before the panel opens. Show that the pages are being prepared until `Print.show` answers, with a way to stop it that
-cancels the job or the request, as `Engine.watch_latest` does. Once the person has pressed Print
+cancels the job or the request, as `Tea.latest` or `Signals.watch_latest` does. Once the person has pressed Print
 nobody can take the pages back. `with_progress` says when that is, and Contacts then shows the page instead of the
 Stop button (xref:services.adoc#print[Print]). Contacts prints the
 card in front, or else the list:

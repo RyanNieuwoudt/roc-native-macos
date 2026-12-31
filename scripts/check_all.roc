@@ -64,9 +64,10 @@ import src/TestCost
 ##   (`roc-policy check` and `roc-policy check-pins` check the repository
 ##   policy, script shebangs, headers and package URLs). The `TODO(name)`
 ##   marks and the sections of UPSTREAM_COMPILER_BUGS.md agree.
-## - `engine`: the Engine and Layout facades match the pinned roc-signals
+## - `engine`: the Signals and Layout facades match the pinned roc-signals
 ##   engine and the macOS service modules
-##   (`scripts/build.roc -- engine --check`).
+##   (`scripts/build.roc -- engine --check`), and `SignalsUi` and `TeaUi`
+##   have declaration parity (`scripts/ui_gen.roc -- --check`).
 ## - `fmt`: `roc fmt --check` over the platform, glue, examples, fixture apps
 ##   (`tests/apps/`), matrix fixtures (`tests/matrix/`) and the app tool (`cli/`), and
 ##   `roc-stable fmt --check` over the scripts.
@@ -407,14 +408,16 @@ run_stage! = |stage, tier, link_inputs, update, colour|
 			# A git hook sets these for this checkout. The engine's own commit
 			# must be read all the same.
 			listed = Cmd.new("git").args(["rev-parse", "--path-format=absolute", "--git-dir", "--git-path", "index", "--show-toplevel"].map(OsStr.from_str)).capture!()?
-			match listed.trim().split_on("\n") {
+			facade = match listed.trim().split_on("\n") {
 				[git_dir, index, top] => {
 					command = Cmd.new("roc-stable").args(["scripts/build.roc", "--", "engine", "--check"].map(OsStr.from_str))
 						.env("GIT_DIR", OsStr.from_str(git_dir)).env("GIT_INDEX_FILE", OsStr.from_str(index)).env("GIT_WORK_TREE", OsStr.from_str(top))
-					run_with!(command, "roc-stable scripts/build.roc -- engine --check, as in a git hook")
+					run_with!(command, "roc-stable scripts/build.roc -- engine --check, as in a git hook")?
 				}
-				_ => Ok(["git did not name this checkout's directory, index and root"])
+				_ => ["git did not name this checkout's directory, index and root"]
 			}
+			parity = run!("roc-stable", ["scripts/ui_gen.roc", "--", "--check"])?
+			Ok(facade.concat(parity))
 		}
 		"fmt" => fmt!(colour)
 		"tool" => if (update) update_tool!() else tool!()

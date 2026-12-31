@@ -88,6 +88,9 @@ package struct Settings: Sendable {
                                        spec: spec, observing: observing, attended: attended))
     }
 
+    /// The largest worker pool limit whose threads the runtime can start (`zl_start`).
+    package static let maxWorkers = 31
+
     package let trace: Bool
     package let bench: Bool
     /// `roc run macos dev` started the app and waits for it.
@@ -146,7 +149,7 @@ package struct Settings: Sendable {
         maxFileBytes = environment["ROC_MAX_FILE_BYTES"].flatMap { UInt64($0) } ?? 256 << 20
         maxOutputBytes = environment["ROC_MAX_OUTPUT_BYTES"].flatMap { UInt64($0) } ?? 256 << 20
         if let given = environment["ROC_WORKERS"].flatMap({ Int($0) }), given >= 1 {
-            workers = min(given, WorkerSchedule.maxLimit)
+            workers = min(given, Self.maxWorkers)
         } else {
             workers = max(1, min(8, activeProcessorCount - 1))
         }

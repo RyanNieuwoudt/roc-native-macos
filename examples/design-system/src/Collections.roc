@@ -1,7 +1,6 @@
 import logic.Catalog
 import logic.Palette
-import pf.Engine exposing [Elem, OrderedTable, Signal]
-import pf.Ui
+import pf.TeaUi as Ui
 import Samples
 import State
 import Theme
@@ -10,135 +9,147 @@ import Theme
 ## gallery in a tree.
 Collections := [].{
 
-	view : () -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _), ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
-	view = || Ui.split(
-		{ axis: Stacked, divider_tint: Samples.divider(), opening_primary: 300, min_primary: 200, min_secondary: 140, remember: Remember("collections") },
+	view : State.Model -> Ui.View(State.Msg)
+	view = |model| Ui.split(
+		{ axis: Stacked, divider_tint: Samples.divider(model), opening_primary: 300, min_primary: 200, min_secondary: 140, remember: Remember("collections") },
 		{
-			primary: Engine.selected_in_ordered(State.cells.colors, { query: Engine.const({}), keep: Collections.every_color }, |{ only, .. }| palette(only)),
-			secondary: Engine.state({ closed: [], chosen: "" }, controls),
+			primary: palette(model),
+			secondary: controls(model),
 		},
 	)
 
 	## Both ways to show the palette have one selection, one order and one set of
 	## commands, which this mounts beside them.
-	palette : Signal(ctx, [One(U64), NotOne]) -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _), ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
-	palette = |only| {
-		colors = State.cells.colors.rows.signal()
+	palette : State.Model -> Ui.View(State.Msg)
+	palette = |model| {
+		theme = Theme.named(model.theme)
+		only = model.selected_color
 		Ui.vstack(
 			{ align: Fill, width: Fill, height: Fill, padding: Each({ bottom: 12 }) },
 			[
-				Samples.themed(
-					|theme| Ui.hstack(
-						{},
-						[
-							Ui.text("Your palette", theme.type.name),
-							Ui.text(colors.map(|table| "${table.len().to_str()} of ${Palette.most.to_str()}"), { ..theme.type.quiet, digits: Monospaced }),
-							Ui.status_text(State.cells.said.signal(), { text: theme.type.said }),
-							Ui.spacer(),
-							Ui.segmented(
-								State.cells.layout.signal().map(|layout| if (layout == AsList) "List" else "Tiles"),
-								{ label: "Show the palette as", size: theme.control.size, tint: theme.control.bezel, choices: Engine.const(Ui.choices(["List", "Tiles"])), on_change: Engine.handle(|key| [State.cells.layout.set(if (key == "List") AsList else AsTiles)]) },
-							),
-							Ui.button(
-								"Add Colour",
-								{ bezel: theme.control.button, icon: Symbol("plus"), size: theme.control.size, enabled: colors.map(|table| table.len() < Palette.most), on_press: Engine.handle_by({ colors, only }.Signal.map(|at| at), |at, _| add(at.colors, at.only)) },
-							),
-						],
-					),
+				Ui.hstack(
+					{},
+					[
+						Ui.text("Your palette", theme.type.name),
+						Ui.text("${model.colors.len().to_str()} of ${Palette.most.to_str()}", { ..theme.type.quiet, digits: Monospaced }),
+						Ui.status_text(model.said, { text: theme.type.said }),
+						Ui.spacer(),
+						Ui.segmented(
+							if (model.palette_layout == AsList) "List" else "Tiles",
+							{ label: "Show the palette as", size: theme.control.size, tint: theme.control.bezel, choices: Ui.choices(["List", "Tiles"]), on_change: |key| PaletteLayoutChanged(if (key == "List") AsList else AsTiles) },
+						),
+						Ui.button(
+							"Add Colour",
+							{ bezel: theme.control.button, icon: Symbol("plus"), size: theme.control.size, enabled: model.colors.len() < Palette.most, on_press: PaletteAdd(only) },
+						),
+					],
 				),
 				Ui.split(
-					{ divider_tint: Samples.divider(), opening_primary: 420, min_primary: 200, min_secondary: 180, remember: Remember("palette") },
+					{ divider_tint: Samples.divider(model), opening_primary: 420, min_primary: 200, min_secondary: 180, remember: Remember("palette") },
 					{
-						primary: Engine.when(colors.map(|table| table.len() == 0), nothing_yet, || Samples.themed(|theme| Samples.beside_divider(Samples.framed(theme, Engine.when(State.cells.layout.signal().map(|layout| layout == AsList), || rows(theme), || tiles(theme, only)))))),
-						secondary: Ui.vstack({ align: Fill, width: Fill, height: Fill, padding: Each({ top: 8, leading: 16 }) }, [Engine.when(only.map(|found| found != NotOne), || details(only), || Samples.text("Select a colour to change it.", |theme| { ..theme.type.quiet, overflow: Wrap, width: Fill }))]),
+						primary: if model.colors.is_empty() {
+							nothing_yet(theme)
+						} else {
+							Samples.beside_divider(
+								Samples.framed(
+									theme,
+									if (model.palette_layout == AsList) rows(model, theme) else tiles(model, theme),
+								),
+							)
+						},
+						secondary: Ui.vstack(
+							{ align: Fill, width: Fill, height: Fill, padding: Each({ top: 8, leading: 16 }) },
+							[
+								if (only != NotOne) details(model, theme, only) else Ui.text("Select a colour to change it.", { ..theme.type.quiet, overflow: Wrap, width: Fill }),
+							],
+						),
 					},
 				),
-				Ui.edit_command(Delete, { enabled: only.map(|found| found != NotOne), on_run: Engine.handle_by({ colors, only }.Signal.map(|at| at), |at, _| remove(at.colors, at.only)) }),
-				Ui.edit_command(Copy, { enabled: only.map(|found| found != NotOne), on_run: Engine.handle_by({ colors, only }.Signal.map(|at| at), |at, _| copy(at.colors, at.only)) }),
-				Engine.watch_latest(
-					State.cells.history.signal().map2(colors, |{ is_picking, .. }, table| if (is_picking) Picking(table.to_list()) else NoPick),
-					|now| match now {
-						Picking(_) => [Engine.timer(700)]
-						NoPick => []
-					},
-					Engine.react(|_, _| [State.cells.history.update(|history| history.settled())]),
-				),
-				history_command(Undo),
-				history_command(Redo),
+				Ui.edit_command(Delete, { enabled: only != NotOne, on_run: PaletteDelete(only) }),
+				Ui.edit_command(Copy, { enabled: only != NotOne, on_run: PaletteCopy(only) }),
+				history_command(model, Undo),
+				history_command(model, Redo),
 			],
 		)
 	}
 
-	## The palette has no filter, so its list shows every colour.
-	every_color : {} -> (U64, Palette.Color -> Bool)
-	every_color = |_| |_, _| Bool.True
-
 	## The menu of a row and the Palette menu have the same commands. Dragging a row
 	## does the same as Move Up and Move Down.
-	commands : Signal(ctx, [One(U64), NotOne]) -> List(Elem(ctx))
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	commands = |only| {
-		at = { only, colors: State.cells.colors.rows.signal(), category: State.cells.category.signal() }.Signal.map(|now| now)
-		command = |title, chord, can, change| Ui.menu_action({
+	commands : State.Model, State.Chosen -> List(Ui.View(State.Msg))
+	commands = |model, only| {
+		command = |title, chord, can, msg| Ui.menu_action({
 			title,
 			key: Key(chord),
-			enabled: at.map(|now| now.category == Collections and can(now.colors, now.only)),
-			on_run: Engine.handle_by(at, |now, _| change(now.colors, now.only)),
+			enabled: model.category == Collections and can,
+			on_run: msg,
 		})
 		[
-			command("Add Colour", Ui.command_key("n"), |held, _| held.len() < Palette.most, add),
-			command("Move Up", Ui.command_key("ArrowUp").with_ctrl(), |held, chosen| beside(held, chosen, Up).is_ok(), |held, chosen| moved_by_one(held, chosen, Up)),
-			command("Move Down", Ui.command_key("ArrowDown").with_ctrl(), |held, chosen| beside(held, chosen, Down).is_ok(), |held, chosen| moved_by_one(held, chosen, Down)),
+			command("Add Colour", Ui.command_key("n"), model.colors.len() < Palette.most, PaletteAdd(only)),
+			command("Move Up", Ui.command_key("ArrowUp").with_ctrl(), can_move(model.colors, only, Up), PaletteMoveBy(only, Up)),
+			command("Move Down", Ui.command_key("ArrowDown").with_ctrl(), can_move(model.colors, only, Down), PaletteMoveBy(only, Down)),
 		]
 	}
 
 	## Return on the selected row edits its name.
-	rows : Theme -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	rows = |theme| Ui.ordered_list(
-		{ label: "Palette", selection_shape: theme.rows.selection, border: theme.rows.border, background: theme.rows.background, grid: theme.rows.grid, tint: theme.rows.tint, min_row_height: theme.rows.least_height, width: Fill, height: Fill },
-		SelectOne({
-			table: State.cells.colors,
-			on_move: Handled(Engine.handle_by(State.cells.colors.rows.signal(), |held, { keys, place }| keys.first().map_ok(|key| move(held, key, place)) ?? [])),
-			menu: |keys| Collections.commands(keys.map(|chosen| if (chosen.len() == 1) chosen.first().map_ok(|key| One(key)) ?? NotOne else NotOne)),
-		}),
-		{ query: Engine.const({}), keep: Collections.every_color },
-		|key, held| Ui.table_row(
-			{ padding: theme.rows.padding },
-			[
-				swatch(theme, held.signal().map(|{ rgb, .. }| rgb), 18),
-				Ui.editable_text(
-					held.signal().map(|{ name, .. }| name),
-					{ on_commit: Engine.handle_by({ key, colors: State.cells.colors.rows.signal() }.Signal.map(|at| at), |at, name| rename(at.colors, One(at.key), name)), squeeze: Yield },
-				),
-				Ui.text(held.signal().map(|{ rgb, .. }| Palette.web(rgb)), theme.rows.type.code),
-			],
+	rows : State.Model, Theme -> Ui.View(State.Msg)
+	rows = |model, theme| Ui.list(
+		{
+			label: "Palette",
+			selection_shape: theme.rows.selection,
+			border: theme.rows.border,
+			background: theme.rows.background,
+			grid: theme.rows.grid,
+			tint: theme.rows.tint,
+			min_row_height: theme.rows.least_height,
+			width: Fill,
+			height: Fill,
+			gestures: Gestures({
+				selection: One,
+				moves: Movable("palette"),
+				order: model.palette_order,
+				answer: model.palette_answer,
+				on_gesture: |asked| PaletteGesture(asked),
+				asked: model.palette_menu_asked,
+				menu: Collections.commands(model, model.palette_menu_target),
+			}),
+		},
+		model.colors.map(
+			|{ key, row: color }| Ui.row(
+				{
+					key: Key(key.to_str()),
+					focus_name: Named("palette-row-${key.to_str()}"),
+					selected: if (model.selected_color == One(key)) Selected else Unselected,
+					padding: theme.rows.padding,
+				},
+				[
+					swatch(theme, color.rgb, 18),
+					Ui.editable_text(color.name, { on_commit: |name| PaletteRename(One(key), name), squeeze: Yield }),
+					Ui.text(Palette.web(color.rgb), theme.rows.type.code),
+				],
+			),
 		),
 	)
 
 	## A palette is short, so it draws every tile.
-	tiles : Theme, Signal(ctx, [One(U64), NotOne]) -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	tiles = |theme, only| Ui.tiles(
-		{ label: "Palette", selection_shape: theme.rows.selection, border: theme.rows.border, background: theme.rows.background, tint: theme.control.tint, tile_size: { width: 96, height: 80 }, padding: All(8), width: Fill, height: Fill, on_deselect: Handled(Engine.handle(|_| [State.cells.colors.selection.clear()])) },
-		Engine.ordered_view(
-			State.cells.colors.rows,
-			{ window: Engine.const(Engine.every_row) },
-			|key, held| Ui.tile(
+	tiles : State.Model, Theme -> Ui.View(State.Msg)
+	tiles = |model, theme| Ui.tiles(
+		{ label: "Palette", selection_shape: theme.rows.selection, border: theme.rows.border, background: theme.rows.background, tint: theme.control.tint, tile_size: { width: 96, height: 80 }, padding: All(8), width: Fill, height: Fill, on_deselect: Handled(PaletteSelect(NotOne)) },
+		model.colors.map(
+			|{ key, row: color }| Ui.tile(
 				{
-					selected: key.map2(only.lift_row(), |mine, chosen| if (chosen == One(mine)) Selected else Unselected),
-					on_select: Engine.handle_by(key, |chosen, _| [State.cells.colors.selection.select([chosen])]),
+					key: Key(key.to_str()),
+					focus_name: Named("palette-tile-${key.to_str()}"),
+					selected: if (model.selected_color == One(key)) Selected else Unselected,
+					on_select: Handled(PaletteSelect(One(key))),
 				},
 				[
 					Ui.context_menu(
-						Collections.commands(key.map(|mine| One(mine))),
+						Collections.commands(model, One(key)),
 						Ui.vstack(
 							{ align: Center, width: Fill, height: Fill, padding: All(8), spacing: 6 },
 							[
-								swatch(theme, held.signal().map(|{ rgb, .. }| rgb), 40),
-								Ui.text(held.signal().map(|{ name, .. }| name), theme.rows.type.caption),
+								swatch(theme, color.rgb, 40),
+								Ui.text(color.name, theme.rows.type.caption),
 							],
 						),
 					),
@@ -147,65 +158,44 @@ Collections := [].{
 		),
 	)
 
-	nothing_yet : () -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	nothing_yet = || Samples.themed(
-		|theme| Ui.vstack(
-			{ align: Center, width: Fill, height: Fill, padding: All(24) },
-			[
-				Ui.image("paintpalette", { style: LargeTitle, color: theme.palette.secondary }),
-				Ui.text("No colours yet", theme.type.name),
-				Ui.text("Add a colour to try it on text and shapes.", { ..theme.type.quiet, overflow: Wrap }),
-			],
-		),
+	nothing_yet : Theme -> Ui.View(State.Msg)
+	nothing_yet = |theme| Ui.vstack(
+		{ align: Center, width: Fill, height: Fill, padding: All(24) },
+		[
+			Ui.image("paintpalette", { style: LargeTitle, color: theme.palette.secondary }),
+			Ui.text("No colours yet", theme.type.name),
+			Ui.text("Add a colour to try it on text and shapes.", { ..theme.type.quiet, overflow: Wrap }),
+		],
 	)
 
 	## The selected colour, on a light and a dark ground. The name can be edited here
 	## too, because a tile has no room for that.
-	details : Signal(ctx, [One(U64), NotOne]) -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	details = |only| {
-		at = { only, colors: State.cells.colors.rows.signal() }.Signal.map(|now| now)
-		shown = at.map(
-			|now| match now.only {
-				One(key) => now.colors.get(key) ?? { name: "", rgb: 0 }
-				NotOne => { name: "", rgb: 0 }
-			},
-		)
-		rgb = shown.map(|color| color.rgb)
-		ground = |title, back| Samples.themed(
-			|theme| Ui.box(
+	details : State.Model, Theme, State.Chosen -> Ui.View(State.Msg)
+	details = |model, theme, only| {
+		shown = find_color(model.colors, only) ?? { name: "", rgb: 0 }
+		rgb = shown.rgb
+		ground = |title, back| {
+			ratio = Palette.contrast(rgb, back)
+			note_color = if (back == 0xFFFFFF) 0x4A4A4A else 0xD0D0D0
+			Ui.box(
 				{ fill: Solid(Adaptive({ light: back, dark: back })), border: Line({ color: Separator, width: 1 }), radius: theme.corner(8), padding: All(12), width: Fill },
 				Ui.vstack(
 					{ spacing: 4 },
 					[
-						Ui.text_s(title, rgb.map(|ink| { style: Title2, color: Adaptive({ light: ink, dark: ink }) })),
-						Ui.text_s(
-							rgb.map(
-								|ink| {
-									ratio = Palette.contrast(ink, back)
-									"${Palette.ratio_text(ratio)} to 1. ${Palette.verdict(ratio)}."
-								},
-							),
-							Engine.const({ style: Caption1, color: Adaptive({ light: if (back == 0xFFFFFF) 0x4A4A4A else 0xD0D0D0, dark: if (back == 0xFFFFFF) 0x4A4A4A else 0xD0D0D0 }), overflow: Wrap, width: Fill }),
-						),
+						Ui.text(title, { style: Title2, color: Adaptive({ light: rgb, dark: rgb }) }),
+						Ui.text("${Palette.ratio_text(ratio)} to 1. ${Palette.verdict(ratio)}.", { style: Caption1, color: Adaptive({ light: note_color, dark: note_color }), overflow: Wrap, width: Fill }),
 					],
 				),
-			),
-		)
+			)
+		}
 		Ui.vstack(
 			{ spacing: 12, align: Fill, width: Fill },
 			[
 				Ui.hstack(
 					{},
 					[
-						Samples.themed(
-							|theme| Ui.editable_text(
-								shown.map(|color| color.name),
-								{ on_commit: Engine.handle_by(at, |now, name| rename(now.colors, now.only, name)), style: Headline, color: Engine.const(theme.type.body.color) },
-							),
-						),
-						Ui.color_well(rgb, { label: shown.map(|color| "Colour of ${color.name}"), on_change: Engine.handle_by(at, |now, picked| recolour(now.colors, now.only, picked)) }),
+						Ui.editable_text(shown.name, { on_commit: |name| PaletteRename(only, name), style: Headline, color: theme.type.body.color }),
+						Ui.color_well(rgb, { label: "Colour of ${shown.name}", on_change: |picked| PaletteRecolour(only, picked) }),
 					],
 				),
 				ground("On white", 0xFFFFFF),
@@ -214,17 +204,16 @@ Collections := [].{
 		)
 	}
 
-	Tree : { closed : List(Catalog.Category), chosen : Str }
-
 	## The controls of the gallery under their categories. Return or a double-click shows its category.
-	controls : Engine.State(ctx, Tree) -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, _)]
-	controls = |tree| Ui.vstack(
-		{ align: Fill, width: Fill, height: Fill, padding: Each({ top: 12 }) },
-		[
-			Samples.text("Controls in this gallery", |theme| theme.type.name),
-			Samples.themed(
-				|theme| Samples.framed(
+	controls : State.Model -> Ui.View(State.Msg)
+	controls = |model| {
+		theme = Theme.named(model.theme)
+		tree = model.controls_tree
+		Ui.vstack(
+			{ align: Fill, width: Fill, height: Fill, padding: Each({ top: 12 }) },
+			[
+				Ui.text("Controls in this gallery", theme.type.name),
+				Samples.framed(
 					theme,
 					Ui.outline(
 						{
@@ -236,41 +225,91 @@ Collections := [].{
 							tint: theme.rows.tint,
 							min_row_height: theme.rows.least_height,
 							columns: Columns([{ key: "control", heading: "Control", width: Points(172) }, { key: "builder", heading: "Builder", width: Points(124) }, { key: "use", heading: "When to use it", width: Fill, min_width: 72 }]),
-							on_deselect: Handled(tree.update(|held| { ..held, chosen: "" })),
+							on_deselect: Handled(ControlsTreeChanged({ ..tree, chosen: "" })),
 							width: Fill,
 							height: Fill,
 						},
-						Engine.each(
-							tree.signal().map(|{ closed, .. }| Engine.Rows.distinct(branches(closed), |line| line.id)),
-							|held| {
-								line = held.item()
-								local = tree.lift_row()
-								Ui.outline_row(
-									{
-										depth: line.map(|{ depth, .. }| depth),
-										disclosure: line.map(|{ disclosure, .. }| disclosure),
-										on_disclose: local.set_value_by(line, |now, { category, .. }, asked| { ..now, closed: if (asked == Collapse) now.closed.append(category) else now.closed.drop_if(|other| other == category) }),
-										selected: local.signal().map2(line, |now, { id, .. }| if (now.chosen == id) Selected else Unselected),
-										on_select: local.update_by(line, |now, { id, .. }| { ..now, chosen: id }),
-										on_activate: Handled(Engine.handle_by(line, |{ category, .. }, _| State.show(category))),
-									},
-									[
-										Ui.text(line.map(|{ name, .. }| name), {}),
-										Ui.text(line.map(|{ builder, .. }| builder), theme.rows.type.code),
-										Ui.text(line.map(|{ use, .. }| use), theme.rows.type.quiet),
-									],
-								)
-							},
+						branches(tree.closed).map(
+							|line| Ui.outline_row(
+								{
+									key: Key(line.id),
+									depth: line.depth,
+									disclosure: line.disclosure,
+									on_disclose: |asked| ControlsTreeChanged({ ..tree, closed: if (asked == Collapse) tree.closed.append(line.category) else tree.closed.drop_if(|other| other == line.category) }),
+									selected: if (tree.chosen == line.id) Selected else Unselected,
+									on_select: Handled(ControlsTreeChanged({ ..tree, chosen: line.id })),
+									on_activate: Handled(ControlsActivate(line.category)),
+								},
+								[
+									Ui.text(line.name, {}),
+									Ui.text(line.builder, theme.rows.type.code),
+									Ui.text(line.use, theme.rows.type.quiet),
+								],
+							),
 						),
 					),
 				),
-			),
-		],
-	)
+			],
+		)
+	}
+
+	find_color : Palette.Colors, State.Chosen -> Try(Palette.Color, [NotFound])
+	find_color = |colors, only| match only {
+		One(key) => colors.find_first(|held| held.key == key).map_ok(|held| held.row).map_err(|_| NotFound)
+		NotOne => Err(NotFound)
+	}
+
+	index_of : Palette.Colors, U64 -> Try(U64, [NotFound])
+	index_of = |colors, key| colors.find_first_index(|held| held.key == key)
+
+	neighbour_key : Palette.Colors, U64 -> [One(U64), NotOne]
+	neighbour_key = |colors, key| match index_of(colors, key) {
+		Err(_) => NotOne
+		Ok(index) => match colors.get(index + 1) {
+			Ok(next) => One(next.key)
+			Err(_) => if (index > 0) colors.get(index - 1).map_ok(|prev| One(prev.key)) ?? NotOne else NotOne
+		}
+	}
+
+	can_move : Palette.Colors, State.Chosen, State.MoveWay -> Bool
+	can_move = |colors, only, way| match only {
+		One(key) => match index_of(colors, key) {
+			Ok(index) => match way {
+				Up => index > 0
+				Down => index + 1 < colors.len()
+			}
+			Err(_) => Bool.False
+		}
+		NotOne => Bool.False
+	}
+
+	moved_by_one : Palette.Colors, U64, State.MoveWay -> Try(Palette.Colors, [Nowhere])
+	moved_by_one = |colors, key, way| {
+		index = index_of(colors, key) ? |_| Nowhere
+		target = match way {
+			Up if index > 0 => index - 1
+			Down if index + 1 < colors.len() => index + 1
+			_ => return Err(Nowhere)
+		}
+		Ok(reordered(colors, key, target))
+	}
+
+	## Move `key` to insert before pre-removal index `dest` (or at the end).
+	moved_to_gap : Palette.Colors, U64, [At(U64), End] -> Palette.Colors
+	moved_to_gap = |colors, key, dest| match index_of(colors, key) {
+		Err(_) => colors
+		Ok(from) => {
+			target = match dest {
+				End => colors.len() - 1
+				At(place) => if (from < place) (if (place > 0) place - 1 else 0) else place.min(colors.len() - 1)
+			}
+			reordered(colors, key, target)
+		}
+	}
 }
 
-swatch : Theme, Signal(ctx, U32), U32 -> Elem(ctx)
-swatch = |theme, rgb, side| Samples.swatch(theme, rgb.map(|ink| Adaptive({ light: ink, dark: ink })), { width: side, height: side })
+swatch : Theme, U32, U32 -> Ui.View(State.Msg)
+swatch = |theme, rgb, side| Samples.swatch(theme, Adaptive({ light: rgb, dark: rgb }), { width: side, height: side })
 
 Branch : { id : Str, category : Catalog.Category, depth : U32, disclosure : Ui.Disclosure, name : Str, builder : Str, use : Str }
 
@@ -284,113 +323,46 @@ branches = |closed| Catalog.entries.map(
 	},
 ).join()
 
-Held : OrderedTable(U64, Palette.Color)
-
-## Every change goes through this, so that Undo can take it back. `says` replaces
-## what was said about the last one.
-did : Held, { what : Str, key : U64, says : Str }, Palette.Colors -> List(Engine.Write(_))
-did = |before, { what, key, says }, after| if (after == before.to_list()) [] else [
-	State.cells.history.update(|history| history.add({ what, key, colors: before.to_list() })),
-	now_are(after),
-	State.cells.said.set(says),
-]
-
-now_are : Palette.Colors -> Engine.Write(_)
-now_are = |colors| State.cells.colors.rows.set(OrderedTable.from_list(colors) ?? crash "Each colour of a palette has a key of its own.")
-
-## A new colour starts from the selected one, because a person often wants a shade
-## of it.
-add : Held, [One(U64), NotOne] -> List(Engine.Write(_))
-add = |held, only| {
-	like = match only {
-		One(key) => held.get(key).map_ok(|{ rgb, .. }| rgb) ?? 0x0A84FF
-		NotOne => 0x0A84FF
+reordered : Palette.Colors, U64, U64 -> Palette.Colors
+reordered = |colors, key, target| match colors.find_first(|held| held.key == key) {
+	Err(_) => colors
+	Ok(item) => {
+		without = colors.drop_if(|held| held.key == key)
+		at = target.min(without.len())
+		without.take_first(at).append(item).concat(without.drop_first(at))
 	}
-	{ colors, key } = Palette.added(held.to_list(), like)
-	did(held, { what: "Add Colour", key, says: "" }, colors).concat(chosen(key))
 }
-
-## Select a colour and scroll to it, so that a person sees what happened.
-chosen : U64 -> List(Engine.Write(_))
-chosen = |key| [State.cells.colors.selection.select([key]), State.cells.colors.selection.show(key)]
-
-rename : Held, [One(U64), NotOne], Str -> List(Engine.Write(_))
-rename = |held, only, name| match only {
-	One(key) => did(held, { what: "Rename Colour", key, says: "" }, Palette.renamed(held.to_list(), key, name))
-	NotOne => []
-}
-
-recolour : Held, [One(U64), NotOne], U32 -> List(Engine.Write(_))
-recolour = |held, only, rgb| match only {
-	One(key) => did(held, { what: "Change Colour", key, says: "" }, Palette.recoloured(held.to_list(), key, rgb))
-	NotOne => []
-}
-
-## Other design tools take the six digits.
-copy : Held, [One(U64), NotOne] -> List(Engine.Write(_))
-copy = |held, only| match only {
-	One(key) => held.get(key).map_ok(|{ rgb, .. }| [State.cells.copying.post(Palette.web(rgb))]) ?? []
-	NotOne => []
-}
-
-## The next colour takes the selection, so that the keyboard can go on from there.
-remove : Held, [One(U64), NotOne] -> List(Engine.Write(_))
-remove = |held, only| match only {
-	One(key) => {
-		name = held.get(key).map_ok(|color| color.name) ?? ""
-		left = held.to_list().drop_if(|color| color.key == key)
-		next = match held.neighbours(key) {
-			Ok({ after: Ok(other), .. }) => [other]
-			Ok({ before: Ok(other), .. }) => [other]
-			_ => []
-		}
-		did(held, { what: "Delete Colour", key, says: "Deleted ${name}, ${left.len().to_str()} left." }, left).append(State.cells.colors.selection.select(next))
-	}
-	NotOne => []
-}
-
-## Where a drag or a menu command puts a colour.
-move : Held, U64, Engine.Place(U64) -> List(Engine.Write(_))
-move = |held, key, place| did(held, { what: "Move Colour", key, says: "" }, held.move(key, place).to_list()).append(State.cells.colors.selection.show(key))
-
-beside : Held, [One(U64), NotOne], [Up, Down] -> Try({ key : U64, place : Engine.Place(U64) }, [Nowhere])
-beside = |held, only, way| match only {
-	One(key) => {
-		{ before, after } = held.neighbours(key) ? |_| Nowhere
-		match way {
-			Up => before.map_ok(|other| { key, place: Before(other) }).map_err(|_| Nowhere)
-			Down => after.map_ok(|other| { key, place: After(other) }).map_err(|_| Nowhere)
-		}
-	}
-	NotOne => Err(Nowhere)
-}
-
-moved_by_one : Held, [One(U64), NotOne], [Up, Down] -> List(Engine.Write(_))
-moved_by_one = |held, only, way| beside(held, only, way).map_ok(|{ key, place }| move(held, key, place)) ?? []
 
 ## Undo and Redo of the Edit menu, with what they do in the title. The colour that
 ## came back, or that changed, is the selected one.
-history_command : [Undo, Redo] -> Elem(ctx)
-	where [ctx.store : () -> Engine.Reach(ctx, _), ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
-history_command = |way| {
-	(command, word) = match way {
-		Undo => (Undo, "Undo")
-		Redo => (Redo, "Redo")
+history_command : State.Model, State.HistoryWay -> Ui.View(State.Msg)
+history_command = |model, way| {
+	(command, word, steps) = match way {
+		Undo => (Undo, "Undo", model.history.undo)
+		Redo => (Redo, "Redo", model.history.redo)
 	}
-	what = State.cells.history.signal().map(|{ undo, redo, .. }| (if (way == Undo) undo else redo).last().map_ok(|step| step.what))
+	what = steps.last().map_ok(|step| step.what)
 	Ui.edit_command(
 		command,
 		{
-			enabled: what.map(|found| found.is_ok()),
-			title: Titled(what.map(|found| found.map_ok(|name| "${word} ${name}") ?? word)),
-			on_run: Engine.handle_by(
-				{ history: State.cells.history.signal(), colors: State.cells.colors.rows.signal() }.Signal.map(|at| at),
-				|{ history, colors }, _| match (if (way == Undo) history.undone(colors.to_list()) else history.redone(colors.to_list())) {
-					Ok({ history: after, colors: back, key }) => [State.cells.history.set(after), now_are(back), State.cells.said.set("")]
-						.concat(if (back.any(|color| color.key == key)) chosen(key) else [])
-					Err(Nothing) => []
-				},
-			),
+			enabled: what.is_ok(),
+			title: Titled(what.map_ok(|name| "${word} ${name}") ?? word),
+			on_run: PaletteHistory(way),
 		},
 	)
+}
+
+## Moving a colour up, down or to a drop gap keeps every colour in the expected slot.
+expect {
+	c = Palette.starting
+	up = Collections.moved_by_one(c, 3, Up).map_ok(|l| l.map(|x| x.key))
+	down = Collections.moved_by_one(c, 1, Down).map_ok(|l| l.map(|x| x.key))
+	drag_up = Collections.moved_to_gap(c, 3, At(0)).map(|x| x.key)
+	drag_down = Collections.moved_to_gap(c, 1, At(2)).map(|x| x.key)
+	drag_end = Collections.moved_to_gap(c, 1, End).map(|x| x.key)
+	up == Ok([1, 3, 2])
+		and down == Ok([2, 1, 3])
+		and drag_up == [3, 1, 2]
+		and drag_down == [2, 1, 3]
+		and drag_end == [2, 3, 1]
 }

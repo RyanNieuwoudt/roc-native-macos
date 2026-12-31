@@ -181,7 +181,7 @@ MacOS :: [].{
 				\\Choose --profile dev for faster compilation or --profile size for a smaller app.
 				\\With config/ present, --config NAME selects the files the app imports, defaulting to release.
 				\\The app directory's assets/, if there is one, is copied into the
-				\\app, where Ui.asset_image finds its images. assets/icon.png (square, best
+				\\app, where TeaUi.asset_image or SignalsUi.asset_image finds its images. assets/icon.png (square, best
 				\\1024 by 1024 pixels) or assets/icon.icns becomes the app's icon.
 				\\A .app copied to a Mac from elsewhere may be quarantined; clear it with
 				\\xattr -dr com.apple.quarantine <name>.app before you open it.

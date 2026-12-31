@@ -1,17 +1,17 @@
 app [grants, main] { pf: platform "../../../../platform/main.roc" }
 
-import pf.Engine exposing [Signal]
 import pf.Grants
 import pf.System
-import pf.Ui
+import pf.Tea
+import pf.TeaUi as Ui
 import pf.Worker
 
 grants = Grants.use([Grants.workers])
 
 ## The clocks and random bytes that a worker job reads.
-main : Engine.Program(_)
+main : Tea.Program(Model, Msg)
 main =
-	Engine.program_store({}, |_boot| store, |_boot| view())
+	Tea.program({ init, update, view })
 		.with_workers([
 			read.registration(),
 			since.registration(),
@@ -134,120 +134,87 @@ Scene : [Nothing, Reading, Since, Until, Limits, Preparing, Chain, Stamping]
 
 Last : [NoMark, Marked(System.Mark)]
 
-store = Engine.store(
-	Clocks,
-	{
-		scene: Engine.cell(Nothing),
-		asked: Engine.cell(0.U64),
-		last: Engine.cell(NoMark),
-		told: Engine.cell([]),
-		leads: Engine.cell(0.U64),
-		stamp: Engine.cell(NoMark),
-	}.Engine.Cells,
-)
-
-# TODO(open-top-level)
-cells : {
-	scene : Engine.Cell(_, Scene),
-	asked : Engine.Cell(_, U64),
-	last : Engine.Cell(_, Last),
-	told : Engine.Cell(_, List(Str)),
-	leads : Engine.Cell(_, U64),
-	stamp : Engine.Cell(_, Last),
+Model : {
+	last : Last,
+	told : List(Str),
 }
-cells = store.cells()
 
-view : () -> Engine.Elem(Engine.StoreRoot(_))
-view = ||
+Msg : [
+	Ask(Scene),
+	ReadDone(Try(Reading, Worker.Error(Worker.Never))),
+	ToldDone(Try(List(Str), Worker.Error(Worker.Never))),
+	LeadDone(Try({}, Worker.Error(Worker.Never))),
+	StampsUpdate(Try(Worker.Frame(System.Mark), Worker.StreamError(Worker.Never))),
+]
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || ({ last: NoMark, told: [] }, Tea.none())
+
+cancel_all : List(Tea.Cmd(Msg))
+cancel_all = [
+	Tea.cancel("read"),
+	Tea.cancel("work"),
+	Tea.cancel("lead"),
+	Tea.cancel("follow"),
+	Tea.cancel("stamps"),
+	Tea.cancel("stamp-since"),
+]
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	Ask(scene) => {
+		cleared = { ..model, told: [] }
+		cmd = match scene {
+			Nothing => Tea.batch(cancel_all)
+			Reading => Tea.batch(cancel_all.append(Tea.latest("read", read.ask({}), |res| ReadDone(res))))
+			Since => match model.last {
+				Marked(mark) => Tea.batch(cancel_all.append(Tea.latest("work", since.ask(mark), |res| ToldDone(res))))
+				NoMark => Tea.batch(cancel_all)
+			}
+			Until => Tea.batch(cancel_all.append(Tea.latest("work", until.ask({}), |res| ToldDone(res))))
+			Limits => Tea.batch(cancel_all.append(Tea.latest("work", limits.ask({}), |res| ToldDone(res))))
+			Preparing => Tea.batch(cancel_all.append(Tea.latest("work", ask_prepared.ask({ init: Value({}), input: {} }), |res| ToldDone(res))))
+			Chain => Tea.batch(cancel_all.append(Tea.latest("lead", lead.ask({}), |res| LeadDone(res))))
+			Stamping => Tea.batch(cancel_all.append(Tea.latest("stamps", stamps.ask({}), |res| StampsUpdate(res))))
+		}
+		(cleared, cmd)
+	}
+	ReadDone(result) => match result {
+		Ok({ lines, mark }) => ({ told: lines, last: Marked(mark) }, Tea.none())
+		Err(problem) => ({ ..model, told: [Str.inspect(problem)] }, Tea.none())
+	}
+	ToldDone(result) => (
+		{
+			..model,
+			told: match result {
+				Ok(lines) => lines
+				Err(problem) => [Str.inspect(problem)]
+			},
+		},
+		Tea.none(),
+	)
+	LeadDone(_) => (model, Tea.latest("follow", follow.ask({}), |res| ToldDone(res)))
+	StampsUpdate(result) => match result {
+		Ok(Updates(marks)) => match marks.last() {
+			Ok(mark) => (model, Tea.latest("stamp-since", since.ask(mark), |res| ToldDone(res)))
+			Err(_) => (model, Tea.none())
+		}
+		_ => (model, Tea.none())
+	}
+}
+
+view : Model -> Tea.View(Msg)
+view = |model|
 	Ui.vstack(
 		{ padding: All(16), align: Fill },
 		[
-			Ui.button("Read", { on_press: ask_for(Reading) }),
-			Ui.button("Since", { on_press: ask_for(Since) }),
-			Ui.button("Until 5 ms", { on_press: ask_for(Until) }),
-			Ui.button("Limits", { on_press: ask_for(Limits) }),
-			Ui.button("In a preparation", { on_press: ask_for(Preparing) }),
-			Ui.button("Chain", { on_press: ask_for(Chain) }),
-			Ui.button("Stamp", { on_press: ask_for(Stamping) }),
-			Ui.text(cells.told.signal().map(|lines| Str.join_with(lines, "\n")), { overflow: Wrap }),
-			Engine.watch_latest(
-				{ scene: cells.scene.signal(), asked: cells.asked.signal() }.Signal,
-				|{ scene, .. }| if (scene == Chain) [lead.ask({})] else [],
-				Engine.react(|_, _| [cells.leads.update(|n| n + 1)]),
-			),
-			Engine.watch_latest(
-				{ scene: cells.scene.signal(), asked: cells.asked.signal() }.Signal,
-				|{ scene, .. }| if (scene == Stamping) [stamps.ask({})] else [],
-				Engine.react(
-					|_, result| match result {
-						Ok(Updates(marks)) => marks.last().map_ok(|mark| [cells.stamp.set(Marked(mark))]) ?? []
-						_ => []
-					},
-				),
-			),
-			# The job for a mark is asked for while the stream that sent it runs.
-			Engine.watch_latest(
-				cells.stamp.signal(),
-				|stamp| match stamp {
-					Marked(mark) => [since.ask(mark)]
-					NoMark => []
-				},
-				Engine.react(
-					|_, result| [
-						cells.told.set(
-							match result {
-								Ok(lines) => lines
-								Err(problem) => [Str.inspect(problem)]
-							},
-						),
-					],
-				),
-			),
-			Engine.watch_latest(
-				cells.leads.signal(),
-				|n| if (n == 0) [] else [follow.ask({})],
-				Engine.react(
-					|_, result| [
-						cells.told.set(
-							match result {
-								Ok(lines) => lines
-								Err(problem) => [Str.inspect(problem)]
-							},
-						),
-					],
-				),
-			),
-			Engine.watch_latest(
-				{ scene: cells.scene.signal(), asked: cells.asked.signal() }.Signal,
-				|{ scene, .. }| if (scene == Reading) [read.ask({})] else [],
-				Engine.react(
-					|_, result| match result {
-						Ok({ lines, mark }) => [cells.told.set(lines), cells.last.set(Marked(mark))]
-						Err(problem) => [cells.told.set([Str.inspect(problem)])]
-					},
-				),
-			),
-			Engine.watch_latest(
-				{ scene: cells.scene.signal(), asked: cells.asked.signal(), last: cells.last.signal() }.Signal,
-				|{ scene, last, .. }| match (scene, last) {
-					(Since, Marked(mark)) => [since.ask(mark)]
-					(Until, _) => [until.ask({})]
-					(Limits, _) => [limits.ask({})]
-					(Preparing, _) => [ask_prepared.ask({ init: Value({}), input: {} })]
-					_ => []
-				},
-				Engine.react(
-					|_, result| [
-						cells.told.set(
-							match result {
-								Ok(lines) => lines
-								Err(problem) => [Str.inspect(problem)]
-							},
-						),
-					],
-				),
-			),
+			Ui.button("Read", { on_press: Ask(Reading) }),
+			Ui.button("Since", { on_press: Ask(Since) }),
+			Ui.button("Until 5 ms", { on_press: Ask(Until) }),
+			Ui.button("Limits", { on_press: Ask(Limits) }),
+			Ui.button("In a preparation", { on_press: Ask(Preparing) }),
+			Ui.button("Chain", { on_press: Ask(Chain) }),
+			Ui.button("Stamp", { on_press: Ask(Stamping) }),
+			Ui.text(Str.join_with(model.told, "\n"), { overflow: Wrap }),
 		],
 	)
-
-ask_for = |scene| Engine.handle(|_| [cells.scene.set(scene), cells.asked.update(|n| n + 1), cells.told.set([])])

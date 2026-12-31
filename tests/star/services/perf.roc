@@ -1,12 +1,12 @@
 app [target] {
-	engine: "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.11.0/engine-8VU7TTHm1Q4G4MsnVS2ZKHidEghvXSqzPVj4VHMB8gCC.tar.zst",
+	engine: "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.12.0-rc1/engine-owLCHocYdfCxmR9gPQ1CovP1yASHdcndf9YXpCXxHzC.tar.zst",
 	pf: "../../../build/star/platform/test.roc",
 	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst",
 }
 
 import engine.EngineHost
 import pf.Boot
-import pf.Engine
+import pf.Signals
 import pf.FileInternal
 import pf.FileWire
 import pf.ServiceWire
@@ -113,14 +113,14 @@ target = Star.suite([
 		name: "rows-distinct",
 		cases: row_counts,
 		setup: |count| rows(count, count // 2),
-		run: |items| Engine.Rows.distinct(items, |item| item.key),
+		run: |items| Signals.Rows.distinct(items, |item| item.key),
 		max_growth: Linear,
 	}),
 	Bench.workload({
 		name: "rows-from-list",
 		cases: row_counts,
 		setup: |count| rows(count, count),
-		run: |items| Engine.Rows.from_list(items, |item| item.key),
+		run: |items| Signals.Rows.from_list(items, |item| item.key),
 		max_growth: Linear,
 	}),
 ])
@@ -207,7 +207,7 @@ expect {
 expect {
 	duplicates = rows(64, 32)
 	unique = rows(64, 64)
-	Engine.Rows.distinct(duplicates, |item| item.key).to_list() == duplicates.take_first(32)
-		and Engine.Rows.from_list(unique, |item| item.key).map_ok(|keyed| keyed.to_list()) == Ok(unique)
-		and Engine.Rows.from_list(duplicates, |item| item.key) == Err(DuplicateKey("0"))
+	Signals.Rows.distinct(duplicates, |item| item.key).to_list() == duplicates.take_first(32)
+		and Signals.Rows.from_list(unique, |item| item.key).map_ok(|keyed| keyed.to_list()) == Ok(unique)
+		and Signals.Rows.from_list(duplicates, |item| item.key) == Err(DuplicateKey("0"))
 }

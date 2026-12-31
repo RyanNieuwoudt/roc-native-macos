@@ -851,14 +851,15 @@ package final class Host: NSObject {
         Observe.current?.log("notice", "Ignored \(type): \(reason.rawValue).")
     }
 
-    private func ignored(_ event: QueuedEvent, _ reason: IgnoredInput, at node: Node? = nil, in owner: WindowHost? = nil) {
+    private func ignored(_ event: QueuedEvent, _ reason: IgnoredInput, at node: Node? = nil, in owner: WindowHost? = nil,
+                         type knownType: String? = nil) {
         cancelInput(of: event)
         // The control still shows what the app won't hear.
         if let node = event.textInput?.node as? Node { updateText(node) }
         if let edit = event.edit, let node = edit.control as? Node { settling(node, hadTurn: true) }
         guard event.service == nil, event.node != Wire.effectNode, event.windowEvent?.name != "activate" else { return }
         let node = node ?? nodes[event.node]
-        var type = event.windowEvent?.name
+        var type = knownType ?? event.windowEvent?.name
         if type == nil {
             node?.walk { inner in
                 if type == nil { type = inner.listeners.first { $0.value.handler == event.handler }?.key }
@@ -1459,6 +1460,7 @@ package final class Host: NSObject {
                 let before = n.listeners[type]?.handler
                 n.listen(type, handler: handler, kind: kind, policies: policies)
                 if n.hearsDocument(type) { documentKeys.mounted(n, asksMenu: type == "keydown" && before != handler) }
+                if type == "size", let surface = n.view as? DrawingSurface { surface.sizeListenerAdded() }
                 recordNodeWrite(n)
             case 12: // SETTEXT node text
                 let n = node(r.u32()), t = r.str()
@@ -1550,6 +1552,40 @@ package final class Host: NSObject {
                 dropWaiting(ticket: ticket)
             case 37: // NOTICE text
                 say(r.str())
+            case 38: // UNLISTEN node type
+                let n = node(r.u32()), type = r.str()
+                let wasDoc = n.hearsDocument(type)
+                guard let removed = n.listeners.removeValue(forKey: type) else { break }
+                recordNodeWrite(n)
+                if wasDoc {
+                    if !n.hearsDocument("keydown") && !n.hearsDocument("keyup") {
+                        if let key = documentKeys.released(n) {
+                            shortcutProblems.removeValue(forKey: key.order)
+                            shadowedShortcuts.removeValue(forKey: key.order)
+                        }
+                    } else {
+                        documentKeys.changed(n, asksMenu: type == "keydown")
+                    }
+                }
+                if type == "hover" || type == "surface-hover" {
+                    if n.listeners["hover"] == nil && n.listeners[SurfaceInput.hover.rawValue] == nil {
+                        window(of: n)?.forgetHover(n)
+                    }
+                    if type == "surface-hover", let surface = n.view as? DrawingSurface {
+                        surface.clearHover()
+                    }
+                }
+                if type == "surface-pointer", let surface = n.view as? DrawingSurface {
+                    surface.clearPress()
+                }
+                if type == "size", let surface = n.view as? DrawingSurface {
+                    surface.sizeListenerRemoved()
+                }
+                if let id = n.id {
+                    for event in turnQueue.forget(node: id, handler: removed.handler) {
+                        ignored(event, .nothingLeft, at: n, in: window(of: n), type: type)
+                    }
+                }
             default:
                 fatal("command \(op) is not supported by this host")
             }
@@ -1745,7 +1781,7 @@ package final class Host: NSObject {
 
     /// Whether the node is in a row or a tile that has not been in sight yet. It gets
     /// its views then, with the rest of the row.
-    private func waitsForSight(_ node: Node) -> Bool {
+    func waitsForSight(_ node: Node) -> Bool {
         var cursor: Node? = node
         while let current = cursor {
             if current.elementKind?.ownsSeparateWindow == true { return false }

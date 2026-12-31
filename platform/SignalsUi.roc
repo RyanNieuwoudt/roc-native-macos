@@ -1,10 +1,12 @@
-import Engine exposing [Elem, Handler, HandlerOf, Signal]
 import FileInternal
 import Files
 import ListWords
+import Look
+import Program
 import ProgramCore
 import RowSet
 import ServiceWire
+import Signals exposing [Elem, Handler, HandlerOf, Signal]
 import UiWords
 import engine.Engine as Upstream
 import engine.EngineHost
@@ -16,7 +18,7 @@ import time.GregorianDate
 
 ## Native macOS controls for the roc-signals engine.
 ##
-## Control builders use `Engine.element` with native element names.
+## Control builders use `Signals.element` with native element names.
 ## The Swift host looks up each name in `../host/elements/ElementRegistry.swift`
 ## to build its native AppKit control. A viewless wrapper supplies behavior
 ## to its child.
@@ -26,9 +28,9 @@ import time.GregorianDate
 ## first and their children last:
 ##
 ## ```roc
-## Ui.vstack({ spacing: 12, align: Fill }, [
-##     Ui.text("Saved", { style: Caption1, color: SecondaryLabel }),
-##     Ui.button("Save", { on_press: saved, role: Default }),
+## SignalsUi.vstack({ spacing: 12, align: Fill }, [
+##     SignalsUi.text("Saved", { style: Caption1, color: SecondaryLabel }),
+##     SignalsUi.button("Save", { on_press: saved, role: Default }),
 ## ])
 ## ```
 ##
@@ -77,7 +79,7 @@ import time.GregorianDate
 ## | `color_well` | `ui-color-well` | `NSColorWell` |
 ## | `dropdown` | `ui-dropdown` | `NSPopUpButton` |
 ## | `radio_group` | `ui-radio-group` | Radio buttons in one view |
-## | `segmented`, `tabs` | `ui-segmented` | `NSSegmentedControl` (`tabs` adds an `Engine.switch`) |
+## | `segmented`, `tabs` | `ui-segmented` | `NSSegmentedControl` (`tabs` adds an `Signals.switch`) |
 ## | `image`, `image_s` | `ui-image` | `NSImageView` of an SF Symbol |
 ## | `asset_image`, `asset_image_s` | `ui-asset-image` | a view drawing an image from the app's `assets/` |
 ## | `file_image` | `ui-file-image` | a view drawing the picture in a file |
@@ -115,49 +117,45 @@ import time.GregorianDate
 ##
 ## Control props supply the host attributes and their defaults.
 ## See `docs/architecture-views.adoc` for the attribute grammar.
-Ui := [].{
+SignalsUi := [].{
 
 	## The app's display name or the title text the app supplies.
-	WindowTitle : UiWords.WindowTitle
+	WindowTitle : Look.WindowTitle
 
 	## An open dimension or a limit in points of content.
-	BoundDim : UiWords.BoundDim
+	BoundDim : Look.BoundDim
 
 	## A size limit's width and height. Either side may remain open.
-	WindowBoundAxes : UiWords.WindowBoundAxes
+	WindowBoundAxes : Look.WindowBoundAxes
 
 	## An unbounded or axis-specific size limit.
-	WindowBounds : UiWords.WindowBounds
+	WindowBounds : Look.WindowBounds
 
 	## Whether the user can drag the edges to resize the window.
-	WindowResizing : UiWords.WindowResizing
+	WindowResizing : Look.WindowResizing
 
 	## The semantic role of an AppKit visual effect.
-	Material : UiWords.Material
+	Material : Look.Material
 
 	## The preferred color scheme.
-	WindowScheme : UiWords.WindowScheme
+	WindowScheme : Look.WindowScheme
 
 	## The window fill or semantic material. `Solid` is a colour of the app's own,
 	## behind the title bar and toolbar too.
-	WindowBackground : UiWords.WindowBackground
+	WindowBackground : Look.WindowBackground
 
 	## The title bar style.
-	WindowTitleBar : UiWords.WindowTitleBar
+	WindowTitleBar : Look.WindowTitleBar
 
 	## The look of the entire window. The defaults follow the system.
-	WindowAppearance := {
-		scheme : WindowScheme ?? FollowSystem,
-		background : WindowBackground ?? Opaque,
-		title_bar : WindowTitleBar ?? Standard,
-	}
+	WindowAppearance : Look.WindowAppearance
 
 	## Remember a window's position and size under a name unique among open windows.
 	## A saved frame takes precedence over the startup size and position.
-	WindowFrame : UiWords.WindowFrame
+	WindowFrame : Look.WindowFrame
 
 	## The window's presentation, including a full-screen Space or a minimized window in the Dock.
-	WindowState : UiWords.WindowState
+	WindowState : Look.WindowState
 
 	## Receive the initial presentation and subsequent changes, or leave them unobserved.
 	WindowStateChange(ctx) : [IgnoreState, Handle(HandlerOf(ctx, WindowState))]
@@ -165,19 +163,15 @@ Ui := [].{
 	## The opening position, content size and presentation, read once on mount.
 	## A FixedSize window cannot open in FullScreen.
 	## `At` takes points from the primary display's top-left, y down.
-	WindowStartup := {
-		position : UiWords.WindowPosition ?? SystemPosition,
-		size : UiWords.WindowSize ?? FitContent,
-		state : WindowState ?? Normal,
-	}
+	WindowStartup : Look.WindowStartup
 
 	## Whether the page shows the window. A `Hidden` window stays open with all that is
 	## in it, and its timers, tasks and subscriptions go on. macOS and the host never
 	## show or hide it against this value.
-	WindowVisibility : UiWords.WindowVisibility
+	WindowVisibility : Look.WindowVisibility
 
 	## Why a window hears a request to close: the person closes it, or quits the app.
-	CloseReason : UiWords.CloseReason
+	CloseReason : Look.CloseReason
 
 	## How the app responds to the close button and Command-W, and to a quit that this
 	## window's `edited` or a leave guard holds. A hidden window that asks a question on `Quit` writes `Visible`
@@ -200,120 +194,120 @@ Ui := [].{
 		PasteFiles(PasteFilesProps(ctx)),
 		PasteText(PasteTextProps(ctx)),
 		Edit(EditCommand, EditCommandProps(ctx)),
-		Shortcut(List(Engine.Chord), ShortcutProps(ctx)),
+		Shortcut(List(Signals.Chord), ShortcutProps(ctx)),
 	]
 
 	## Reactive title, subtitle, limits and edited state, with fixed startup settings.
 	## `backdrop` fills the window behind everything else, and never changes its size.
 	WindowProps(ctx) := {
-		title : Signal(ctx, WindowTitle) ?? Engine.const(AppTitle),
-		subtitle : Signal(ctx, Str) ?? Engine.const(""),
+		title : Signal(ctx, WindowTitle) ?? Signals.const(AppTitle),
+		subtitle : Signal(ctx, Str) ?? Signals.const(""),
 		startup : WindowStartup ?? {},
 		frame : WindowFrame ?? Forget,
-		appearance : Signal(ctx, WindowAppearance) ?? Engine.const({}),
-		min_size : Signal(ctx, WindowBounds) ?? Engine.const(Unbounded),
-		max_size : Signal(ctx, WindowBounds) ?? Engine.const(Unbounded),
+		appearance : Signal(ctx, WindowAppearance) ?? Signals.const({}),
+		min_size : Signal(ctx, WindowBounds) ?? Signals.const(Unbounded),
+		max_size : Signal(ctx, WindowBounds) ?? Signals.const(Unbounded),
 		resizing : WindowResizing ?? Resizable,
-		visibility : Signal(ctx, WindowVisibility) ?? Engine.const(Visible),
+		visibility : Signal(ctx, WindowVisibility) ?? Signals.const(Visible),
 		close : WindowClose(ctx) ?? UseDefaultClose,
 		on_state_change : WindowStateChange(ctx) ?? IgnoreState,
 		on_activate : WindowActivate(ctx) ?? IgnoreActivate,
 		focus_name : FocusName(ctx) ?? Unnamed,
-		edited : Signal(ctx, Bool) ?? Engine.const(Bool.False),
+		edited : Signal(ctx, Bool) ?? Signals.const(Bool.False),
 		status_bar : WindowStatusBar(ctx) ?? NoStatusBar,
 		backdrop : WindowBackdrop(ctx) ?? NoBackdrop,
 		commands : List(WindowCommand(ctx)) ?? [],
 	}
 
 	## Encode the app name or a literal title for the native host.
-	encode_window_title = UiWords.encode_window_title
+	encode_window_title = Look.encode_window_title
 
 	## Parse an encoded title.
-	decode_window_title = UiWords.decode_window_title
+	decode_window_title = Look.decode_window_title
 
 	## Encode the two axes of a size limit.
-	encode_window_bounds = UiWords.encode_window_bounds
+	encode_window_bounds = Look.encode_window_bounds
 
 	## Parse an encoded size limit.
-	decode_window_bounds = UiWords.decode_window_bounds
+	decode_window_bounds = Look.decode_window_bounds
 
 	## Encode the opening position.
-	encode_window_startup_pos = UiWords.encode_window_startup_pos
+	encode_window_startup_pos = Look.encode_window_startup_pos
 
 	## Parse an encoded opening position.
-	decode_window_startup_pos = UiWords.decode_window_startup_pos
+	decode_window_startup_pos = Look.decode_window_startup_pos
 
 	## Encode the opening content size.
-	encode_window_startup_size = UiWords.encode_window_startup_size
+	encode_window_startup_size = Look.encode_window_startup_size
 
 	## Parse an encoded opening content size.
-	decode_window_startup_size = UiWords.decode_window_startup_size
+	decode_window_startup_size = Look.decode_window_startup_size
 
 	## Encode the preferred color scheme.
-	encode_window_scheme = UiWords.encode_window_scheme
+	encode_window_scheme = Look.encode_window_scheme
 
 	## Parse the preferred color scheme.
-	decode_window_scheme = UiWords.decode_window_scheme
+	decode_window_scheme = Look.decode_window_scheme
 
 	## Encode the window fill or semantic material.
-	encode_window_background = UiWords.encode_window_background
+	encode_window_background = Look.encode_window_background
 
 	## Parse the window fill or semantic material.
-	decode_window_background = UiWords.decode_window_background
+	decode_window_background = Look.decode_window_background
 
 	## Encode the title bar style.
-	encode_window_title_bar = UiWords.encode_window_title_bar
+	encode_window_title_bar = Look.encode_window_title_bar
 
 	## Parse the title bar style.
-	decode_window_title_bar = UiWords.decode_window_title_bar
+	decode_window_title_bar = Look.decode_window_title_bar
 
 	## Check a frame name before passing it to AppKit.
-	encode_frame_name = UiWords.encode_frame_name
+	encode_frame_name = Look.encode_frame_name
 
 	## Encode the initial window presentation for the native host.
-	encode_window_state = UiWords.encode_window_state
+	encode_window_state = Look.encode_window_state
 
 	## Parse the current presentation of a window.
-	decode_window_state = UiWords.decode_window_state
+	decode_window_state = Look.decode_window_state
 
 	## Configure one native window. Use it as the sole root or as a child
 	## of `windows`. A `Focus` command to its `focus_name` brings it forward.
-	## A window that `Engine.each` makes gets its paste, Edit commands and shortcuts
+	## A window that `Signals.each` makes gets its paste, Edit commands and shortcuts
 	## from `commands`, because their elements can't be in a row.
 	window : WindowProps(ctx), Elem(ctx) -> Elem(ctx)
 	window = |WindowProps.({ title, subtitle, startup: WindowStartup.({ position, size, state }), frame, appearance, min_size, max_size, resizing, visibility, close, on_state_change, on_activate, focus_name, edited, status_bar, backdrop, commands }), content|
-		Engine.element(
+		Signals.element(
 			"ui-window",
 			window_attrs(
 				[
-					Engine.attr_s("window-title", title.map(UiWords.encode_window_title)),
-					Engine.attr_s("subtitle", subtitle),
-					Engine.attr_s("scheme", appearance.map(|chosen| UiWords.encode_window_scheme(chosen.scheme))),
-					Engine.attr_s("background", appearance.map(|chosen| UiWords.encode_window_background(chosen.background))),
-					Engine.attr_s("title-bar", appearance.map(|chosen| UiWords.encode_window_title_bar(chosen.title_bar))),
-					Engine.attr_s("min-size", min_size.map(UiWords.encode_window_bounds)),
-					Engine.attr_s("max-size", max_size.map(UiWords.encode_window_bounds)),
-					Engine.attr("startup-position", UiWords.encode_window_startup_pos(position)),
-					Engine.attr("startup-size", UiWords.encode_window_startup_size(size)),
-					Engine.attr("startup-state", UiWords.encode_window_state(state)),
-					Engine.attr("resizing", UiWords.encode_window_resizing(resizing)),
-					Engine.attr_s("visibility", visibility.map(UiWords.encode_window_visibility)),
-					Engine.attr_s("edited", edited.map(|value| if (value) "true" else "false")),
+					Signals.attr_s("window-title", title.map(UiWords.encode_window_title)),
+					Signals.attr_s("subtitle", subtitle),
+					Signals.attr_s("scheme", appearance.map(|chosen| UiWords.encode_window_scheme(chosen.scheme))),
+					Signals.attr_s("background", appearance.map(|chosen| UiWords.encode_window_background(chosen.background))),
+					Signals.attr_s("title-bar", appearance.map(|chosen| UiWords.encode_window_title_bar(chosen.title_bar))),
+					Signals.attr_s("min-size", min_size.map(UiWords.encode_window_bounds)),
+					Signals.attr_s("max-size", max_size.map(UiWords.encode_window_bounds)),
+					Signals.attr("startup-position", UiWords.encode_window_startup_pos(position)),
+					Signals.attr("startup-size", UiWords.encode_window_startup_size(size)),
+					Signals.attr("startup-state", UiWords.encode_window_state(state)),
+					Signals.attr("resizing", UiWords.encode_window_resizing(resizing)),
+					Signals.attr_s("visibility", visibility.map(UiWords.encode_window_visibility)),
+					Signals.attr_s("edited", edited.map(|value| if (value) "true" else "false")),
 				],
 				{ frame, close, on_state_change, on_activate, focus_name },
 			).concat(
 				match backdrop {
 					NoBackdrop => []
-					Backdrop(_) => [Engine.attr("backdrop", "true")]
+					Backdrop(_) => [Signals.attr("backdrop", "true")]
 				},
 			),
 			match status_bar {
 				NoStatusBar => [content]
-				StatusBar(bar) => [content, Engine.element("ui-status-bar", [], [bar])]
+				StatusBar(bar) => [content, Signals.element("ui-status-bar", [], [bar])]
 			}.concat(
 				match backdrop {
 					NoBackdrop => []
-					Backdrop(behind) => [Engine.element("ui-backdrop", [], [behind])]
+					Backdrop(behind) => [Signals.element("ui-backdrop", [], [behind])]
 				},
 			).concat(commands.map(window_command)),
 		)
@@ -323,7 +317,7 @@ Ui := [].{
 	## window a close handler. Dynamic children can add and remove windows.
 	## The app’s menu bar and Dock tile can be siblings of the windows.
 	windows : List(Elem(ctx)) -> Elem(ctx)
-	windows = |children| Engine.element("ui-windows", [], children)
+	windows = |children| Signals.element("ui-windows", [], children)
 
 	## A name for the engine's `Focus`, `Blur` and `SelectText` commands.
 	## Nonempty names must be unique among mounted elements. Use a signal
@@ -337,101 +331,95 @@ Ui := [].{
 	## less than `n` points, and `FillAtMost(n)` never more); the others bound it,
 	## in points. The alignment of its container places an element that takes less
 	## than the room.
-	Length : [Auto, Fill, FillAtLeast(U32), FillAtMost(U32), Fixed(U32), AtLeast(U32), AtMost(U32), Between({ min : U32, max : U32 })]
+	Length : Look.Length
 
 	## Which element gives way first when its row is too narrow: `Yield`
 	## truncates or shrinks before its neighbours, `Resist` after them.
-	Squeeze : [Standard, Yield, Resist]
+	Squeeze : Look.Squeeze
 
 	## Each edge of an inset, in points; name only those that are not zero.
-	Edges := { top : U32 ?? 0, leading : U32 ?? 0, bottom : U32 ?? 0, trailing : U32 ?? 0 }
+	Edges : Look.Edges
 
 	## Space inside a container's edges: `All(12)`, `Axes({ horizontal: 12,
 	## vertical: 4 })` or `Each({ top: 8 })`.
-	Insets : [Zero, All(U32), Axes({ horizontal : U32, vertical : U32 }), Each(Edges)]
+	Insets : Look.Insets
 
 	## Where a vertical stack places its children across its width; `Fill`
 	## stretches each to it.
-	HorizontalAlign : [Leading, Center, Trailing, Fill]
+	HorizontalAlign : Look.HorizontalAlign
 
 	## Where a horizontal stack places its children across its height;
 	## `Fill` stretches each to it.
-	VerticalAlign : [Top, Center, Bottom, FirstBaseline, Fill]
+	VerticalAlign : Look.VerticalAlign
 
 	## How a stack shares out its length. `Gravity` packs children at the
 	## start, and a child with a `Fill` length takes the spare room. With
 	## `Fill`, all children share it equally when none of them has one.
-	Distribution : [Gravity, Fill, FillEqually, FillProportionally, EqualSpacing, EqualCentering]
+	Distribution : Look.Distribution
 
 	## AppKit's text styles (NSFont.TextStyle), which follow the system font.
-	TextStyle : [LargeTitle, Title1, Title2, Title3, Headline, Subheadline, Body, Callout, Footnote, Caption1, Caption2]
+	TextStyle : Look.TextStyle
 
 	## A text's point size: the text style's own, or a fixed size for a
 	## display such as a large readout.
-	FontSize : [Standard, Fixed(U32)]
+	FontSize : Look.FontSize
 
 	## A weight over the text style's; `Standard` keeps the style's own.
-	Weight : [Standard, Light, Regular, Medium, Semibold, Bold, Heavy]
+	Weight : Look.Weight
 
-	## The design of the system font. `Inherited` is that of the `Ui.font`
+	## The design of the system font. `Inherited` is that of the `SignalsUi.font`
 	## around it, or else `Proportional`, the usual one. `Rounded` and `Serif`
 	## suit a title or a large readout, and `Monospaced` gives every character
 	## the same width.
-	Design : [Inherited, Proportional, Rounded, Serif, Monospaced]
+	Design : Look.Design
 
 	## The digits of the design. `Monospaced` gives them all the same width, so
 	## that a number keeps still while it changes: `{ design: Rounded, digits: Monospaced }`.
-	Digits : [Standard, Monospaced]
+	Digits : Look.Digits
 
 	## The bold and italic traits requested from a packaged font file.
-	FontFace : UiWords.FontFace
+	FontFace : Look.FontFace
 
 	## A static TTF or OTF in assets/, its exact family name and its face.
-	PackagedFontProps : UiWords.PackagedFontProps
+	PackagedFontProps : Look.PackagedFontProps
 
 	## Choose the system face or a face the app ships in assets/.
-	TextFont : [SystemFont, PackagedFont(PackagedFontProps)]
+	TextFont : Look.TextFont
 
 	## Choose clipping, an ellipsis, or wrapping when text exceeds its width.
 	## `WrapUpTo(n)` limits wrapping to a positive number of lines.
-	TextOverflow : [Clip, TruncateHead, TruncateMiddle, TruncateTail, Wrap, WrapUpTo(U32)]
+	TextOverflow : Look.TextOverflow
 
 	## How lines of text sit in their frame. `Natural` follows the language.
-	TextAlign : [Natural, Leading, Center, Trailing, Justified]
+	TextAlign : Look.TextAlign
 
 	## A colour. The named ones are AppKit's semantic colours, which follow
 	## light and dark mode, increased contrast and the user's accent colour.
 	## `Adaptive` is the escape hatch: a `0xRRGGBB` for light windows and one
 	## for dark ones, so a chosen colour is never wrong in either.
-	Color : UiWords.Color
+	Color : Look.Color
 
 	## The system size for a control. Most controls default to `Regular`.
-	ControlSize : [Mini, Small, Regular, Large]
+	ControlSize : Look.ControlSize
 
 	## How a button is drawn (NSButton.BezelStyle); `Borderless` draws only
 	## its title or symbol. `Help` draws a round question mark and keeps
 	## the title as its VoiceOver label.
 	## `Face` is a push button whose surface the app describes.
-	Bezel : [Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless, Help, Face(ButtonFace)]
+	Bezel : Look.Bezel
 
 	## The surface of a button in the words of a `box`, on which the title and the
 	## symbol have the `color`. A radius of more than half the height makes a
 	## capsule. The button keeps AppKit's size, keys and focus ring, and fades while
 	## it is disabled. A `tint` changes nothing on it.
-	ButtonFace := {
-		fill : FaceFill ?? Solid(ControlBackground),
-		border : Border ?? NoBorder,
-		radius : U32 ?? 8,
-		color : Color ?? Label,
-		pressed : PressedFace ?? Shaded,
-	}
+	ButtonFace : Look.ButtonFace
 
 	## What a `ButtonFace` is filled with.
-	FaceFill : [Solid(Color), Gradient(LinearGradient)]
+	FaceFill : Look.FaceFill
 
 	## How a `ButtonFace` looks while it is held. `Shaded` is a little darker in a
 	## light window and lighter in a dark one, as AppKit's own buttons are.
-	PressedFace : [Shaded, Look({ fill : FaceFill, border : Border, color : Color })]
+	PressedFace : Look.PressedFace
 
 	## The colour that marks a control. `Standard` is AppKit's own, which is the
 	## accent colour that the user chose wherever AppKit marks something with it.
@@ -439,40 +427,40 @@ Ui := [].{
 	## the app. AppKit chooses a title that can be read on it, dims it while the
 	## control is disabled and takes it away while the window is inactive. The
 	## controls that have the option are in docs/ui.adoc, Tints.
-	Tint : [Standard, Tinted(Color)]
+	Tint : Look.Tint
 
 	## Whether macOS may change what a person types, such as straight quotes to curly
 	## ones, two hyphens to a dash, or an abbreviation to its text. `System` follows the
 	## person's own settings, and `Off` keeps every character as typed. `Automatic` is
 	## `Off` where the view's own `design` is `Monospaced`, because that text is code or
 	## data, and `System` elsewhere. Pasted text always stays as it is.
-	Substitutions : [Automatic, System, Off]
+	Substitutions : Look.Substitutions
 
 	## What a button means to its window: `Default` answers Return and is
 	## drawn in the accent colour, `Cancel` answers Escape, `Destructive` is
 	## drawn as destructive.
-	ButtonRole : [Normal, Default, Cancel, Destructive]
+	ButtonRole : Look.ButtonRole
 
 	## An SF Symbol beside a control's title, by name (`"trash"`).
-	Icon : [NoIcon, Symbol(Str)]
+	Icon : Look.Icon
 
 	## Whether a control shows its title. A `Hidden` title still names the
 	## control to VoiceOver, so an icon-only button keeps one.
-	TitleDisplay : [Visible, Hidden]
+	TitleDisplay : Look.TitleDisplay
 
 	## The line around a box: none, solid or dashed, in points. `Sides` draws
 	## a straight line along each edge that has a width, and the box's rounded
 	## corners cut off their ends. Light lines at the top and the leading edge and
 	## dark ones at the others make a box look raised, and the reverse makes it
 	## look sunken.
-	Border : [NoBorder, Line({ color : Color, width : U32 }), Dashed({ color : Color, width : U32 }), Sides({ colors : SideColors, widths : Edges })]
+	Border : Look.Border
 
 	## The colours of a box's side lines: `All(Separator)`, or one for each side.
-	SideColors : [All(Color), Each({ top : Color, leading : Color, bottom : Color, trailing : Color })]
+	SideColors : Look.SideColors
 
 	## The scale of an SF Symbol relative to its text style. Images default
 	## to `Medium`.
-	SymbolScale : [Small, Medium, Large]
+	SymbolScale : Look.SymbolScale
 
 	## How the layers of an SF Symbol take their colours. The `color` of the
 	## image draws all of them with `Monochrome`, and `Hierarchical` draws the
@@ -481,30 +469,22 @@ Ui := [].{
 	## has a colour for each. `Multicolor` ignores it and draws the symbol's own
 	## colours. Use that only for a symbol that has some: AppKit draws a layer
 	## without a colour of its own in black, in dark mode too.
-	SymbolRendering : [Monochrome, Hierarchical, TwoColors(Color), ThreeColors(Color, Color), Multicolor]
+	SymbolRendering : Look.SymbolRendering
 
 	# --- Containers ---
 
 	## A vertical stack leaves 8 points between children by default, with no
 	## padding and children aligned to the leading edge.
-	VStackProps := {
-		spacing : U32 ?? 8,
-		padding : Insets ?? Zero,
-		align : HorizontalAlign ?? Leading,
-		distribution : Distribution ?? Gravity,
-		width : Length ?? Auto,
-		height : Length ?? Auto,
-		squeeze : Squeeze ?? Standard,
-	}
+	VStackProps : Look.VStackProps
 
-	## Children laid out top to bottom: `Ui.vstack({ spacing: 12, align: Fill }, kids)`,
-	## or `Ui.vstack({}, kids)` for the defaults.
+	## Children laid out top to bottom: `SignalsUi.vstack({ spacing: 12, align: Fill }, kids)`,
+	## or `SignalsUi.vstack({}, kids)` for the defaults.
 	vstack : VStackProps, List(Elem(ctx)) -> Elem(ctx)
 	vstack = |props, kids|
-		Engine.element(
+		Signals.element(
 			"ui-vstack",
 			add_stack([], props.spacing, props.padding, props.distribution)
-				|> add_set("align", horizontal_align_word(props.align), usual.align_down)
+				|> add_set("align", Look.horizontal_align_word(props.align), Look.usual.align_down)
 				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
 			kids,
 		)
@@ -515,24 +495,16 @@ Ui := [].{
 	vstack_s = |props, kids|
 		match EngineHost.constant_value(props) {
 			Ok(fixed) => vstack(fixed, kids)
-			Err(Varies) => Engine.element("ui-vstack", [EngineHost.attrs_s(props, stack_names, vstack_values)], kids)
+			Err(Varies) => Signals.element("ui-vstack", [EngineHost.attrs_s(props, stack_names, Look.vstack_values)], kids)
 		}
 
 	## A horizontal stack leaves 8 points between children by default, with no
 	## padding and children centred vertically.
-	HStackProps := {
-		spacing : U32 ?? 8,
-		padding : Insets ?? Zero,
-		align : VerticalAlign ?? Center,
-		distribution : Distribution ?? Gravity,
-		width : Length ?? Auto,
-		height : Length ?? Auto,
-		squeeze : Squeeze ?? Standard,
-	}
+	HStackProps : Look.HStackProps
 
 	## Lays children out leading to trailing with 8 points of spacing by default.
 	hstack : HStackProps, List(Elem(ctx)) -> Elem(ctx)
-	hstack = |props, kids| Engine.element("ui-hstack", horizontal_attrs(props, []), kids)
+	hstack = |props, kids| Signals.element("ui-hstack", horizontal_attrs(props, []), kids)
 
 	## Like `hstack`, with spacing, padding, alignment and frame that can follow
 	## state. Spacing and padding are in points.
@@ -540,56 +512,43 @@ Ui := [].{
 	hstack_s = |props, kids|
 		match EngineHost.constant_value(props) {
 			Ok(fixed) => hstack(fixed, kids)
-			Err(Varies) => Engine.element("ui-hstack", [EngineHost.attrs_s(props, stack_names, hstack_values)], kids)
+			Err(Varies) => Signals.element("ui-hstack", [EngineHost.attrs_s(props, stack_names, Look.hstack_values)], kids)
 		}
 
 	## Alignment of children along each wrapped line.
-	WrapAlign : [Leading, Center, Trailing]
+	WrapAlign : Look.WrapAlign
 
 	## Where a wrapped line places a child that is lower than the line.
 	## `FirstBaseline` puts the first lines of text on one line; a child
 	## without text stands on it.
-	LineAlign : [Top, Center, Bottom, FirstBaseline]
+	LineAlign : Look.LineAlign
 
 	## Wrap spacing and padding in points. By default the wrap fills its
 	## parent's width and grows in height as children form more lines.
-	WrapProps := {
-		spacing_x : U32 ?? 8,
-		spacing_y : U32 ?? 8,
-		padding : Insets ?? Zero,
-		align : WrapAlign ?? Leading,
-		line_align : LineAlign ?? Top,
-		width : Length ?? Fill,
-	}
+	WrapProps : Look.WrapProps
 
 	## Place children leading to trailing, starting a new line when the next
 	## child does not fit. An oversized child gets its own line and is
 	## clamped to the available width. All children stay mounted.
 	wrap : WrapProps, List(Elem(ctx)) -> Elem(ctx)
 	wrap = |props, kids|
-		Engine.element(
+		Signals.element(
 			"ui-wrap",
-			add_set([], "spacing-x", props.spacing_x.to_str(), usual.spacing)
-				|> add_set("spacing-y", props.spacing_y.to_str(), usual.spacing)
-				|> add_set("padding", insets_word(props.padding), usual.padding)
-				|> add_set("align", ListWords.wrap_align_word(props.align), usual.align_down)
-				|> add_set("line-align", ListWords.line_align_word(props.line_align), usual.line_align)
-				|> add_set("width", length_word(props.width), usual.length),
+			add_set([], "spacing-x", props.spacing_x.to_str(), Look.usual.spacing)
+				|> add_set("spacing-y", props.spacing_y.to_str(), Look.usual.spacing)
+				|> add_set("padding", Look.insets_word(props.padding), Look.usual.padding)
+				|> add_set("align", ListWords.wrap_align_word(props.align), Look.usual.align_down)
+				|> add_set("line-align", ListWords.line_align_word(props.line_align), Look.usual.line_align)
+				|> add_set("width", Look.length_word(props.width), Look.usual.length),
 			kids,
 		)
 
 	## A positive fixed column count, or as many columns as fit at a
 	## positive minimum width in points.
-	GridColumns : [FixedColumns(U32), AutoFill({ min_width : U32 })]
+	GridColumns : Look.GridColumns
 
 	## Equal columns, with 8 points between them and no padding by default.
-	GridProps := {
-		columns : GridColumns ?? AutoFill({ min_width: 220 }),
-		spacing_x : U32 ?? 8,
-		spacing_y : U32 ?? 8,
-		padding : Insets ?? Zero,
-		width : Length ?? Fill,
-	}
+	GridProps : Look.GridProps
 
 	## Place children in equal-width columns. Each row is as tall as its
 	## tallest child. All children stay mounted.
@@ -597,16 +556,16 @@ Ui := [].{
 	grid = |props, kids| {
 		columns = match ListWords.grid_columns_word(props.columns) {
 			Ok(word) => word
-			Err(ZeroColumnCount) => crash "Ui.grid: the column count must be positive."
-			Err(ZeroMinWidth) => crash "Ui.grid: the minimum column width must be positive."
+			Err(ZeroColumnCount) => crash "SignalsUi.grid: the column count must be positive."
+			Err(ZeroMinWidth) => crash "SignalsUi.grid: the minimum column width must be positive."
 		}
-		Engine.element(
+		Signals.element(
 			"ui-grid",
-			add_set([], "columns", columns, usual.grid_columns)
-				|> add_set("spacing-x", props.spacing_x.to_str(), usual.spacing)
-				|> add_set("spacing-y", props.spacing_y.to_str(), usual.spacing)
-				|> add_set("padding", insets_word(props.padding), usual.padding)
-				|> add_set("width", length_word(props.width), usual.length),
+			add_set([], "columns", columns, Look.usual.grid_columns)
+				|> add_set("spacing-x", props.spacing_x.to_str(), Look.usual.spacing)
+				|> add_set("spacing-y", props.spacing_y.to_str(), Look.usual.spacing)
+				|> add_set("padding", Look.insets_word(props.padding), Look.usual.padding)
+				|> add_set("width", Look.length_word(props.width), Look.usual.length),
 			kids,
 		)
 	}
@@ -627,28 +586,22 @@ Ui := [].{
 	## the form's `submit_button` runs `on_submit`.
 	form : FormProps(ctx), List(Elem(ctx)) -> Elem(ctx)
 	form = |props, kids|
-		Engine.element(
+		Signals.element(
 			"ui-form",
-			add_stack([Engine.on("submit", props.on_submit)], props.spacing, props.padding, Gravity)
-				|> add_set("align", horizontal_align_word(props.align), usual.align_down)
+			add_stack([Signals.on("submit", props.on_submit)], props.spacing, props.padding, Gravity)
+				|> add_set("align", Look.horizontal_align_word(props.align), Look.usual.align_down)
 				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
 			kids,
 		)
 
 	## Where a column's cells sit across its width.
-	ColumnPlacement : [Leading, Center, Trailing, Fill]
+	ColumnPlacement : Look.ColumnPlacement
 
 	## Vertical text baseline alignment within each form grid row.
-	GridBaseline : [FirstBaseline, LastBaseline, Unaligned]
+	GridBaseline : Look.GridBaseline
 
 	## Column placement, spacing in points, baseline alignment and the grid's width.
-	FormGridProps := {
-		columns : List(ColumnPlacement) ?? [Trailing, Leading],
-		row_spacing : U32 ?? 8,
-		column_spacing : U32 ?? 8,
-		baseline : GridBaseline ?? FirstBaseline,
-		width : Length ?? Auto,
-	}
+	FormGridProps : Look.FormGridProps
 
 	## Aligns form rows in columns, with trailing-aligned labels and leading controls
 	## by default. It also suits details that are only read, with a name or a
@@ -656,14 +609,14 @@ Ui := [].{
 	## columns. The column list must be nonempty. Use `list` for tabular data.
 	form_grid : FormGridProps, List(Elem(ctx)) -> Elem(ctx)
 	form_grid = |props, rows| {
-		columns = ListWords.columns_placement_word(props.columns) ?? crash "Ui.form_grid: columns must not be empty"
-		Engine.element(
+		columns = ListWords.columns_placement_word(props.columns) ?? crash "SignalsUi.form_grid: columns must not be empty"
+		Signals.element(
 			"ui-form-grid",
-			add_set([], "columns", columns, usual.form_columns)
-				|> add_set("row-spacing", props.row_spacing.to_str(), usual.spacing)
-				|> add_set("column-spacing", props.column_spacing.to_str(), usual.spacing)
-				|> add_set("baseline", ListWords.baseline_word(props.baseline), usual.baseline)
-				|> add_set("width", length_word(props.width), usual.length),
+			add_set([], "columns", columns, Look.usual.form_columns)
+				|> add_set("row-spacing", props.row_spacing.to_str(), Look.usual.spacing)
+				|> add_set("column-spacing", props.column_spacing.to_str(), Look.usual.spacing)
+				|> add_set("baseline", ListWords.baseline_word(props.baseline), Look.usual.baseline)
+				|> add_set("width", Look.length_word(props.width), Look.usual.length),
 			rows,
 		)
 	}
@@ -671,94 +624,45 @@ Ui := [].{
 	## One row of a `form_grid`. The row cannot have more cells than the grid
 	## has columns.
 	form_row : List(Elem(ctx)) -> Elem(ctx)
-	form_row = |cells| Engine.element("ui-form-row", [], cells)
+	form_row = |cells| Signals.element("ui-form-row", [], cells)
 
 	## What a box is filled with: a colour by its name, a colour that the app
 	## already holds as a `Color`, a material, or a gradient. `Material` blurs
 	## what the window shows behind the box, and `MaterialBehindWindow` what
 	## lies behind the window.
-	BoxFill : [
-		Solid(Color),
-		Material(Material),
-		MaterialBehindWindow(Material),
-		Gradient(LinearGradient),
-		Label,
-		SecondaryLabel,
-		TertiaryLabel,
-		QuaternaryLabel,
-		Accent,
-		Link,
-		PlaceholderText,
-		Separator,
-		WindowBackground,
-		ControlBackground,
-		UnderPageBackground,
-		TextBackground,
-		SelectedContentBackground,
-		Red,
-		Orange,
-		Yellow,
-		Green,
-		Mint,
-		Teal,
-		Cyan,
-		Blue,
-		Indigo,
-		Purple,
-		Pink,
-		Brown,
-		Gray,
-		Clear,
-		Adaptive({ light : U32, dark : U32 }),
-	]
+	BoxFill : Look.BoxFill
 
 	## Where a gradient's last colour is. Leading and trailing follow the language.
-	GradientDirection : [ToBottom, ToTrailing, ToBottomTrailing, ToTopTrailing]
+	GradientDirection : Look.GradientDirection
 
 	## Colours at even distances, the first one at the top or the leading edge.
-	LinearGradient := { colors : List(Color), direction : GradientDirection ?? ToBottom }
+	LinearGradient : Look.LinearGradient
 
 	## A soft shadow around a box, or none. It takes no room.
-	Shadow : [NoShadow, DropShadow(ShadowProps)]
+	Shadow : Look.Shadow
 
 	## The softness and offset of a shadow in points, each at most 100. A
 	## positive `down` moves it down, and a positive `across` to the trailing
 	## side. `opacity` goes from 0 to 1.
-	ShadowProps := {
-		blur : U32 ?? 8,
-		down : I32 ?? 2,
-		across : I32 ?? 0,
-		color : Color ?? Adaptive({ light: 0x000000, dark: 0x000000 }),
-		opacity : F64 ?? 0.25,
-	}
+	ShadowProps : Look.ShadowProps
 
 	## A surface around one child: a fill, a border and rounded corners,
 	## with `padding` between them and the child. `opacity` goes from 0 to 1 and
 	## fades the box with all that is in it, which can still be clicked and read.
-	BoxProps := {
-		fill : BoxFill ?? ControlBackground,
-		border : Border ?? NoBorder,
-		shadow : Shadow ?? NoShadow,
-		opacity : F64 ?? 1,
-		radius : U32 ?? 8,
-		padding : Insets ?? All(12),
-		width : Length ?? Auto,
-		height : Length ?? Auto,
-		squeeze : Squeeze ?? Standard,
-	}
+	BoxProps : Look.BoxProps
 
 	## Frames one child, with 12 points of padding on every edge and an
 	## 8-point corner radius by default.
 	box : BoxProps, Elem(ctx) -> Elem(ctx)
 	box = |props, content|
-		Engine.element(
+		Signals.element(
 			"ui-box",
-			add_set([], "fill", fill_word(props.fill), usual.box_fill)
-				|> add_set("border", border_word(props.border), usual.border)
-				|> add_set("shadow", shadow_word(props.shadow), usual.shadow)
-				|> add_set("opacity", num(props.opacity), usual.opacity)
-				|> add_set("radius", props.radius.to_str(), usual.box_radius)
-				|> add_set("padding", insets_word(props.padding), usual.box_padding)
+			add_set([], "fill", Look.fill_word(props.fill), Look.usual.box_fill)
+				|> add_set("border", Look.border_word(props.border), Look.usual.border)
+				|> add_set("shadow", Look.shadow_word(props.shadow), Look.usual.shadow)
+				|> add_set("opacity", Look.num(props.opacity), Look.usual.opacity)
+				|> add_set("radius", props.radius.to_str(), Look.usual.box_radius)
+				|> add_set("padding", Look.insets_word(props.padding), Look.usual.box_padding)
 				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
 			[content],
 		)
@@ -768,7 +672,7 @@ Ui := [].{
 	box_s = |props, content|
 		match EngineHost.constant_value(props) {
 			Ok(fixed) => box(fixed, content)
-			Err(Varies) => Engine.element("ui-box", [EngineHost.attrs_s(props, box_names, box_values)], [content])
+			Err(Varies) => Signals.element("ui-box", [EngineHost.attrs_s(props, box_names, Look.box_values)], [content])
 		}
 
 	## A native group box with a title and space around its child.
@@ -784,43 +688,43 @@ Ui := [].{
 	## untitled and reserves no title space.
 	group_box : GroupBoxProps(ctx), Elem(ctx) -> Elem(ctx)
 	group_box = |props, content|
-		Engine.element(
+		Signals.element(
 			"ui-group-box",
-			[Engine.attr_s("title", props.title)]
-				|> add_set("padding", insets_word(props.padding), usual.box_padding)
+			[Signals.attr_s("title", props.title)]
+				|> add_set("padding", Look.insets_word(props.padding), Look.usual.box_padding)
 				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
 			[content],
 		)
 
 	## Side by side, or the primary pane above the secondary pane.
-	SplitAxis : [SideBySide, Stacked]
+	SplitAxis : Look.SplitAxis
 
 	## The native divider's thickness and appearance.
-	SplitDivider : [Thin, Thick, PaneSplitter]
+	SplitDivider : Look.SplitDivider
 
 	## Both panes visible, the primary hidden or the secondary hidden.
-	SplitCollapse : [Expanded, FirstCollapsed, SecondCollapsed]
+	SplitCollapse : Look.SplitCollapse
 
 	## Each pane holds one element. Use a stack for several controls.
 	SplitPanes(ctx) : { primary : Elem(ctx), secondary : Elem(ctx) }
 
 	## Whether a side pane is shown in a window that has nothing remembered.
-	PaneState : [Shown, Collapsed]
+	PaneState : Look.PaneState
 
 	## The widths that a person can drag a pane to. `Standard` leaves them to
 	## AppKit, and `Between` gives them in points.
-	PaneWidth : [Standard, Between({ min : U32, max : U32 })]
+	PaneWidth : Look.PaneWidth
 
 	## How a pane at the side of a window opens, and how wide it can be.
 	SidePaneProps(ctx) := {
 		opening : PaneState ?? Shown,
 		width : PaneWidth ?? Standard,
-		background : Signal(ctx, PaneBackground) ?? Engine.const(Standard),
+		background : Signal(ctx, PaneBackground) ?? Signals.const(Standard),
 	}
 
 	## What is behind a side pane, up to the top of the window. `Standard` is AppKit's
 	## own: a material for a sidebar, and the window's background for an inspector.
-	PaneBackground : [Standard, Solid(Color)]
+	PaneBackground : Look.PaneBackground
 
 	## A pane holds one element. Use a stack for several controls.
 	SidePane(ctx) : [NoPane, Pane(SidePaneProps(ctx), Elem(ctx))]
@@ -840,10 +744,10 @@ Ui := [].{
 	panes = |props, content| {
 		attrs = match props.remember {
 			Forget => []
-			Remember("") => crash "Ui.panes: remember name must not be empty"
-			Remember(name) => [Engine.attr("remember", name)]
+			Remember("") => crash "SignalsUi.panes: remember name must not be empty"
+			Remember(name) => [Signals.attr("remember", name)]
 		}
-		Engine.element("ui-panes", attrs, side_pane("sidebar", props.sidebar).append(Engine.element("ui-pane", [], [content])).concat(side_pane("inspector", props.inspector)))
+		Signals.element("ui-panes", attrs, side_pane("sidebar", props.sidebar).append(Signals.element("ui-pane", [], [content])).concat(side_pane("inspector", props.inspector)))
 	}
 
 	## Distances are points along the split axis. AppKit owns the divider
@@ -856,9 +760,9 @@ Ui := [].{
 		min_primary : U32 ?? 140,
 		min_secondary : U32 ?? 180,
 		divider : SplitDivider ?? Thin,
-		divider_tint : Signal(ctx, Tint) ?? Engine.const(Standard),
+		divider_tint : Signal(ctx, Tint) ?? Signals.const(Standard),
 		remember : [Forget, Remember(Str)] ?? Forget,
-		collapsed : Signal(ctx, SplitCollapse) ?? Engine.const(Expanded),
+		collapsed : Signal(ctx, SplitCollapse) ?? Signals.const(Expanded),
 		on_collapse : [Ignored, Handled(HandlerOf(ctx, SplitCollapse))] ?? Ignored,
 		width : Length ?? Fill,
 		height : Length ?? Fill,
@@ -866,33 +770,33 @@ Ui := [].{
 
 	## Put two panes on either side of a draggable divider. Each pane needs
 	## one element, even if its content disappears. Put a conditional that
-	## can return `Ui.empty()` inside a `Ui.box`. Give each remembered split
+	## can return `SignalsUi.empty()` inside a `SignalsUi.box`. Give each remembered split
 	## a distinct nonempty name. Specs ignore saved positions.
 	split : SplitProps(ctx), SplitPanes(ctx) -> Elem(ctx)
 	split = |props, sides| {
-		var $attrs = add_set([], "axis", ListWords.split_axis_word(props.axis), usual.split_axis)
-			|> add_set("divider", ListWords.split_divider_word(props.divider), usual.divider)
-			|> add_set_s("divider-tint", props.divider_tint.map(tint_word), usual.tint)
-			|> add_set("opening-primary", props.opening_primary.to_str(), usual.opening_primary)
-			|> add_set("min-primary", props.min_primary.to_str(), usual.min_primary)
-			|> add_set("min-secondary", props.min_secondary.to_str(), usual.min_secondary)
-			|> add_set_s("collapsed", props.collapsed.map(ListWords.split_collapse_word), usual.collapse)
+		var $attrs = add_set([], "axis", ListWords.split_axis_word(props.axis), Look.usual.split_axis)
+			|> add_set("divider", ListWords.split_divider_word(props.divider), Look.usual.divider)
+			|> add_set_s("divider-tint", props.divider_tint.map(Look.tint_word), Look.usual.tint)
+			|> add_set("opening-primary", props.opening_primary.to_str(), Look.usual.opening_primary)
+			|> add_set("min-primary", props.min_primary.to_str(), Look.usual.min_primary)
+			|> add_set("min-secondary", props.min_secondary.to_str(), Look.usual.min_secondary)
+			|> add_set_s("collapsed", props.collapsed.map(ListWords.split_collapse_word), Look.usual.collapse)
 			|> add_frame({ width: props.width, height: props.height, squeeze: Standard })
 		match props.remember {
 			Forget => {}
-			Remember("") => crash "Ui.split: remember name must not be empty"
+			Remember("") => crash "SignalsUi.split: remember name must not be empty"
 			Remember(name) => {
-				$attrs = $attrs.append(Engine.attr("remember", name))
+				$attrs = $attrs.append(Signals.attr("remember", name))
 			}
 		}
 		match props.on_collapse {
 			Ignored => {}
 			Handled(handler) => {
-				$attrs = $attrs.append(Engine.on("collapse", handler.from_payload_by(Engine.const({}), |_, word|
-					ListWords.parse_split_collapse(word) ?? crash "Ui.split: unknown collapse state ${Str.inspect(word)}")))
+				$attrs = $attrs.append(Signals.on("collapse", handler.from_payload_by(Signals.const({}), |_, word|
+					ListWords.parse_split_collapse(word) ?? crash "SignalsUi.split: unknown collapse state ${Str.inspect(word)}")))
 			}
 		}
-		Engine.element(
+		Signals.element(
 			"ui-split",
 			add_focus($attrs, props.focus_name),
 			[sides.primary, sides.secondary],
@@ -901,22 +805,14 @@ Ui := [].{
 
 	## The direction an area scrolls. Content lays out top to bottom for
 	## `Vertical` and `Both`, and leading to trailing for `Horizontal`.
-	ScrollAxis : [Vertical, Horizontal, Both]
+	ScrollAxis : Look.ScrollAxis
 
 	## A scroll area. It opens `opening_height` points high (the window opens
 	## to fit it) and from then on the window decides its height, within
 	## `height`. A window holding a scroll area or a list stops growing to
 	## fit its content: the scroll area takes the slack. `opening_width` is
 	## the preferred starting width for `Horizontal` and `Both`.
-	ScrollProps := {
-		axis : ScrollAxis ?? Vertical,
-		opening_width : U32 ?? 320,
-		opening_height : U32 ?? 240,
-		height : Length ?? AtLeast(80),
-		width : Length ?? Fill,
-		spacing : U32 ?? 8,
-		padding : Insets ?? Zero,
-	}
+	ScrollProps : Look.ScrollProps
 
 	## A scroll area holding `content`, which may stand for several elements.
 	## Vertical content fills the viewport's width. Horizontal content
@@ -924,12 +820,12 @@ Ui := [].{
 	## Use `overflow: Clip` for a label that should scroll without wrapping.
 	scroll : ScrollProps, Elem(ctx) -> Elem(ctx)
 	scroll = |props, content|
-		Engine.element(
+		Signals.element(
 			"ui-scroll",
 			add_stack([], props.spacing, props.padding, Gravity)
-				|> add_set("axis", ListWords.scroll_axis_word(props.axis), usual.scroll_axis)
-				|> add_set("opening-width", props.opening_width.to_str(), usual.scroll_width)
-				|> add_set("opening-height", props.opening_height.to_str(), usual.scroll_height)
+				|> add_set("axis", ListWords.scroll_axis_word(props.axis), Look.usual.scroll_axis)
+				|> add_set("opening-width", props.opening_width.to_str(), Look.usual.scroll_width)
+				|> add_set("opening-height", props.opening_height.to_str(), Look.usual.scroll_height)
 				|> add_frame({ width: props.width, height: props.height, squeeze: Standard }),
 			[content],
 		)
@@ -937,55 +833,42 @@ Ui := [].{
 	## How wide a column is. A `Fill` column takes the room that the others leave in
 	## the list, but never less than its `min_width`. Several share that room
 	## equally. A person who drags the edge of a column gives it a width that it keeps.
-	ColumnWidth : [Points(U32), Fill]
+	ColumnWidth : Look.ColumnWidth
 
 	## One named column under a header. Widths are in points.
-	Column := {
-		key : Str,
-		heading : Str,
-		width : ColumnWidth ?? Points(120),
-		min_width : U32 ?? 40,
-		max_width : [Unbounded, AtMost(U32)] ?? Unbounded,
-		align : [Leading, Center, Trailing] ?? Leading,
-		resize : [Resizable, Locked] ?? Resizable,
-		sort : [Unsortable, Sortable] ?? Unsortable,
-	}
+	Column : Look.Column
 
 	## A headerless list, or a table whose row children follow this declaration.
-	Columns : [OneColumn, Columns(List(Column))]
+	Columns : Look.Columns
 
 	## The lines of a list or an outline: under each row, and between named columns.
 	## Without named columns there are no lines between columns. The usual colour is AppKit's.
 	## Another one gets stronger with Increase Contrast.
-	GridLines := {
-		rows : [NoLine, Solid, Dashed] ?? NoLine,
-		columns : [NoLine, Solid] ?? NoLine,
-		tint : Tint ?? Standard,
-	}
+	GridLines : Look.GridLines
 
 	## The frame around a list, an outline, tiles or a text area. `Bezel` is
 	## AppKit's own. `NoBorder` leaves it out, for one that reaches the edges of its
 	## window, pane or box. A text area with `background: Clear` as well has no room
-	## around its text, so give it a `Ui.box` with padding.
-	AreaBorder : [Bezel, NoBorder]
+	## around its text, so give it a `SignalsUi.box` with padding.
+	AreaBorder : Look.AreaBorder
 
 	## The table's native style. Automatic follows the list's placement.
-	ListStyle : [Automatic, Inset, FullWidth, Plain, SourceList]
+	ListStyle : Look.ListStyle
 
 	## The shape behind a selected row or tile. `Automatic` is AppKit's for the style of the
 	## list, and slightly rounded for a tile. `Square` has corners. `Pill` has round ends,
 	## whose radius is 18 points at most, so that they stay clear of the text in a high row.
 	## `Rounded` has a radius of the app's own in points, up to half the height and the width.
-	SelectionShape : [Automatic, Square, Pill, Rounded(U32)]
+	SelectionShape : Look.SelectionShape
 
 	## The column and direction shown in the header. The app sorts the rows.
-	ColumnSort : ListWords.ColumnSort
+	ColumnSort : Look.ColumnSort
 
 	## The rows of a `table_list` or an `ordered_list`, and whether the user can select them.
 	## `Rows` is a table whose rows only show something. The other two take a
-	## selectable table (`Engine.selectable_table`), which also holds what is
+	## selectable table (`Signals.selectable_table`), which also holds what is
 	## selected: at most one row, or any number.
-	TableRows(ctx, st, k, v) : [Rows(Engine.Cell(st, Engine.Table(k, v))), SelectOne(Selecting(ctx, st, k, v)), SelectMany(Selecting(ctx, st, k, v))]
+	TableRows(ctx, st, k, v) : [Rows(Signals.Cell(st, Signals.Table(k, v))), SelectOne(Selecting(ctx, st, k, v)), SelectMany(Selecting(ctx, st, k, v))]
 
 	## A table whose rows the user selects in a list. The engine applies every
 	## click and key press to the selection, also for a row that the list has
@@ -1001,23 +884,23 @@ Ui := [].{
 	## while the menu is open. A row can leave the table meanwhile, so expect a key
 	## without a row.
 	Selecting(ctx, st, k, v) := {
-		table : Engine.SelectableTable(st, k, v),
-		on_change : [Ignored, Handled(HandlerOf(ctx, Engine.Chosen(k)))] ?? Ignored,
+		table : Signals.SelectableTable(st, k, v),
+		on_change : [Ignored, Handled(HandlerOf(ctx, Signals.Chosen(k)))] ?? Ignored,
 		on_activate : [Ignored, Handled(HandlerOf(ctx, k))] ?? Ignored,
 		menu : (Signal(ctx, List(k)) -> List(Elem(ctx))) ?? |_| [],
 	}
 
 	## The rows of an `ordered_list`, as `TableRows` for an ordered table.
-	OrderedRows(ctx, st, k, v) : [Rows(Engine.Cell(st, Engine.OrderedTable(k, v))), SelectOne(SelectingOrdered(ctx, st, k, v)), SelectMany(SelectingOrdered(ctx, st, k, v))]
+	OrderedRows(ctx, st, k, v) : [Rows(Signals.Cell(st, Signals.OrderedTable(k, v))), SelectOne(SelectingOrdered(ctx, st, k, v)), SelectMany(SelectingOrdered(ctx, st, k, v))]
 
-	## `Selecting` for an ordered table (`Engine.selectable_ordered_table`).
+	## `Selecting` for an ordered table (`Signals.selectable_ordered_table`).
 	##
 	## `on_move` lets the user drag rows, in the list and to another list of the
 	## same table that has an `on_move` too. The other one's handler then runs. It gets the
 	## `keys` of the rows, chosen as for `menu`, and the `place` where they go:
 	##
 	## ```roc
-	## on_move: Handled(Engine.handle(|{ keys, place }| [cells.tasks.rows.update(|table| table.apply(keys.map(|key| Move(key, place))))]))
+	## on_move: Handled(Signals.handle(|{ keys, place }| [cells.tasks.rows.update(|table| table.apply(keys.map(|key| Move(key, place))))]))
 	## ```
 	##
 	## `Before` names the next row that the list shows, never one of `keys`. `Last` is
@@ -1027,23 +910,23 @@ Ui := [].{
 	## `Rows` can't be dragged, because nothing selects them for a menu command either. Give the
 	## app menu commands that do the same, for the keyboard and for VoiceOver.
 	SelectingOrdered(ctx, st, k, v) := {
-		table : Engine.SelectableOrderedTable(st, k, v),
-		on_change : [Ignored, Handled(HandlerOf(ctx, Engine.Chosen(k)))] ?? Ignored,
+		table : Signals.SelectableOrderedTable(st, k, v),
+		on_change : [Ignored, Handled(HandlerOf(ctx, Signals.Chosen(k)))] ?? Ignored,
 		on_activate : [Ignored, Handled(HandlerOf(ctx, k))] ?? Ignored,
-		on_move : [Ignored, Handled(HandlerOf(ctx, Engine.Moved(k)))] ?? Ignored,
+		on_move : [Ignored, Handled(HandlerOf(ctx, Signals.Moved(k)))] ?? Ignored,
 		menu : (Signal(ctx, List(k)) -> List(Elem(ctx))) ?? |_| [],
 	}
 
 	## What a `table_list` or an `ordered_list` keeps for itself: which rows it draws, and which its
 	## menu was opened for.
-	ListState(k) :: { window : Engine.Window, meant : List(k), menus : U64 }
+	ListState(k) :: { window : Signals.Window, meant : List(k), menus : U64 }
 
 	## What the menu of a `paged_list` keeps: the rows that it was opened for.
 	PageMenu :: { meant : RowSet.Rows, menus : U64 }
 
 	## Whether a section header stays pinned while its section scrolls.
 	## `Auto` floats in `list` and scrolls in the others.
-	SectionHeaders : ListWords.SectionHeaders
+	SectionHeaders : Look.SectionHeaders
 
 	## A list's columns, appearance, sorting, selection and size.
 	##
@@ -1074,9 +957,9 @@ Ui := [].{
 		border : AreaBorder ?? Bezel,
 		background : Color ?? ControlBackground,
 		section_headers : SectionHeaders ?? Auto,
-		sort : Signal(ctx, ColumnSort) ?? Engine.const(Unsorted),
+		sort : Signal(ctx, ColumnSort) ?? Signals.const(Unsorted),
 		on_sort : [Ignored, Handled(HandlerOf(ctx, ColumnSort))] ?? Ignored,
-		filter : Signal(ctx, Str) ?? Engine.const(""),
+		filter : Signal(ctx, Str) ?? Signals.const(""),
 		on_deselect : [Ignored, Handled(Handler(ctx))] ?? Ignored,
 		focus_name : FocusName(ctx) ?? Unnamed,
 		opening_height : U32 ?? 320,
@@ -1085,7 +968,7 @@ Ui := [].{
 	}
 
 	## A scrolling table whose rows are the elements of `rows`: an
-	## `Engine.table_view` (or `each`) of `row`s. AppKit draws only the rows
+	## `Signals.table_view` (or `each`) of `row`s. AppKit draws only the rows
 	## on screen, each row the engine inserts, removes or moves is one
 	## incremental change to the table, and a row's views are made when it
 	## is first scrolled into sight; but the engine draws every row in the
@@ -1097,7 +980,7 @@ Ui := [].{
 	## the page doesn't hold every row.
 	## VoiceOver names the control from `props.label`.
 	list : ListProps(ctx), Elem(ctx) -> Elem(ctx)
-	list = |props, rows| Engine.element("ui-list", list_attrs(props, "one"), [rows])
+	list = |props, rows| Signals.element("ui-list", list_attrs(props, "one"), [rows])
 
 	## `ListProps` for an `ordered_list`, which has no sort.
 	OrderedListProps(ctx) := {
@@ -1114,7 +997,7 @@ Ui := [].{
 		border : AreaBorder ?? Bezel,
 		background : Color ?? ControlBackground,
 		section_headers : SectionHeaders ?? Auto,
-		filter : Signal(ctx, Str) ?? Engine.const(""),
+		filter : Signal(ctx, Str) ?? Signals.const(""),
 		focus_name : FocusName(ctx) ?? Unnamed,
 		opening_height : U32 ?? 320,
 		height : Length ?? AtLeast(120),
@@ -1126,7 +1009,7 @@ Ui := [].{
 	## rows around those in sight, so a taller list gets its last ones one turn later.
 	ListView(ctx, q, k, v, s) := {
 		query : Signal(ctx, q),
-		plan : (q -> Engine.QueryPlan(k, v, s)),
+		plan : (q -> Signals.QueryPlan(k, v, s)),
 		initial_rows : U64 ?? 40,
 	}
 
@@ -1136,7 +1019,7 @@ Ui := [].{
 	## it, holding it and a filter that lets many rows in or out cost the rows
 	## drawn (a screenful or two), not the table; a row scrolled into sight is
 	## drawn then. The template returns a `table_row`. Its context is the
-	## list's (`Engine.In(ctx, Ui.ListState(k))`); cells read and write there as
+	## list's (`Signals.In(ctx, SignalsUi.ListState(k))`); cells read and write there as
 	## anywhere, and a signal of the enclosing context enters with `lift`.
 	##
 	## `rows` says whether the user can select rows. A row stays selected
@@ -1146,17 +1029,17 @@ Ui := [].{
 	## VoiceOver names the control from `props.label`.
 	##
 	## ```roc
-	## Ui.table_list({ label: "Contacts" }, SelectMany({ table: cells.contacts }), { query: cells.search.signal(), plan }, |key, contact| Ui.table_row({}, [Ui.text(contact.signal().map(|c| c.name))]))
+	## SignalsUi.table_list({ label: "Contacts" }, SelectMany({ table: cells.contacts }), { query: cells.search.signal(), plan }, |key, contact| SignalsUi.table_row({}, [SignalsUi.text(contact.signal().map(|c| c.name))]))
 	## ```
-	table_list : ListProps(ctx), TableRows(Engine.In(ctx, ListState(k)), st, k, v), ListView(Engine.In(ctx, ListState(k)), q, k, v, s), (Signal(Engine.ViewRow(Engine.In(ctx, ListState(k)), k), k), Engine.State(Engine.ViewRow(Engine.In(ctx, ListState(k)), k), v) -> TableRow(Engine.ViewRow(Engine.In(ctx, ListState(k)), k))) -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, st), k.is_eq : k, k -> Bool, k.to_hash : k, Hasher -> Hasher, q.is_eq : q, q -> Bool, s.order_relative_to : s, s -> [Before, Same, After]]
+	table_list : ListProps(ctx), TableRows(Signals.In(ctx, ListState(k)), st, k, v), ListView(Signals.In(ctx, ListState(k)), q, k, v, s), (Signal(Signals.ViewRow(Signals.In(ctx, ListState(k)), k), k), Signals.State(Signals.ViewRow(Signals.In(ctx, ListState(k)), k), v) -> TableRow(Signals.ViewRow(Signals.In(ctx, ListState(k)), k))) -> Elem(ctx)
+		where [ctx.store : () -> Signals.Reach(ctx, st), k.is_eq : k, k -> Bool, k.to_hash : k, Hasher -> Hasher, q.is_eq : q, q -> Bool, s.order_relative_to : s, s -> [Before, Same, After]]
 	table_list = |props, rows, view, template| windowed_list(
 		"table_list",
 		props,
 		view.initial_rows,
 		rows,
 		Fixed,
-		|rows_near, table, ranges, draw| Engine.table_view(table, { query: view.query, plan: view.plan, window: rows_near, count: Counted("view-rows"), ranges }, draw),
+		|rows_near, table, ranges, draw| Signals.table_view(table, { query: view.query, plan: view.plan, window: rows_near, count: Counted("view-rows"), ranges }, draw),
 		template,
 	)
 
@@ -1183,20 +1066,20 @@ Ui := [].{
 	## VoiceOver names the control from `props.label`.
 	##
 	## ```roc
-	## Ui.ordered_list({ label: "Tasks" }, SelectOne({ table: cells.tasks }), { query: cells.filter.signal(), keep }, |key, task| Ui.table_row({}, [Ui.text(task.signal().map(|t| t.title))]))
+	## SignalsUi.ordered_list({ label: "Tasks" }, SelectOne({ table: cells.tasks }), { query: cells.filter.signal(), keep }, |key, task| SignalsUi.table_row({}, [SignalsUi.text(task.signal().map(|t| t.title))]))
 	## ```
-	ordered_list : OrderedListProps(ctx), OrderedRows(Engine.In(ctx, ListState(k)), st, k, v), OrderedListView(Engine.In(ctx, ListState(k)), q, k, v), (Signal(Engine.ViewRow(Engine.In(ctx, ListState(k)), k), k), Engine.State(Engine.ViewRow(Engine.In(ctx, ListState(k)), k), v) -> TableRow(Engine.ViewRow(Engine.In(ctx, ListState(k)), k))) -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, st), k.is_eq : k, k -> Bool, k.to_hash : k, Hasher -> Hasher, q.is_eq : q, q -> Bool]
+	ordered_list : OrderedListProps(ctx), OrderedRows(Signals.In(ctx, ListState(k)), st, k, v), OrderedListView(Signals.In(ctx, ListState(k)), q, k, v), (Signal(Signals.ViewRow(Signals.In(ctx, ListState(k)), k), k), Signals.State(Signals.ViewRow(Signals.In(ctx, ListState(k)), k), v) -> TableRow(Signals.ViewRow(Signals.In(ctx, ListState(k)), k))) -> Elem(ctx)
+		where [ctx.store : () -> Signals.Reach(ctx, st), k.is_eq : k, k -> Bool, k.to_hash : k, Hasher -> Hasher, q.is_eq : q, q -> Bool]
 	ordered_list = |props, rows, view, template| windowed_list(
 		"ordered_list",
 		unsorted(props),
 		view.initial_rows,
 		rows,
 		match rows {
-			SelectOne({ table, on_move: Handled(handler), .. }) | SelectMany({ table, on_move: Handled(handler), .. }) => Movable({ table: Engine.table_number(table), handler })
+			SelectOne({ table, on_move: Handled(handler), .. }) | SelectMany({ table, on_move: Handled(handler), .. }) => Movable({ table: Signals.table_number(table), handler })
 			_ => Fixed
 		},
-		|rows_near, table, ranges, draw| Engine.ordered_view_where(table, { query: view.query, keep: view.keep, window: rows_near, count: Counted("view-rows"), ranges }, draw),
+		|rows_near, table, ranges, draw| Signals.ordered_view_where(table, { query: view.query, keep: view.keep, window: rows_near, count: Counted("view-rows"), ranges }, draw),
 		template,
 	)
 
@@ -1216,7 +1099,7 @@ Ui := [].{
 	PageSource(ctx, q, item) := {
 		page : Signal(ctx, ListPage(q, item)),
 		key : (item -> Str),
-		on_window : HandlerOf(ctx, Engine.Window),
+		on_window : HandlerOf(ctx, Signals.Window),
 		selection : [Unselectable, SelectOne(PageSelecting(ctx, q, item)), SelectMany(PageSelecting(ctx, q, item))] ?? Unselectable,
 	}
 
@@ -1234,7 +1117,7 @@ Ui := [].{
 		line : (item -> RowSet.Line),
 		on_gesture : HandlerOf(ctx, RowSet.Gesture(q)),
 		drag_out : [Fixed, DragOut(PageDragOut(ctx, q))] ?? Fixed,
-		menu : (Signal(Engine.In(ctx, PageMenu), RowSet.Rows) -> List(Elem(Engine.In(ctx, PageMenu)))) ?? |_| [],
+		menu : (Signal(Signals.In(ctx, PageMenu), RowSet.Rows) -> List(Elem(Signals.In(ctx, PageMenu)))) ?? |_| [],
 	}
 
 	## Lets the user drag the selected rows out of the app as one file. `name` is
@@ -1278,27 +1161,27 @@ Ui := [].{
 	## VoiceOver names the control from `props.label` and reads the total.
 	##
 	## ```roc
-	## Ui.paged_list(
+	## SignalsUi.paged_list(
 	##     { label: "Contacts", filter: page.map(|{ question, .. }| question.search) },
 	##     {
 	##         page,
 	##         key: |{ id, .. }| id.to_str(),
-	##         on_window: Engine.handle(|asked| [cells.wanted.set(asked)]),
+	##         on_window: Signals.handle(|asked| [cells.wanted.set(asked)]),
 	##         selection: SelectMany({
 	##             chosen: cells.chosen.signal(),
 	##             line: |{ id, .. }| Row(id),
-	##             on_gesture: Engine.handle(|gesture| [cells.chosen.update(|set| set.asked(gesture))]),
+	##             on_gesture: Signals.handle(|gesture| [cells.chosen.update(|set| set.asked(gesture))]),
 	##         }),
 	##     },
-	##     |contact| Ui.table_row({}, [Ui.text(contact.item().map(|{ name, .. }| name), {})]),
+	##     |contact| SignalsUi.table_row({}, [SignalsUi.text(contact.item().map(|{ name, .. }| name), {})]),
 	## )
 	## ```
-	paged_list : ListProps(ctx), PageSource(ctx, q, item), (Engine.RowRef(ctx, item) -> TableRow(Engine.Row(ctx, item))) -> Elem(ctx)
+	paged_list : ListProps(ctx), PageSource(ctx, q, item), (Signals.RowRef(ctx, item) -> TableRow(Signals.Row(ctx, item))) -> Elem(ctx)
 		where [q.is_eq : q, q -> Bool, item.is_eq : item, item -> Bool]
 	paged_list = |props, { page, key, on_window, selection }, template| {
 		match props.on_deselect {
 			Ignored => {}
-			Handled(_) => crash "Ui.paged_list: a click beside the rows is a gesture like any other, so use on_gesture in place of on_deselect"
+			Handled(_) => crash "SignalsUi.paged_list: a click beside the rows is a gesture like any other, so use on_gesture in place of on_deselect"
 		}
 		(mode, attrs, menus) = match selection {
 			Unselectable => ("none", [], [])
@@ -1309,7 +1192,7 @@ Ui := [].{
 			numbered = match selection {
 				Unselectable => []
 				SelectOne({ line, .. }) | SelectMany({ line, .. }) => [
-					Engine.attr_s(
+					Signals.attr_s(
 						"row-number",
 						record.item().map(
 							|item| match line(item) {
@@ -1325,7 +1208,7 @@ Ui := [].{
 				SelectOne(selecting) | SelectMany(selecting) => {
 					line = selecting.line
 					Selectable(
-						Engine.attr_s(
+						Signals.attr_s(
 							"selected",
 							record.item().map2(
 								selecting.chosen.lift_row(),
@@ -1342,22 +1225,22 @@ Ui := [].{
 			}
 			table_row_elem(numbered_row(template(record), numbered), chosen)
 		}
-		Engine.element(
+		Signals.element(
 			"ui-list",
 			page_attrs(props, mode, page, on_window).concat(attrs),
-			menus.concat([page_marker(page), Engine.each(page.map(|{ rows, .. }| page_rows(rows, key)), drawn)]),
+			menus.concat([page_marker(page), Signals.each(page.map(|{ rows, .. }| page_rows(rows, key)), drawn)]),
 		)
 	}
 
 	## Whether a row in a list is an item or a section header.
-	RowKind : ListWords.RowKind
+	RowKind : Look.RowKind
 
 	## Whether the app has selected this row.
-	RowSelection : [Selected, Unselected]
+	RowSelection : Look.RowSelection
 
 	## One row of a `list`, with app-owned selection.
 	RowProps(ctx) := {
-		kind : Signal(ctx, RowKind) ?? Engine.const(Item),
+		kind : Signal(ctx, RowKind) ?? Signals.const(Item),
 		selected : Signal(ctx, RowSelection),
 		on_select : Handler(ctx),
 		on_activate : [Ignored, Handled(Handler(ctx))] ?? Ignored,
@@ -1371,17 +1254,17 @@ Ui := [].{
 	## with a single child and cannot be selected.
 	row : RowProps(ctx), List(Elem(ctx)) -> Elem(ctx)
 	row = |props, kids|
-		Engine.element(
+		Signals.element(
 			"ui-row",
 			add_handler(
 				horizontal_attrs(
 					{ spacing: props.spacing, padding: props.padding, align: props.align, distribution: Gravity, width: Fill, height: Auto, squeeze: Standard },
 					[
-						Engine.attr_s("selected", props.selected.map(ListWords.selected_word)),
-						Engine.on("select", props.on_select),
+						Signals.attr_s("selected", props.selected.map(ListWords.selected_word)),
+						Signals.on("select", props.on_select),
 					],
 				)
-					|> add_set_s("kind", props.kind.map(ListWords.row_kind_word), usual.row_kind),
+					|> add_set_s("kind", props.kind.map(ListWords.row_kind_word), Look.usual.row_kind),
 				"activate",
 				props.on_activate,
 			),
@@ -1392,30 +1275,30 @@ Ui := [].{
 	## and handles their clicks. A `SectionHeader` can't be selected, and the
 	## table's `selectable` or the page's `line` must say the same.
 	TableRowProps(ctx) := {
-		kind : Signal(ctx, RowKind) ?? Engine.const(Item),
+		kind : Signal(ctx, RowKind) ?? Signals.const(Item),
 		spacing : U32 ?? 8,
 		padding : Insets ?? Zero,
 		align : VerticalAlign ?? Center,
 	}
 
 	## A row for the template of a `table_list`, an `ordered_list` or a `paged_list`.
-	TableRow(ctx) :: { attrs : List(Engine.Attr(ctx)), kids : List(Elem(ctx)) }
+	TableRow(ctx) :: { attrs : List(Signals.Attr(ctx)), kids : List(Elem(ctx)) }
 
 	## A row of a `table_list`, an `ordered_list` or a `paged_list`, with its children laid out as in `row`.
 	table_row : TableRowProps(ctx), List(Elem(ctx)) -> TableRow(ctx)
 	table_row = |props, kids| {
 		attrs: horizontal_attrs({ spacing: props.spacing, padding: props.padding, align: props.align, distribution: Gravity, width: Fill, height: Auto, squeeze: Standard }, List.with_capacity(3))
-			|> add_set_s("kind", props.kind.map(ListWords.row_kind_word), usual.row_kind),
+			|> add_set_s("kind", props.kind.map(ListWords.row_kind_word), Look.usual.row_kind),
 		kids,
 	}
 
 	# --- Outlines ---
 
 	## Whether a row has children and shows them.
-	Disclosure : ListWords.Disclosure
+	Disclosure : Look.Disclosure
 
 	## Which change the user requested with the triangle or arrow keys.
-	DiscloseRequest : ListWords.DiscloseRequest
+	DiscloseRequest : Look.DiscloseRequest
 
 	## The depth, disclosure and selection of one visible outline row.
 	OutlineRowProps(ctx) := {
@@ -1431,18 +1314,18 @@ Ui := [].{
 	## its predecessor. Give a tree table one child per named column.
 	outline_row : OutlineRowProps(ctx), List(Elem(ctx)) -> Elem(ctx)
 	outline_row = |props, kids|
-		Engine.element(
+		Signals.element(
 			"ui-outline-row",
 			add_handler(
 				horizontal_attrs(
 					{ spacing: 8, padding: Zero, align: Center, distribution: Gravity, width: Fill, height: Auto, squeeze: Standard },
 					[
-						Engine.attr_s("depth", props.depth.map(|n| n.to_str())),
-						Engine.attr_s("disclosure", props.disclosure.map(ListWords.disclosure_word)),
-						Engine.attr_s("selected", props.selected.map(ListWords.selected_word)),
-						Engine.on("select", props.on_select),
-						Engine.on("disclose", props.on_disclose.from_payload_by(Engine.const({}), |_, word|
-							ListWords.parse_disclose(word) ?? crash "Ui.outline_row: unknown disclosure request ${Str.inspect(word)}")),
+						Signals.attr_s("depth", props.depth.map(|n| n.to_str())),
+						Signals.attr_s("disclosure", props.disclosure.map(ListWords.disclosure_word)),
+						Signals.attr_s("selected", props.selected.map(ListWords.selected_word)),
+						Signals.on("select", props.on_select),
+						Signals.on("disclose", props.on_disclose.from_payload_by(Signals.const({}), |_, word|
+							ListWords.parse_disclose(word) ?? crash "SignalsUi.outline_row: unknown disclosure request ${Str.inspect(word)}")),
 					],
 				),
 				"activate",
@@ -1474,11 +1357,11 @@ Ui := [].{
 	## a request. Only the rows in view need native cells.
 	outline : OutlineProps(ctx), Elem(ctx) -> Elem(ctx)
 	outline = |props, rows|
-		Engine.element(
+		Signals.element(
 			"ui-outline",
-			[Engine.attr_s("label", props.label.map(label_attr_word))]
+			[Signals.attr_s("label", props.label.map(label_attr_word))]
 				|> add_opening(props.opening_height, props.width, props.height)
-				|> add_area(props.border, props.background, usual.list_background)
+				|> add_area(props.border, props.background, Look.usual.list_background)
 				|> add_list_appearance(props.columns, Fixed, Forget, props.style, props.stripes, Auto)
 				|> add_rows(props.grid, props.min_row_height, props.tint, props.selection_shape)
 				|> add_handler("deselect", props.on_deselect),
@@ -1486,7 +1369,7 @@ Ui := [].{
 		)
 
 	## The size in points of each tile in a grid. Both dimensions must be positive.
-	TileSize : ListWords.TileSize
+	TileSize : Look.TileSize
 
 	## One tile reads its selection from the app.
 	TileProps(ctx) := {
@@ -1498,9 +1381,9 @@ Ui := [].{
 	## Stack the children vertically in a fixed-size grid cell.
 	tile : TileProps(ctx), List(Elem(ctx)) -> Elem(ctx)
 	tile = |props, children|
-		Engine.element(
+		Signals.element(
 			"ui-tile",
-			add_handler([Engine.attr_s("selected", props.selected.map(ListWords.selected_word)), Engine.on("select", props.on_select)], "activate", props.on_activate),
+			add_handler([Signals.attr_s("selected", props.selected.map(ListWords.selected_word)), Signals.on("select", props.on_select)], "activate", props.on_activate),
 			children,
 		)
 
@@ -1526,47 +1409,47 @@ Ui := [].{
 	## A grid holding the supplied tiles. For large tables use `table_tiles`.
 	tiles : TilesProps(ctx), Elem(ctx) -> Elem(ctx)
 	tiles = |props, items|
-		Engine.element(
+		Signals.element(
 			"ui-tiles",
 			List.with_capacity(5)
-				.append(Engine.attr_s("label", props.label.map(label_attr_word)))
+				.append(Signals.attr_s("label", props.label.map(label_attr_word)))
 				|> add_tile_layout(props.tile_size, props.spacing, props.line_spacing, props.padding, props.opening_height, props.width, props.height)
-				|> add_area(props.border, props.background, usual.list_background)
-				|> add_set("tint", tint_word(props.tint), usual.tint)
-				|> add_set("selection-shape", ListWords.selection_shape_word(props.selection_shape), usual.selection_shape)
+				|> add_area(props.border, props.background, Look.usual.list_background)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+				|> add_set("selection-shape", ListWords.selection_shape_word(props.selection_shape), Look.usual.selection_shape)
 				|> add_handler("deselect", props.on_deselect),
 			[items],
 		)
 
 	## The table, query and row template for `table_tiles`.
 	TileSource(ctx, st, q, k, v, s) : {
-		table : Engine.Cell(st, Engine.Table(k, v)),
-		view : ListView(Engine.In(ctx, Engine.Window), q, k, v, s),
-		tile : (Signal(Engine.ViewRow(Engine.In(ctx, Engine.Window), k), k), Engine.State(Engine.ViewRow(Engine.In(ctx, Engine.Window), k), v) -> Elem(Engine.ViewRow(Engine.In(ctx, Engine.Window), k))),
+		table : Signals.Cell(st, Signals.Table(k, v)),
+		view : ListView(Signals.In(ctx, Signals.Window), q, k, v, s),
+		tile : (Signal(Signals.ViewRow(Signals.In(ctx, Signals.Window), k), k), Signals.State(Signals.ViewRow(Signals.In(ctx, Signals.Window), k), v) -> Elem(Signals.ViewRow(Signals.In(ctx, Signals.Window), k))),
 	}
 
 	## Draw a window of tiles around the visible rows. Keep selection and
 	## other persistent state in the store so it survives a change of window.
 	table_tiles : TilesProps(ctx), TileSource(ctx, st, q, k, v, s) -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, st), k.is_eq : k, k -> Bool, k.to_hash : k, Hasher -> Hasher, q.is_eq : q, q -> Bool, s.order_relative_to : s, s -> [Before, Same, After]]
+		where [ctx.store : () -> Signals.Reach(ctx, st), k.is_eq : k, k -> Bool, k.to_hash : k, Hasher -> Hasher, q.is_eq : q, q -> Bool, s.order_relative_to : s, s -> [Before, Same, After]]
 	table_tiles = |props, source| {
 		view = source.view
 		if view.initial_rows == 0 {
-			crash "Ui.table_tiles: initial_rows must be positive"
+			crash "SignalsUi.table_tiles: initial_rows must be positive"
 		}
-		Engine.state(
+		Signals.state(
 			ListWords.opening_window(view.initial_rows),
 			|row_window|
-				Engine.element(
+				Signals.element(
 					"ui-tiles",
 					List.with_capacity(7)
-						.append(Engine.attr_s("label", props.label.lift().map(label_attr_word)))
-						.append(Engine.attr_s("window-start", row_window.signal().map(|w| w.start.to_str())))
-						.append(Engine.on("window", row_window.set_value(|_, asked| ListWords.window_of(asked) ?? crash "Ui.table_tiles: invalid window \"${asked}\"")))
+						.append(Signals.attr_s("label", props.label.lift().map(label_attr_word)))
+						.append(Signals.attr_s("window-start", row_window.signal().map(|w| w.start.to_str())))
+						.append(Signals.on("window", row_window.set_value(|_, asked| ListWords.window_of(asked) ?? crash "SignalsUi.table_tiles: invalid window \"${asked}\"")))
 						|> add_tile_layout(props.tile_size, props.spacing, props.line_spacing, props.padding, props.opening_height, props.width, props.height)
-						|> add_area(props.border, props.background, usual.list_background)
-						|> add_set("tint", tint_word(props.tint), usual.tint)
-						|> add_set("selection-shape", ListWords.selection_shape_word(props.selection_shape), usual.selection_shape)
+						|> add_area(props.border, props.background, Look.usual.list_background)
+						|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+						|> add_set("selection-shape", ListWords.selection_shape_word(props.selection_shape), Look.usual.selection_shape)
 						|> add_handler(
 							"deselect",
 							match props.on_deselect {
@@ -1574,7 +1457,7 @@ Ui := [].{
 								Handled(handler) => Handled(handler.lift())
 							},
 						),
-					[Engine.table_view(source.table, { query: view.query, plan: view.plan, window: row_window.signal(), count: Counted("view-rows") }, source.tile)],
+					[Signals.table_view(source.table, { query: view.query, plan: view.plan, window: row_window.signal(), count: Counted("view-rows") }, source.tile)],
 				),
 		)
 	}
@@ -1582,48 +1465,35 @@ Ui := [].{
 	# --- Text ---
 
 	## The font of what is in a part of the page.
-	FontProps(ctx) := { design : Signal(ctx, Design) ?? Engine.const(Inherited) }
+	FontProps(ctx) := { design : Signal(ctx, Design) ?? Signals.const(Inherited) }
 
 	## `content` in another design of the system font: every text, control,
 	## label, placeholder and table heading in it, also in its sheets and
 	## popovers. A text that names a design keeps its own, and the innermost
 	## `font` wins. It adds no view: `content` keeps its place.
-	## `Ui.font({ design: Engine.const(Rounded) }, page)`.
+	## `SignalsUi.font({ design: Signals.const(Rounded) }, page)`.
 	font : FontProps(ctx), Elem(ctx) -> Elem(ctx)
 	font = |props, content|
-		Engine.element("ui-font", add_set_s([], "design", props.design.map(|design| design_word(design, Standard)), usual.design), [content])
+		Signals.element("ui-font", add_set_s([], "design", props.design.map(|design| Look.design_word(design, Standard)), Look.usual.design), [content])
 
 	## Text defaults to the system's `Body` style and `Label` colour. It shows
 	## an ellipsis at the end if it exceeds the available width.
-	TextProps := {
-		style : TextStyle ?? Body,
-		size : FontSize ?? Standard,
-		weight : Weight ?? Standard,
-		design : Design ?? Inherited,
-		digits : Digits ?? Standard,
-		font : TextFont ?? SystemFont,
-		color : Color ?? Label,
-		overflow : TextOverflow ?? TruncateTail,
-		align : TextAlign ?? Natural,
-		width : Length ?? Auto,
-		height : Length ?? Auto,
-		squeeze : Squeeze ?? Standard,
-	}
+	TextProps : Look.TextProps
 
-	## Text: `Ui.text("To-do", { style: Title1 })`. A literal is constant;
+	## Text: `SignalsUi.text("To-do", { style: Title1 })`. A literal is constant;
 	## `"${count} left"` or a mapped signal follows its value.
 	text : Signal(ctx, Str), TextProps -> Elem(ctx)
-	text = |content, props| Engine.element("ui-text", add_text_look([], props), [Engine.text_s(content)])
+	text = |content, props| Signals.element("ui-text", add_text_look([], props), [Signals.text_s(content)])
 
 	## Whether a label can be edited in place.
-	EditingMode : ListWords.EditingMode
+	EditingMode : Look.EditingMode
 
 	## A label with the same style and sizing options as ordinary list text.
 	EditableTextProps(ctx) := {
 		on_commit : HandlerOf(ctx, Str),
-		editing : Signal(ctx, EditingMode) ?? Engine.const(Editable),
+		editing : Signal(ctx, EditingMode) ?? Signals.const(Editable),
 		style : TextStyle ?? Body,
-		color : Signal(ctx, Color) ?? Engine.const(Label),
+		color : Signal(ctx, Color) ?? Signals.const(Label),
 		background : Color ?? TextBackground,
 		tint : Tint ?? Standard,
 		substitutions : Substitutions ?? Automatic,
@@ -1652,81 +1522,74 @@ Ui := [].{
 			width: props.width,
 			squeeze: props.squeeze,
 		}
-		Engine.element(
+		Signals.element(
 			"ui-editable-text",
-			[Engine.attr_s("value", value), Engine.on("commit", props.on_commit)]
-				|> add_set_s("editing", props.editing.map(ListWords.editing_mode_word), usual.editing)
-				|> add_set_s("color", props.color.map(color_word), usual.color)
-				|> add_set("background", color_word(props.background), usual.text_background)
-				|> add_set("tint", tint_word(props.tint), usual.tint)
-				|> add_set("substitutions", substitutions_word(props.substitutions, props.design), usual.substitutions)
+			[Signals.attr_s("value", value), Signals.on("commit", props.on_commit)]
+				|> add_set_s("editing", props.editing.map(ListWords.editing_mode_word), Look.usual.editing)
+				|> add_set_s("color", props.color.map(Look.color_word), Look.usual.color)
+				|> add_set("background", Look.color_word(props.background), Look.usual.text_background)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+				|> add_set("substitutions", Look.substitutions_word(props.substitutions, props.design), Look.usual.substitutions)
 				|> add_text_look(appearance),
 			[],
 		)
 	}
 
 	## Text whose look follows a signal:
-	## `Ui.text_s(total, over.map(|o| if (o) { color: Red } else {}))`.
+	## `SignalsUi.text_s(total, over.map(|o| if (o) { color: Red } else {}))`.
 	text_s : Signal(ctx, Str), Signal(ctx, TextProps) -> Elem(ctx)
 	text_s = |content, props|
 		match EngineHost.constant_value(props) {
 			Ok(fixed) => text(content, fixed)
-			Err(Varies) => Engine.element("ui-text", [EngineHost.attrs_s(props, text_names, text_values)], [Engine.text_s(content)])
+			Err(Varies) => Signals.element("ui-text", [EngineHost.attrs_s(props, text_names, Look.text_values)], [Signals.text_s(content)])
 		}
 
 	## Whether a status text is announced when it changes, and how urgently.
-	Announcement : [Quiet, Polite, Assertive]
+	Announcement : Look.Announcement
 
 	## How soon a spoken announcement is presented.
-	Politeness : [Polite, Assertive]
+	Politeness : Look.Politeness
 
 	## A status text announces changes politely by default and uses ordinary text styling.
-	StatusTextProps := {
-		announcement : Announcement ?? Polite,
-		text : TextProps ?? {},
-	}
+	StatusTextProps : Look.StatusTextProps
 
 	## A visible label that announces text changes without moving focus.
 	## Its initial text is silent, as are blank and whitespace-only values.
 	status_text : Signal(ctx, Str), StatusTextProps -> Elem(ctx)
 	status_text = |content, props|
-		Engine.element(
+		Signals.element(
 			"ui-status-text",
-			[Engine.attr_s("text", content)]
-				|> add_set("announcement", announcement_word(props.announcement), usual.announcement)
+			[Signals.attr_s("text", content)]
+				|> add_set("announcement", Look.announcement_word(props.announcement), Look.usual.announcement)
 				|> add_text_look(props.text),
 			[],
 		)
 
 	## An announcement's sequence number identifies the event. Give repeated
 	## messages fresh numbers, and use empty text to start silently.
-	AnnouncementEvent := {
-		seq : U64,
-		text : Str,
-		politeness : Politeness ?? Polite,
-	}
+	AnnouncementEvent : Look.AnnouncementEvent
 
 	## Announces each new event with non-blank text, including at mount.
 	## Takes no space and leaves focus in place.
 	announce : Signal(ctx, AnnouncementEvent) -> Elem(ctx)
-	announce = |event| Engine.element("ui-announce", announce_attrs(event), [])
+	announce = |event| Signals.element("ui-announce", announce_attrs(event), [])
 
 	## Encode the face, asset and family after checking them for invalid fields.
-	encode_packaged_font = UiWords.encode_packaged_font
+	encode_packaged_font = Look.encode_packaged_font
 
 	## Read a packaged font attribute without crashing on malformed input.
-	decode_packaged_font = UiWords.decode_packaged_font
+	decode_packaged_font = Look.decode_packaged_font
 
 	# --- Controls ---
 
 	## How prominently the window presents an alert.
-	AlertStyle : UiWords.AlertStyle
+	AlertStyle : Look.AlertStyle
 
 	## The Cancel button answers Escape. A Destructive button warns of a change that cannot be undone.
-	AlertButtonRole : UiWords.AlertButtonRole
+	AlertButtonRole : Look.AlertButtonRole
 
 	## The app controls whether its window is asking the question.
-	AlertPresentation : [Presented, Dismissed]
+	AlertPresentation : Look.AlertPresentation
 
 	## One answer to a question. Return chooses the first button.
 	AlertButton(ctx) := {
@@ -1739,7 +1602,7 @@ Ui := [].{
 	AlertProps(ctx) := {
 		presentation : Signal(ctx, AlertPresentation),
 		buttons : List(AlertButton(ctx)),
-		detail : Signal(ctx, Str) ?? Engine.const(""),
+		detail : Signal(ctx, Str) ?? Signals.const(""),
 		style : AlertStyle ?? Informational,
 	}
 
@@ -1757,23 +1620,23 @@ Ui := [].{
 	alert = |message, props| {
 		buttons = match validate_alert_buttons(props.buttons) {
 			Ok(checked) => checked
-			Err(EmptyButtons) => crash "Ui.alert: give the alert at least one button."
-			Err(TooManyButtons(count)) => crash "Ui.alert: give the alert at most three buttons (received ${count.to_str()})."
-			Err(MultipleCancelButtons) => crash "Ui.alert: choose at most one Cancel button."
+			Err(EmptyButtons) => crash "SignalsUi.alert: give the alert at least one button."
+			Err(TooManyButtons(count)) => crash "SignalsUi.alert: give the alert at most three buttons (received ${count.to_str()})."
+			Err(MultipleCancelButtons) => crash "SignalsUi.alert: choose at most one Cancel button."
 		}
-		Engine.when(
+		Signals.when(
 			props.presentation.map(|state| state == Presented),
-			|| Engine.element(
+			|| Signals.element(
 				"ui-alert",
-				add_set([], "style", UiWords.alert_style_word(props.style), usual.alert_style)
-					|> add_set_s("detail", props.detail, usual.detail),
-				[Engine.text_s(message)].concat(
+				add_set([], "style", UiWords.alert_style_word(props.style), Look.usual.alert_style)
+					|> add_set_s("detail", props.detail, Look.usual.detail),
+				[Signals.text_s(message)].concat(
 					buttons.map(
-						|answer| Engine.element(
+						|answer| Signals.element(
 							"ui-alert-button",
-							[Engine.on("click", answer.on_press.from_payload_by(Engine.const({}), |_, _| {}))]
-								|> add_set("role", UiWords.alert_role_word(answer.role), usual.role),
-							[Engine.text(answer.title)],
+							[Signals.on("click", answer.on_press.from_payload_by(Signals.const({}), |_, _| {}))]
+								|> add_set("role", UiWords.alert_role_word(answer.role), Look.usual.role),
+							[Signals.text(answer.title)],
 						),
 					),
 				),
@@ -1783,13 +1646,13 @@ Ui := [].{
 	}
 
 	## Whether the sheet is attached to its owner window or waiting to attach.
-	SheetPresentation : [Presented, Dismissed]
+	SheetPresentation : Look.SheetPresentation
 
 	## An attached form with a dismissal handler and an optional accessible label.
 	SheetProps(ctx) := {
 		presentation : Signal(ctx, SheetPresentation),
 		on_cancel : HandlerOf(ctx, {}),
-		label : Signal(ctx, Str) ?? Engine.const(""),
+		label : Signal(ctx, Str) ?? Signals.const(""),
 	}
 
 	## Present content as a window-attached sheet. The declaration takes no layout
@@ -1797,11 +1660,11 @@ Ui := [].{
 	## Change presentation to Dismissed in on_cancel to close it.
 	sheet : SheetProps(ctx), Elem(ctx) -> Elem(ctx)
 	sheet = |props, content|
-		Engine.when(
+		Signals.when(
 			props.presentation.map(|state| state == Presented),
-			|| Engine.element(
+			|| Signals.element(
 				"ui-sheet",
-				[Engine.attr_s("label", props.label), Engine.on("cancel", props.on_cancel.from_payload_by(Engine.const({}), |_, _| {}))],
+				[Signals.attr_s("label", props.label), Signals.on("cancel", props.on_cancel.from_payload_by(Signals.const({}), |_, _| {}))],
 				[content],
 			),
 			|| empty(),
@@ -1810,8 +1673,8 @@ Ui := [].{
 	## A button: `on_press` runs when it is clicked.
 	ButtonProps(ctx) := {
 		focus_name : FocusName(ctx) ?? Unnamed,
-		on_press : HandlerOf(ctx, Engine.Click),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		on_press : HandlerOf(ctx, Signals.Click),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		bezel : Bezel ?? Push,
 		role : ButtonRole ?? Normal,
 		tint : Tint ?? Standard,
@@ -1824,20 +1687,20 @@ Ui := [].{
 	}
 
 	## Runs `on_press` with the click when the user activates it. The button is
-	## enabled by default: `Ui.button("Save", { on_press: saved })`.
+	## enabled by default: `SignalsUi.button("Save", { on_press: saved })`.
 	button : Signal(ctx, Str), ButtonProps(ctx) -> Elem(ctx)
 	button = |title, props|
-		Engine.element(
+		Signals.element(
 			"ui-button",
-			button_attrs(role_word(props.role), Engine.on_click(props.on_press), { enabled: props.enabled, bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: props.height, squeeze: props.squeeze, focus_name: props.focus_name }),
-			[Engine.text_s(title)],
+			button_attrs(Look.role_word(props.role), Signals.on_click(props.on_press), { enabled: props.enabled, bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: props.height, squeeze: props.squeeze, focus_name: props.focus_name }),
+			[Signals.text_s(title)],
 		)
 
 	## The link runs `on_press` on activation and is enabled by default.
 	LinkProps(ctx) := {
 		focus_name : FocusName(ctx) ?? Unnamed,
-		on_press : HandlerOf(ctx, Engine.Click),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		on_press : HandlerOf(ctx, Signals.Click),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		tint : Tint ?? Standard,
 		size : ControlSize ?? Regular,
 		width : Length ?? Auto,
@@ -1848,20 +1711,20 @@ Ui := [].{
 	## title as a link, and Space activates it when it has keyboard focus.
 	link : Signal(ctx, Str), LinkProps(ctx) -> Elem(ctx)
 	link = |title, props|
-		Engine.element(
+		Signals.element(
 			"ui-link",
-			add_control([Engine.on_click(props.on_press)], props.enabled, props.size)
-				|> add_set("tint", tint_word(props.tint), usual.tint)
+			add_control([Signals.on_click(props.on_press)], props.enabled, props.size)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
 				|> add_frame({ width: props.width, height: Auto, squeeze: props.squeeze })
 				|> add_focus(props.focus_name),
-			[Engine.text_s(title)],
+			[Signals.text_s(title)],
 		)
 
 	## The submit button is enabled by default. It uses the enclosing form's
 	## `on_submit` handler.
 	SubmitProps(ctx) := {
 		focus_name : FocusName(ctx) ?? Unnamed,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		bezel : Bezel ?? Push,
 		tint : Tint ?? Standard,
 		icon : Icon ?? NoIcon,
@@ -1876,41 +1739,33 @@ Ui := [].{
 	## Return presses it.
 	submit_button : Signal(ctx, Str), SubmitProps(ctx) -> Elem(ctx)
 	submit_button = |title, props|
-		Engine.element(
+		Signals.element(
 			"ui-button",
-			button_attrs("default", Engine.attr("submit", ""), { enabled: props.enabled, bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: props.height, squeeze: props.squeeze, focus_name: props.focus_name }),
-			[Engine.text_s(title)],
+			button_attrs("default", Signals.attr("submit", ""), { enabled: props.enabled, bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: props.height, squeeze: props.squeeze, focus_name: props.focus_name }),
+			[Signals.text_s(title)],
 		)
 
 	## A control's VoiceOver name. Empty and whitespace-only labels are unnamed.
-	AccessibleLabel : [Unnamed, Named(Str)]
+	AccessibleLabel : Look.AccessibleLabel
 
 	## Use `Str.trim` to detect blank labels and send every other label verbatim.
-	accessible_label : Str -> AccessibleLabel
-	accessible_label = |raw| if (raw.trim().is_empty()) Unnamed else Named(raw)
+	accessible_label = Look.accessible_label
 
 	## Encode an unnamed control as an empty attribute to clear its native label.
-	label_attr_word : Str -> Str
-	label_attr_word = |raw| match accessible_label(raw) {
-		Unnamed => ""
-		Named(name) => name
-	}
+	label_attr_word = Look.label_attr_word
 
 	## `Hidden` names the control for VoiceOver. `Above` and `Leading` also show the label beside it.
 	## A visible label fades while the control is disabled.
-	LabelPlacement : [Hidden, Above, Leading]
+	LabelPlacement : Look.LabelPlacement
 
 	## The frame of a field. `Bezel` is AppKit's own, with AppKit's colours.
 	## `NoBorder` leaves it out, and only then do the colours apply, because AppKit
 	## doesn't fill the whole of a field that has a bezel.
-	FieldBorder : [Bezel, NoBorder(FieldColors)]
+	FieldBorder : Look.FieldBorder
 
 	## The colours of a field without a border. The placeholder has a faint form
 	## of `color`. With `Clear`, what lies behind the field shows through.
-	FieldColors := {
-		color : Color ?? Label,
-		background : Color ?? Clear,
-	}
+	FieldColors : Look.FieldColors
 
 	## A single-line text field; `on_input` receives the text on every edit. A `tint` on
 	## this and every other field that a person types in is the colour of the caret and,
@@ -1921,7 +1776,7 @@ Ui := [].{
 		focus_name : FocusName(ctx) ?? Unnamed,
 		on_input : Handler(ctx),
 		placeholder : Signal(ctx, Str) ?? "",
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		bezel : [Square, Rounded] ?? Square,
 		border : FieldBorder ?? Bezel,
 		tint : Tint ?? Standard,
@@ -1942,18 +1797,18 @@ Ui := [].{
 			labeled,
 			control_attrs(labeled, 1)
 				.append(edited_text(value, props.on_input))
-				|> add_set_s("placeholder", props.placeholder, usual.placeholder)
+				|> add_set_s("placeholder", props.placeholder, Look.usual.placeholder)
 				|> add_set(
 					"bezel",
 					match props.bezel {
 						Square => "square"
 						Rounded => "rounded"
 					},
-					usual.field_bezel,
+					Look.usual.field_bezel,
 				)
 				|> add_field_border(props.border)
-				|> add_set("tint", tint_word(props.tint), usual.tint)
-				|> add_set("substitutions", substitutions_word(props.substitutions, Inherited), usual.substitutions)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+				|> add_set("substitutions", Look.substitutions_word(props.substitutions, Inherited), Look.usual.substitutions)
 				|> add_control(props.enabled, props.size),
 		)
 	}
@@ -1969,7 +1824,7 @@ Ui := [].{
 
 	## How a token is drawn (NSTokenField.TokenStyle). `Standard` and `Squared` have
 	## a fill in a light form of the accent colour. `PlainSquared` has none.
-	TokenStyle : [Standard, Squared, PlainSquared]
+	TokenStyle : Look.TokenStyle
 
 	## The handler receives the entire requested list after a token edit.
 	TokenFieldProps(ctx) := {
@@ -1980,7 +1835,7 @@ Ui := [].{
 		completions : [NoCompletions, Completing(TokenCompletions(ctx))] ?? NoCompletions,
 		style : TokenStyle ?? Standard,
 		placeholder : Signal(ctx, Str) ?? "",
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		border : FieldBorder ?? Bezel,
 		tint : Tint ?? Standard,
 		substitutions : Substitutions ?? Automatic,
@@ -1996,14 +1851,14 @@ Ui := [].{
 	token_field = |tokens, props| {
 		labeled = { tag: "ui-token-field", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }), focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 2)
-			.append(Engine.attr_s("tokens", tokens.map(UiWords.token_lines)))
-			.append(Engine.on("change", props.on_change.from_payload_by(Engine.const({}), |_, word|
+			.append(Signals.attr_s("tokens", tokens.map(UiWords.token_lines)))
+			.append(Signals.on("change", props.on_change.from_payload_by(Signals.const({}), |_, word|
 				UiWords.parse_token_lines(word))))
-			|> add_set("style", token_style_word(props.style), usual.token_style)
-			|> add_set_s("placeholder", props.placeholder, usual.placeholder)
+			|> add_set("style", Look.token_style_word(props.style), Look.usual.token_style)
+			|> add_set_s("placeholder", props.placeholder, Look.usual.placeholder)
 			|> add_field_border(props.border)
-			|> add_set("tint", tint_word(props.tint), usual.tint)
-			|> add_set("substitutions", substitutions_word(props.substitutions, Inherited), usual.substitutions)
+			|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+			|> add_set("substitutions", Look.substitutions_word(props.substitutions, Inherited), Look.usual.substitutions)
 			|> add_control(props.enabled, props.size)
 		wrap_labeled(
 			labeled,
@@ -2011,21 +1866,20 @@ Ui := [].{
 				NoCompletions => attrs
 				Completing(completions) =>
 					attrs
-						.append(Engine.attr_s("completions", completions.matches.map(UiWords.token_lines)))
-						.append(Engine.on("typing", completions.on_typing))
+						.append(Signals.attr_s("completions", completions.matches.map(UiWords.token_lines)))
+						.append(Signals.on("typing", completions.on_typing))
 			},
 		)
 	}
 
 	## An undirected range of Unicode scalar offsets. Equal endpoints mark a caret.
-	TextRange : UiWords.TextRange
+	TextRange : Look.TextRange
 
 	## Place an insertion point before the scalar at `offset`.
-	caret_at : U64 -> TextRange
-	caret_at = |offset| UiWords.TextRange.{ start: offset, end: offset }
+	caret_at = Look.caret_at
 
 	## The field's text and selection, updated together after an edit.
-	TextState : UiWords.TextState
+	TextState : Look.TextState
 
 	## Receive committed edits and selection moves separately. Accept a move by
 	## saving the range in the field's state. Ignoring it holds the caret still.
@@ -2036,7 +1890,7 @@ Ui := [].{
 		on_select : HandlerOf(ctx, TextRange),
 		focus_name : FocusName(ctx) ?? Unnamed,
 		placeholder : Signal(ctx, Str) ?? "",
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		bezel : [Square, Rounded] ?? Square,
 		border : FieldBorder ?? Bezel,
 		tint : Tint ?? Standard,
@@ -2056,30 +1910,30 @@ Ui := [].{
 			labeled,
 			control_attrs(labeled, 3)
 				.append(
-					Engine.attr_edited({
+					Signals.attr_edited({
 						name: "value",
 						value: state.map(|current| current.text),
 						event: "edit",
 						shown: UiWords.edited_text,
-						on_edit: props.on_edit.from_payload_by(Engine.const({}), |_, payload|
-							UiWords.parse_text_state(payload) ?? crash "Ui.caret_field received a malformed edit from the host."),
+						on_edit: props.on_edit.from_payload_by(Signals.const({}), |_, payload|
+							UiWords.parse_text_state(payload) ?? crash "SignalsUi.caret_field received a malformed edit from the host."),
 					}),
 				)
-				.append(Engine.attr_s("selection", state.map(|current| UiWords.text_range_word(current.selection))))
-				.append(Engine.on("select", props.on_select.from_payload_by(Engine.const({}), |_, word|
-					UiWords.parse_text_range(word) ?? crash "Ui.caret_field received a malformed selection from the host.")))
-				|> add_set_s("placeholder", props.placeholder, usual.placeholder)
+				.append(Signals.attr_s("selection", state.map(|current| UiWords.text_range_word(current.selection))))
+				.append(Signals.on("select", props.on_select.from_payload_by(Signals.const({}), |_, word|
+					UiWords.parse_text_range(word) ?? crash "SignalsUi.caret_field received a malformed selection from the host.")))
+				|> add_set_s("placeholder", props.placeholder, Look.usual.placeholder)
 				|> add_set(
 					"bezel",
 					match props.bezel {
 						Square => "square"
 						Rounded => "rounded"
 					},
-					usual.field_bezel,
+					Look.usual.field_bezel,
 				)
 				|> add_field_border(props.border)
-				|> add_set("tint", tint_word(props.tint), usual.tint)
-				|> add_set("substitutions", substitutions_word(props.substitutions, Inherited), usual.substitutions)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+				|> add_set("substitutions", Look.substitutions_word(props.substitutions, Inherited), Look.usual.substitutions)
 				|> add_control(props.enabled, props.size),
 		)
 	}
@@ -2091,7 +1945,7 @@ Ui := [].{
 		label_placement : LabelPlacement ?? Hidden,
 		on_input : Handler(ctx),
 		placeholder : Signal(ctx, Str) ?? "",
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		border : FieldBorder ?? Bezel,
 		tint : Tint ?? Standard,
 		size : ControlSize ?? Regular,
@@ -2116,7 +1970,7 @@ Ui := [].{
 		label_placement : LabelPlacement ?? Hidden,
 		on_input : Handler(ctx),
 		placeholder : Signal(ctx, Str) ?? "",
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		border : FieldBorder ?? Bezel,
 		tint : Tint ?? Standard,
 		substitutions : Substitutions ?? Automatic,
@@ -2143,7 +1997,7 @@ Ui := [].{
 		suggestions : Signal(ctx, List(Str)),
 		on_input : Handler(ctx),
 		placeholder : Signal(ctx, Str) ?? "",
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		border : FieldBorder ?? Bezel,
 		tint : Tint ?? Standard,
 		substitutions : Substitutions ?? Automatic,
@@ -2170,7 +2024,7 @@ Ui := [].{
 		label_placement : LabelPlacement ?? Hidden,
 		focus_name : FocusName(ctx) ?? Unnamed,
 		on_input : Handler(ctx),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		design : Design ?? Inherited,
 		digits : Digits ?? Standard,
 		color : Color ?? Label,
@@ -2193,13 +2047,13 @@ Ui := [].{
 			labeled,
 			control_attrs(labeled, 1)
 				.append(edited_text(value, props.on_input))
-				|> add_set("design", design_word(props.design, props.digits), usual.design)
-				|> add_set("color", color_word(props.color), usual.color)
-				|> add_set("size", control_size_word(props.size), usual.size)
-				|> add_area(props.border, props.background, usual.text_background)
-				|> add_set("tint", tint_word(props.tint), usual.tint)
-				|> add_set("substitutions", substitutions_word(props.substitutions, props.design), usual.substitutions)
-				|> add_set_s("enabled", props.enabled.map(bool_word), usual.enabled),
+				|> add_set("design", Look.design_word(props.design, props.digits), Look.usual.design)
+				|> add_set("color", Look.color_word(props.color), Look.usual.color)
+				|> add_set("size", Look.control_size_word(props.size), Look.usual.size)
+				|> add_area(props.border, props.background, Look.usual.text_background)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+				|> add_set("substitutions", Look.substitutions_word(props.substitutions, props.design), Look.usual.substitutions)
+				|> add_set_s("enabled", props.enabled.map(Look.bool_word), Look.usual.enabled),
 		)
 	}
 
@@ -2208,7 +2062,7 @@ Ui := [].{
 		focus_name : FocusName(ctx) ?? Unnamed,
 		checked : Signal(ctx, Bool),
 		on_change : HandlerOf(ctx, Bool),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		title_display : TitleDisplay ?? Visible,
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
@@ -2220,16 +2074,16 @@ Ui := [].{
 	## Boolean when the user toggles it.
 	checkbox : Signal(ctx, Str), CheckboxProps(ctx) -> Elem(ctx)
 	checkbox = |title, props|
-		Engine.element(
+		Signals.element(
 			"ui-checkbox",
 			[
-				Engine.attr_s("title", title),
-				Engine.attr_s("checked", props.checked.map(bool_word)),
-				Engine.on_checked(props.on_change),
+				Signals.attr_s("title", title),
+				Signals.attr_s("checked", props.checked.map(Look.bool_word)),
+				Signals.on_checked(props.on_change),
 			]
 				|> add_control(props.enabled, props.size)
-				|> add_set("tint", tint_word(props.tint), usual.tint)
-				|> add_set("title-display", title_display_word(props.title_display), usual.title_display)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+				|> add_set("title-display", Look.title_display_word(props.title_display), Look.usual.title_display)
 				|> add_frame({ width: props.width, height: Auto, squeeze: props.squeeze })
 				|> add_focus(props.focus_name),
 			[],
@@ -2240,7 +2094,7 @@ Ui := [].{
 		checked : Signal(ctx, Bool),
 		label_placement : LabelPlacement ?? Hidden,
 		on_change : HandlerOf(ctx, Bool),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		size : ControlSize ?? Regular,
 	}
 
@@ -2251,25 +2105,24 @@ Ui := [].{
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 2)
-				.append(Engine.attr_s("checked", props.checked.map(bool_word)))
-				.append(Engine.on_checked(props.on_change))
+				.append(Signals.attr_s("checked", props.checked.map(Look.bool_word)))
+				.append(Signals.on_checked(props.on_change))
 				|> add_control(props.enabled, props.size),
 		)
 	}
 
 	## What an aggregate checkbox shows.
-	CheckState : UiWords.CheckState
+	CheckState : Look.CheckState
 
 	## Derive the aggregate state. An empty list is unchecked.
-	check_state : List(Bool) -> CheckState
-	check_state = UiWords.check_state
+	check_state = Look.check_state
 
 	## A checkbox for several items. `on_change` requests true from unchecked
 	## or mixed, and false from checked.
 	AggregateCheckboxProps(ctx) := {
 		state : Signal(ctx, CheckState),
 		on_change : HandlerOf(ctx, Bool),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
 	}
@@ -2277,15 +2130,15 @@ Ui := [].{
 	## A checkbox titled `title` that can show a dash.
 	aggregate_checkbox : Signal(ctx, Str), AggregateCheckboxProps(ctx) -> Elem(ctx)
 	aggregate_checkbox = |title, props|
-		Engine.element(
+		Signals.element(
 			"ui-checkbox",
 			[
-				Engine.attr_s("title", title),
-				Engine.attr_s("checked", props.state.map(UiWords.check_state_word)),
-				Engine.on_checked(props.on_change),
+				Signals.attr_s("title", title),
+				Signals.attr_s("checked", props.state.map(UiWords.check_state_word)),
+				Signals.on_checked(props.on_change),
 			]
 				|> add_control(props.enabled, props.size)
-				|> add_set("tint", tint_word(props.tint), usual.tint),
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint),
 			[],
 		)
 
@@ -2295,7 +2148,7 @@ Ui := [].{
 		title : Signal(ctx, Str),
 		expanded : Signal(ctx, Bool),
 		on_toggle : HandlerOf(ctx, Bool),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		spacing : U32 ?? 8,
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
@@ -2309,15 +2162,15 @@ Ui := [].{
 	## across the section.
 	disclosure : DisclosureProps(ctx), (() -> Elem(ctx)) -> Elem(ctx)
 	disclosure = |props, content| {
-		triangle = Engine.element(
+		triangle = Signals.element(
 			"ui-disclosure",
 			[
-				Engine.attr_s("label", props.title),
-				Engine.attr_s("checked", props.expanded.map(bool_word)),
-				Engine.on_checked(props.on_toggle),
+				Signals.attr_s("label", props.title),
+				Signals.attr_s("checked", props.expanded.map(Look.bool_word)),
+				Signals.on_checked(props.on_toggle),
 			]
 				|> add_control(props.enabled, props.size)
-				|> add_set("tint", tint_word(props.tint), usual.tint)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
 				|> add_focus(props.focus_name),
 			[],
 		)
@@ -2325,7 +2178,7 @@ Ui := [].{
 			{ width: props.width, spacing: props.spacing },
 			[
 				hstack({ spacing: props.spacing }, [triangle, control_title(props.title, props.enabled, props.size)]),
-				Engine.when(props.expanded, content, || empty()),
+				Signals.when(props.expanded, content, || empty()),
 			],
 		)
 	}
@@ -2333,7 +2186,7 @@ Ui := [].{
 	## The marks along a slider: none, some that only show where the thumb is, or
 	## some that it stops at. The number counts both ends, so `Ticks(11)` marks
 	## every ten from 0 to 100. Below two there are none.
-	SliderTicks : UiWords.SliderTicks
+	SliderTicks : Look.SliderTicks
 
 	## The input handler receives the new whole value while the user drags. With
 	## `StopAtTicks` it is always the value of a mark, rounded to a whole number. A drag
@@ -2351,7 +2204,7 @@ Ui := [].{
 		spoken : Signal(ctx, Str) ?? "",
 		ticks : SliderTicks ?? NoTicks,
 		on_input : HandlerOf(ctx, I64),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
 		width : Length ?? AtLeast(220),
@@ -2368,20 +2221,20 @@ Ui := [].{
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 4)
-				.append(Engine.attr_s("range", props.range.map(UiWords.range_word)))
-				.append(Engine.attr_s("value", value.map(|n| n.to_str())))
-				.append(Engine.on("input", props.on_input.from_payload_by(Engine.const({}), |_, word|
-					UiWords.parse_whole_number(word) ?? crash "Ui.slider: host sent invalid whole number ${Str.inspect(word)}")))
-				|> add_set_s("value-of", props.value_of, usual.value_of)
-				|> add_set_s("spoken", props.spoken, usual.spoken)
-				|> add_set("ticks", UiWords.slider_ticks_word(props.ticks), usual.ticks)
-				|> add_set("tint", tint_word(props.tint), usual.tint)
+				.append(Signals.attr_s("range", props.range.map(UiWords.range_word)))
+				.append(Signals.attr_s("value", value.map(|n| n.to_str())))
+				.append(Signals.on("input", props.on_input.from_payload_by(Signals.const({}), |_, word|
+					UiWords.parse_whole_number(word) ?? crash "SignalsUi.slider: host sent invalid whole number ${Str.inspect(word)}")))
+				|> add_set_s("value-of", props.value_of, Look.usual.value_of)
+				|> add_set_s("spoken", props.spoken, Look.usual.spoken)
+				|> add_set("ticks", UiWords.slider_ticks_word(props.ticks), Look.usual.ticks)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
 				|> add_control(props.enabled, props.size),
 		)
 	}
 
 	## What a stepper does at an end of its range.
-	StepperEnds : UiWords.StepperEnds
+	StepperEnds : Look.StepperEnds
 
 	## The change handler receives the new whole value. A step below one
 	## becomes one, and a maximum below the minimum becomes the minimum.
@@ -2390,9 +2243,9 @@ Ui := [].{
 		label_placement : LabelPlacement ?? Hidden,
 		range : Signal(ctx, { min : I64, max : I64 }),
 		on_change : HandlerOf(ctx, I64),
-		step : Signal(ctx, I64) ?? Engine.const(1),
+		step : Signal(ctx, I64) ?? Signals.const(1),
 		ends : StepperEnds ?? Stops,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		size : ControlSize ?? Regular,
 	}
 
@@ -2404,21 +2257,21 @@ Ui := [].{
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 4)
-				.append(Engine.attr_s("range", props.range.map(UiWords.range_word)))
-				.append(Engine.attr_s("value", value.map(|n| n.to_str())))
-				.append(Engine.on("change", props.on_change.from_payload_by(Engine.const({}), |_, word|
-					UiWords.parse_whole_number(word) ?? crash "Ui.stepper: host sent invalid whole number ${Str.inspect(word)}")))
-				|> add_set_s("step", props.step.map(|step| UiWords.positive_step(step).to_str()), usual.step)
-				|> add_set("ends", UiWords.stepper_ends_word(props.ends), usual.stepper_ends)
+				.append(Signals.attr_s("range", props.range.map(UiWords.range_word)))
+				.append(Signals.attr_s("value", value.map(|n| n.to_str())))
+				.append(Signals.on("change", props.on_change.from_payload_by(Signals.const({}), |_, word|
+					UiWords.parse_whole_number(word) ?? crash "SignalsUi.stepper: host sent invalid whole number ${Str.inspect(word)}")))
+				|> add_set_s("step", props.step.map(|step| UiWords.positive_step(step).to_str()), Look.usual.step)
+				|> add_set("ends", UiWords.stepper_ends_word(props.ends), Look.usual.stepper_ends)
 				|> add_control(props.enabled, props.size),
 		)
 	}
 
 	## Draw a continuous or discrete capacity bar, stars, or a relevancy bar.
-	LevelStyle : UiWords.LevelStyle
+	LevelStyle : Look.LevelStyle
 
 	## The first value drawn in the warning or critical colour.
-	LevelThreshold : UiWords.LevelThreshold
+	LevelThreshold : Look.LevelThreshold
 
 	## A level is read-only by default. Supply `Handled(h)` to edit it.
 	## The maximum becomes the minimum if it would be below it.
@@ -2427,10 +2280,10 @@ Ui := [].{
 		label_placement : LabelPlacement ?? Hidden,
 		range : Signal(ctx, { min : I64, max : I64 }),
 		style : LevelStyle ?? ContinuousCapacity,
-		warning : Signal(ctx, LevelThreshold) ?? Engine.const(NoThreshold),
-		critical : Signal(ctx, LevelThreshold) ?? Engine.const(NoThreshold),
+		warning : Signal(ctx, LevelThreshold) ?? Signals.const(NoThreshold),
+		critical : Signal(ctx, LevelThreshold) ?? Signals.const(NoThreshold),
 		on_change : [Ignored, Handled(HandlerOf(ctx, I64))] ?? Ignored,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
 		width : Length ?? Auto,
@@ -2441,12 +2294,12 @@ Ui := [].{
 	level_indicator = |value, props| {
 		labeled = { tag: "ui-level", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: Standard }), focus_name: Unnamed }
 		attrs = control_attrs(labeled, 3)
-			.append(Engine.attr_s("range", props.range.map(UiWords.range_word)))
-			.append(Engine.attr_s("value", value.map(|n| n.to_str())))
-			|> add_set("style", UiWords.level_style_word(props.style), usual.level_style)
-			|> add_set("tint", tint_word(props.tint), usual.tint)
-			|> add_set_s("warning", props.warning.map(UiWords.level_threshold_word), usual.limit)
-			|> add_set_s("critical", props.critical.map(UiWords.level_threshold_word), usual.limit)
+			.append(Signals.attr_s("range", props.range.map(UiWords.range_word)))
+			.append(Signals.attr_s("value", value.map(|n| n.to_str())))
+			|> add_set("style", UiWords.level_style_word(props.style), Look.usual.level_style)
+			|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+			|> add_set_s("warning", props.warning.map(UiWords.level_threshold_word), Look.usual.limit)
+			|> add_set_s("critical", props.critical.map(UiWords.level_threshold_word), Look.usual.limit)
 			|> add_control(props.enabled, props.size)
 		wrap_labeled(
 			labeled,
@@ -2454,16 +2307,16 @@ Ui := [].{
 				Ignored => attrs
 				Handled(change) =>
 					attrs
-						.append(Engine.attr("editable", "true"))
-						.append(Engine.on("change", change.from_payload_by(Engine.const({}), |_, word|
-							UiWords.parse_whole_number(word) ?? crash "Ui.level_indicator: host sent invalid whole number ${Str.inspect(word)}")))
+						.append(Signals.attr("editable", "true"))
+						.append(Signals.on("change", change.from_payload_by(Signals.const({}), |_, word|
+							UiWords.parse_whole_number(word) ?? crash "SignalsUi.level_indicator: host sent invalid whole number ${Str.inspect(word)}")))
 			},
 		)
 	}
 
 	## Standard opens the colour panel, Minimal opens a popover of swatches,
 	## and Expanded offers both.
-	ColorWellStyle : [Standard, Minimal, Expanded]
+	ColorWellStyle : Look.ColorWellStyle
 
 	## The change handler receives the chosen sRGB colour as `0xRRGGBB`.
 	ColorWellProps(ctx) := {
@@ -2471,7 +2324,7 @@ Ui := [].{
 		label_placement : LabelPlacement ?? Hidden,
 		on_change : HandlerOf(ctx, U32),
 		style : ColorWellStyle ?? Standard,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		size : ControlSize ?? Regular,
 	}
 
@@ -2487,28 +2340,28 @@ Ui := [].{
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 2)
-				.append(Engine.attr_s("value", value.map(UiWords.hex6)))
-				.append(Engine.on("change", props.on_change.from_payload_by(Engine.const({}), |_, word|
-					UiWords.parse_hex6(word) ?? crash "Ui.color_well: host sent invalid sRGB colour ${Str.inspect(word)}")))
-				|> add_set("style", style, usual.well_style)
+				.append(Signals.attr_s("value", value.map(UiWords.hex6)))
+				.append(Signals.on("change", props.on_change.from_payload_by(Signals.const({}), |_, word|
+					UiWords.parse_hex6(word) ?? crash "SignalsUi.color_well: host sent invalid sRGB colour ${Str.inspect(word)}")))
+				|> add_set("style", style, Look.usual.well_style)
 				|> add_control(props.enabled, props.size),
 		)
 	}
 
 	## An inclusive date bound, or the corresponding edge of the picker range.
-	DateLimit : [NoLimit, Limit(GregorianDate)]
+	DateLimit : Look.DateLimit
 
 	## A date field with an optional stepper, or a month calendar.
-	DatePickerStyle : [FieldAndStepper, Field, Calendar]
+	DatePickerStyle : Look.DatePickerStyle
 
 	DatePickerProps(ctx) := {
 		label : Signal(ctx, Str),
 		label_placement : LabelPlacement ?? Hidden,
 		on_change : HandlerOf(ctx, GregorianDate),
-		min : Signal(ctx, DateLimit) ?? Engine.const(NoLimit),
-		max : Signal(ctx, DateLimit) ?? Engine.const(NoLimit),
+		min : Signal(ctx, DateLimit) ?? Signals.const(NoLimit),
+		max : Signal(ctx, DateLimit) ?? Signals.const(NoLimit),
 		style : DatePickerStyle ?? FieldAndStepper,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		border : FieldBorder ?? Bezel,
 		size : ControlSize ?? Regular,
 	}
@@ -2527,12 +2380,12 @@ Ui := [].{
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 2)
-				.append(Engine.attr_s("value", value.map(GregorianDate.to_text)))
-				.append(Engine.on("change", props.on_change.from_payload_by(Engine.const({}), |_, word|
-					GregorianDate.parse(word) ?? crash "Ui.date_picker: host sent invalid date ${Str.inspect(word)}")))
-				|> add_set_s("min", props.min.map(date_limit_word), usual.limit)
-				|> add_set_s("max", props.max.map(date_limit_word), usual.limit)
-				|> add_set("style", style, usual.picker_style)
+				.append(Signals.attr_s("value", value.map(GregorianDate.to_text)))
+				.append(Signals.on("change", props.on_change.from_payload_by(Signals.const({}), |_, word|
+					GregorianDate.parse(word) ?? crash "SignalsUi.date_picker: host sent invalid date ${Str.inspect(word)}")))
+				|> add_set_s("min", props.min.map(Look.date_limit_word), Look.usual.limit)
+				|> add_set_s("max", props.max.map(Look.date_limit_word), Look.usual.limit)
+				|> add_set("style", style, Look.usual.picker_style)
 				|> add_field_border(props.border)
 				|> add_control(props.enabled, props.size),
 		)
@@ -2546,7 +2399,7 @@ Ui := [].{
 		on_change : HandlerOf(ctx, ClockTime),
 		precision : [Minutes, Seconds] ?? Minutes,
 		style : [FieldAndStepper, Field, Clock] ?? FieldAndStepper,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		border : FieldBorder ?? Bezel,
 		size : ControlSize ?? Regular,
 	}
@@ -2567,11 +2420,11 @@ Ui := [].{
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 2)
-				.append(Engine.attr_s("value", value.map(ClockTime.to_text)))
-				.append(Engine.on("change", props.on_change.from_payload_by(Engine.const({}), |_, word|
-					ClockTime.parse(word) ?? crash "Ui.time_picker: host sent invalid time ${Str.inspect(word)}")))
-				|> add_set("style", style, usual.picker_style)
-				|> add_set("precision", precision, usual.precision)
+				.append(Signals.attr_s("value", value.map(ClockTime.to_text)))
+				.append(Signals.on("change", props.on_change.from_payload_by(Signals.const({}), |_, word|
+					ClockTime.parse(word) ?? crash "SignalsUi.time_picker: host sent invalid time ${Str.inspect(word)}")))
+				|> add_set("style", style, Look.usual.picker_style)
+				|> add_set("precision", precision, Look.usual.precision)
 				|> add_field_border(props.border)
 				|> add_control(props.enabled, props.size),
 		)
@@ -2580,11 +2433,10 @@ Ui := [].{
 	## A dropdown item, segment, tab or radio button stores `key` and shows `label`. Labels
 	## can repeat. Keys must differ, because a pick sends one: of two choices with
 	## the same key the first is shown as selected, and the app says so on stderr.
-	Choice : UiWords.Choice
+	Choice : Look.Choice
 
-	## Use each title as its own key, as in `Ui.choices(["Low", "High"])`.
-	choices : List(Str) -> List(Choice)
-	choices = |titles| titles.map(|label| { key: label, label })
+	## Use each title as its own key, as in `SignalsUi.choices(["Low", "High"])`.
+	choices = Look.choices
 
 	## The handler receives the key of the choice that the user saw, which can
 	## have left `choices` since. A selected key outside `choices` shows no
@@ -2595,7 +2447,7 @@ Ui := [].{
 		focus_name : FocusName(ctx) ?? Unnamed,
 		choices : Signal(ctx, List(Choice)),
 		on_change : Handler(ctx),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		bezel : Bezel ?? Push,
 		tint : Tint ?? Standard,
 		size : ControlSize ?? Regular,
@@ -2612,8 +2464,8 @@ Ui := [].{
 		wrap_labeled(
 			labeled,
 			choice_attrs(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled, size: props.size })
-				|> add_set("bezel", bezel_word(props.bezel), usual.button_bezel)
-				|> add_set("tint", tint_word(props.tint), usual.tint),
+				|> add_set("bezel", Look.bezel_word(props.bezel), Look.usual.button_bezel)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint),
 		)
 	}
 
@@ -2624,7 +2476,7 @@ Ui := [].{
 		focus_name : FocusName(ctx) ?? Unnamed,
 		choices : Signal(ctx, List(Choice)),
 		on_change : Handler(ctx),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
 		width : Length ?? Auto,
@@ -2636,7 +2488,7 @@ Ui := [].{
 	segmented : Signal(ctx, Str), SegmentedProps(ctx) -> Elem(ctx)
 	segmented = |selected, props| {
 		labeled = { tag: "ui-segmented", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }), focus_name: props.focus_name }
-		wrap_labeled(labeled, choice_attrs(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled, size: props.size }) |> add_set("tint", tint_word(props.tint), usual.tint))
+		wrap_labeled(labeled, choice_attrs(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled, size: props.size }) |> add_set("tint", Look.tint_word(props.tint), Look.usual.tint))
 	}
 
 	## Radio buttons share the group's enabled state. The handler receives the chosen key.
@@ -2646,7 +2498,7 @@ Ui := [].{
 		choices : Signal(ctx, List(Choice)),
 		on_change : Handler(ctx),
 		direction : [Vertical, Horizontal] ?? Vertical,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
 	}
@@ -2661,11 +2513,11 @@ Ui := [].{
 		}
 		labeled = { tag: "ui-radio-group", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: Auto, height: Auto, squeeze: Standard }), focus_name: Unnamed }
 		attrs = choice_attrs(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled, size: props.size })
-		wrap_labeled(labeled, attrs |> add_set("direction", direction, usual.direction) |> add_set("tint", tint_word(props.tint), usual.tint))
+		wrap_labeled(labeled, attrs |> add_set("direction", direction, Look.usual.direction) |> add_set("tint", Look.tint_word(props.tint), Look.usual.tint))
 	}
 
 	## A segmented control above `page(key)`. The tabs stay as they are, and each
-	## possible selected key must be one of them, because `Engine.switch` uses them
+	## possible selected key must be one of them, because `Signals.switch` uses them
 	## as cases. For choices that change, put `segmented` above your own content.
 	TabsProps(ctx) := {
 		label : Signal(ctx, Str),
@@ -2683,49 +2535,39 @@ Ui := [].{
 	## VoiceOver names the control from `props.label`.
 	tabs : Signal(ctx, Str), TabsProps(ctx) -> Elem(ctx)
 	tabs = |selected, props| {
-		labeled = { tag: "ui-segmented", label: props.label, size: props.size, placement: Hidden, enabled: Engine.const(Bool.True), frame: Framed({ width: Auto, height: Auto, squeeze: Standard }), focus_name: props.focus_name }
-		look = { choices: Engine.const(props.choices), on_change: props.on_change, enabled: Engine.const(Bool.True), size: props.size }
+		labeled = { tag: "ui-segmented", label: props.label, size: props.size, placement: Hidden, enabled: Signals.const(Bool.True), frame: Framed({ width: Auto, height: Auto, squeeze: Standard }), focus_name: props.focus_name }
+		look = { choices: Signals.const(props.choices), on_change: props.on_change, enabled: Signals.const(Bool.True), size: props.size }
 		# The host tells a look at another tab from a changed value by this.
-		bar = wrap_labeled(labeled, choice_attrs(labeled, selected, look).append(Engine.attr("tabs", "true")) |> add_set("tint", tint_word(props.tint), usual.tint))
+		bar = wrap_labeled(labeled, choice_attrs(labeled, selected, look).append(Signals.attr("tabs", "true")) |> add_set("tint", Look.tint_word(props.tint), Look.usual.tint))
 		vstack(
 			{ spacing: props.spacing, align: Fill },
 			[
 				hstack({ width: Fill }, [spacer(), bar, spacer()]),
-				Engine.switch(selected, props.choices.map(|item| item.key), props.page),
+				Signals.switch(selected, props.choices.map(|item| item.key), props.page),
 			],
 		)
 	}
 
 	## Describe what an image tells the reader. Leave it out of the
 	## accessibility tree if nearby text already says the same thing.
-	Description : [Decorative, Described(Str)]
+	Description : Look.Description
 
 	## How an SF Symbol is drawn: its colour or colours, and its size and weight
 	## as the text style it sits beside, at a scale. `weight` replaces the
 	## style's own.
-	ImageProps := {
-		description : Description ?? Decorative,
-		color : Color ?? Label,
-		rendering : SymbolRendering ?? Monochrome,
-		style : TextStyle ?? Body,
-		weight : Weight ?? Standard,
-		scale : SymbolScale ?? Medium,
-		width : Length ?? Auto,
-		height : Length ?? Auto,
-		squeeze : Squeeze ?? Standard,
-	}
+	ImageProps : Look.ImageProps
 
-	## An SF Symbol by name: `Ui.image("star.fill", { color: Yellow })`, or
-	## `Ui.image("person.2.fill", { color: Accent, rendering: Hierarchical })`.
+	## An SF Symbol by name: `SignalsUi.image("star.fill", { color: Yellow })`, or
+	## `SignalsUi.image("person.2.fill", { color: Accent, rendering: Hierarchical })`.
 	image : Str, ImageProps -> Elem(ctx)
 	image = |symbol, props|
-		Engine.element(
+		Signals.element(
 			"ui-image",
-			[Engine.attr("symbol", symbol)]
-				|> add_set("label", image_description_word(props.description), usual.description)
-				|> add_set("color", symbol_color_word(props.color, props.rendering), usual.color)
-				|> add_set("text-style", text_style_word(props.style), usual.text_style)
-				|> add_set("scale", symbol_scale_word(props.scale, props.weight), usual.symbol_scale)
+			[Signals.attr("symbol", symbol)]
+				|> add_set("label", Look.image_description_word(props.description), Look.usual.description)
+				|> add_set("color", Look.symbol_color_word(props.color, props.rendering), Look.usual.color)
+				|> add_set("text-style", Look.text_style_word(props.style), Look.usual.text_style)
+				|> add_set("scale", Look.symbol_scale_word(props.scale, props.weight), Look.usual.symbol_scale)
 				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
 			[],
 		)
@@ -2736,38 +2578,32 @@ Ui := [].{
 	image_s = |symbol, props|
 		match EngineHost.constant_value(props) {
 			Ok(fixed) => image(symbol, fixed)
-			Err(Varies) => Engine.element("ui-image", [Engine.attr("symbol", symbol), EngineHost.attrs_s(props, image_names, image_values)], [])
+			Err(Varies) => Signals.element("ui-image", [Signals.attr("symbol", symbol), EngineHost.attrs_s(props, image_names, Look.image_values)], [])
 		}
 
 	## How an image fits a frame of another shape: `Fit` shows all of it,
 	## `Fill` covers the frame and crops what overflows, `Stretch` distorts
 	## it to the frame, and `Original` draws it at its own size, centred and
 	## clipped.
-	ImageScaling : [Fit, Fill, Stretch, Original]
+	ImageScaling : Look.ImageScaling
 
 	## How an image from the app's assets is drawn. Its natural size is the
 	## image's own, in points; bound one side and the other follows the
 	## image's aspect ratio, bound both and `scaling` fits it. Choose
 	## `Described(text)` for an informative image or `Decorative` to skip it.
-	AssetImageProps := {
-		description : Description,
-		scaling : ImageScaling ?? Fit,
-		width : Length ?? Auto,
-		height : Length ?? Auto,
-		squeeze : Squeeze ?? Standard,
-	}
+	AssetImageProps : Look.AssetImageProps
 
 	## An image from the app's `assets/` directory, by its path there:
-	## `Ui.asset_image("logo.png", { width: Fixed(64), description: Described("Logo") })`.
+	## `SignalsUi.asset_image("logo.png", { width: Fixed(64), description: Described("Logo") })`.
 	## PNG, JPEG, PDF or any other file AppKit reads as an image. A name that
 	## is not in `assets/` stops the app with an error naming it.
 	asset_image : Signal(ctx, Str), AssetImageProps -> Elem(ctx)
 	asset_image = |name, props|
-		Engine.element(
+		Signals.element(
 			"ui-asset-image",
-			[Engine.attr_s("asset", name)]
-				|> add_set("label", image_description_word(props.description), usual.description)
-				|> add_set("scaling", image_scaling_word(props.scaling), usual.scaling)
+			[Signals.attr_s("asset", name)]
+				|> add_set("label", Look.image_description_word(props.description), Look.usual.description)
+				|> add_set("scaling", Look.image_scaling_word(props.scaling), Look.usual.scaling)
 				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
 			[],
 		)
@@ -2778,13 +2614,13 @@ Ui := [].{
 	asset_image_s = |name, props|
 		match EngineHost.constant_value(props) {
 			Ok(fixed) => asset_image(name, fixed)
-			Err(Varies) => Engine.element("ui-asset-image", [Engine.attr_s("asset", name), EngineHost.attrs_s(props, asset_image_names, asset_image_values)], [])
+			Err(Varies) => Signals.element("ui-asset-image", [Signals.attr_s("asset", name), EngineHost.attrs_s(props, asset_image_names, Look.asset_image_values)], [])
 		}
 
 	## Why a file is not shown. `NotAPicture`: macOS reads no picture in it. PDF and SVG
 	## files are none here. `TooLarge`: it has more than 256 MiB or 268 million pixels.
 	## `Unreadable`: it changed or went since the app got it, or its volume did.
-	PictureFailure : [NotAPicture, TooLarge, Unreadable]
+	PictureFailure : Look.PictureFailure
 
 	## How the picture in a file is drawn, as for `AssetImageProps`. `on_fail` hears why
 	## a file is not shown.
@@ -2799,17 +2635,17 @@ Ui := [].{
 
 	## The picture in a file that the person chose, dropped or pasted, or that a job
 	## made, such as PNG, JPEG or HEIC. A photo is shown upright, and a moving GIF by its first frame:
-	## `Ui.file_image(photo.signal(), { width: Fixed(96), height: Fixed(96), scaling: Fill, description: name.map(|text| Described("Photo of ${text}")) })`.
+	## `SignalsUi.file_image(photo.signal(), { width: Fixed(96), height: Fixed(96), scaling: Fill, description: name.map(|text| Described("Photo of ${text}")) })`.
 	##
 	## The host reads the file away from the main thread and makes the picture about as large as
 	## it is shown. Until then its place is empty, and a file that is not shown gets a grey
 	## symbol. With one side `Auto` the size of the view follows the picture once that is
 	## read, so set both sides where nothing may move, as in a list.
-	file_image : Signal(ctx, [NoFile, Show(Engine.File)]), FileImageProps(ctx) -> Elem(ctx)
+	file_image : Signal(ctx, [NoFile, Show(Files.File)]), FileImageProps(ctx) -> Elem(ctx)
 	file_image = |file, props| match EngineHost.constant_value(file) {
 		# The host can ask for the file as long as the view is there. A state holds one that
 		# never changes, and a signal that varies is read from what holds its file.
-		Ok(shown) => Engine.state(
+		Ok(shown) => Signals.state(
 			shown,
 			|held| file_picture(
 				held.signal(),
@@ -2827,15 +2663,15 @@ Ui := [].{
 
 	## A task at rest, working toward an unknown total, or counting completed units.
 	## A zero total draws as 0/1 and completed units stop at the total.
-	Progress : UiWords.Progress
+	Progress : Look.Progress
 
 	## Short text displayed beside the app's Dock icon, or no badge.
-	DockBadge : UiWords.DockBadge
+	DockBadge : Look.DockBadge
 
 	## What the Dock icon shows beside the app icon itself.
 	DockTileProps(ctx) := {
-		badge : Signal(ctx, DockBadge) ?? Engine.const(NoBadge),
-		progress : Signal(ctx, Progress) ?? Engine.const(Idle),
+		badge : Signal(ctx, DockBadge) ?? Signals.const(NoBadge),
+		progress : Signal(ctx, Progress) ?? Signals.const(Idle),
 	}
 
 	## Show a badge and progress on the app's Dock icon. Mount at most one
@@ -2843,10 +2679,10 @@ Ui := [].{
 	## the row that a `table_list` template must return for each record.
 	dock_tile : DockTileProps(ctx) -> Elem(ctx)
 	dock_tile = |props|
-		Engine.element(
+		Signals.element(
 			"ui-dock-tile",
 			[
-				Engine.attr_s(
+				Signals.attr_s(
 					"badge",
 					props.badge.map(
 						|badge| match UiWords.dock_badge_word(badge) {
@@ -2855,7 +2691,7 @@ Ui := [].{
 						},
 					),
 				),
-				Engine.attr_s("progress", props.progress.map(UiWords.dock_progress_word)),
+				Signals.attr_s("progress", props.progress.map(UiWords.dock_progress_word)),
 			],
 			[],
 		)
@@ -2874,13 +2710,13 @@ Ui := [].{
 	## accent colour in the bar.
 	progress_bar : Signal(ctx, Progress), ProgressBarProps(ctx) -> Elem(ctx)
 	progress_bar = |progress, props| {
-		labeled = { tag: "ui-progress", label: props.label, size: props.size, placement: props.label_placement, enabled: Engine.const(Bool.True), frame: Framed({ width: props.width, height: Auto, squeeze: Standard }), focus_name: Unnamed }
+		labeled = { tag: "ui-progress", label: props.label, size: props.size, placement: props.label_placement, enabled: Signals.const(Bool.True), frame: Framed({ width: props.width, height: Auto, squeeze: Standard }), focus_name: Unnamed }
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 1)
-				.append(Engine.attr_s("progress", progress.map(UiWords.progress_word)))
-				|> add_set("size", control_size_word(props.size), usual.size)
-				|> add_set("tint", tint_word(props.tint), usual.tint),
+				.append(Signals.attr_s("progress", progress.map(UiWords.progress_word)))
+				|> add_set("size", Look.control_size_word(props.size), Look.usual.size)
+				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint),
 		)
 	}
 
@@ -2895,17 +2731,17 @@ Ui := [].{
 	## `Determinate`. An `Idle` spinner keeps its space without drawing.
 	progress_spinner : Signal(ctx, Progress), ProgressSpinnerProps(ctx) -> Elem(ctx)
 	progress_spinner = |progress, props| {
-		labeled = { tag: "ui-spinner", label: props.label, size: props.size, placement: props.label_placement, enabled: Engine.const(Bool.True), frame: NaturalFrame, focus_name: Unnamed }
+		labeled = { tag: "ui-spinner", label: props.label, size: props.size, placement: props.label_placement, enabled: Signals.const(Bool.True), frame: NaturalFrame, focus_name: Unnamed }
 		wrap_labeled(
 			labeled,
 			control_attrs(labeled, 1)
-				.append(Engine.attr_s("progress", progress.map(UiWords.progress_word)))
-				|> add_set("size", control_size_word(props.size), usual.size),
+				.append(Signals.attr_s("progress", progress.map(UiWords.progress_word)))
+				|> add_set("size", Look.control_size_word(props.size), Look.usual.size),
 		)
 	}
 
-	## The shortcut's handler receives the key and its modifiers as `Engine.Key`.
-	ShortcutProps(ctx) := { on_key : HandlerOf(ctx, Engine.Key) }
+	## The shortcut's handler receives the key and its modifiers as `Signals.Key`.
+	ShortcutProps(ctx) := { on_key : HandlerOf(ctx, Signals.Key) }
 
 	## A window-wide shortcut after the focused element's keymaps and menu bar.
 	## Command chords run wherever focus is. Control chords without Command
@@ -2915,13 +2751,13 @@ Ui := [].{
 	## Explicit chords wait while an input method is composing.
 	## A shortcut that hears the key prevents its default action. Compare
 	## the payload's `heard` with a chord to tell several apart.
-	## `Ui.shortcut([Ui.command_key("n")], { on_key: Engine.handle(|_key| ...) })`.
-	shortcut : List(Engine.Chord), ShortcutProps(ctx) -> Elem(ctx)
-		where [ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
+	## `SignalsUi.shortcut([SignalsUi.command_key("n")], { on_key: Signals.handle(|_key| ...) })`.
+	shortcut : List(Signals.Chord), ShortcutProps(ctx) -> Elem(ctx)
+		where [ctx.outside_rows : () -> Signals.OutsideRows(ctx)]
 	shortcut = |chords, props| window_command(Shortcut(chords, props))
 
 	## A command of the standard Edit menu that an app can answer.
-	EditCommand : [Undo, Redo, Cut, Copy, Delete]
+	EditCommand : Look.EditCommand
 
 	## The title of an Edit menu item: the standard one, or one that says what
 	## the command does now, such as `"Undo Remove Task"`.
@@ -2931,7 +2767,7 @@ Ui := [].{
 	## `enabled` is false.
 	EditCommandProps(ctx) := {
 		on_run : Handler(ctx),
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		title : EditTitle(ctx) ?? StandardTitle,
 	}
 
@@ -2944,9 +2780,9 @@ Ui := [].{
 	## focus, or nothing has. A `shortcut` that hears that key runs instead.
 	## `Cut`, `Copy` and `Delete` inside a pane of `panes`, a side of a `split`
 	## or a popover are only for the focus there.
-	## `Ui.edit_command(Undo, { on_run: undo, enabled: can_undo, title: Titled(undo_title) })`.
+	## `SignalsUi.edit_command(Undo, { on_run: undo, enabled: can_undo, title: Titled(undo_title) })`.
 	edit_command : EditCommand, EditCommandProps(ctx) -> Elem(ctx)
-		where [ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
+		where [ctx.outside_rows : () -> Signals.OutsideRows(ctx)]
 	edit_command = |command, props| window_command(Edit(command, props))
 
 	## What an app does with files that the user pastes.
@@ -2954,7 +2790,7 @@ Ui := [].{
 	## the app also gets pictures, such as a screenshot or one copied in a browser. Without
 	## it a picture alone leaves Paste dimmed.
 	PasteFilesProps(ctx) := {
-		on_files : Engine.FilesHandler(ctx),
+		on_files : Signals.FilesHandler(ctx),
 		folders : [Refuse, Take] ?? Refuse,
 		pictures : [Skip, Take] ?? Skip,
 	}
@@ -2971,9 +2807,9 @@ Ui := [].{
 	## the window counts, and one inside a pane of `panes`, a side of a `split` or a
 	## popover is only for the focus there. A paste never moves or deletes a file. Requires `Grants.files`: without it
 	## the app stops when it shows this.
-	## `Ui.paste_files({ on_files: Engine.handle(received) })`.
+	## `SignalsUi.paste_files({ on_files: Signals.handle(received) })`.
 	paste_files : PasteFilesProps(ctx) -> Elem(ctx)
-		where [ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
+		where [ctx.outside_rows : () -> Signals.OutsideRows(ctx)]
 	paste_files = |props| window_command(PasteFiles(props))
 
 	## What an app does with a text that the user pastes. `TooLarge`: it is over 1 MiB
@@ -2987,34 +2823,34 @@ Ui := [].{
 	## it to a worker job that also stores the result. The newest one mounted in the window counts, and one inside a
 	## pane of `panes`, a side of a `split` or a popover is only for the focus there.
 	## It needs no grant, because the user gives the text.
-	## `Ui.paste_text({ on_text: Engine.handle(pasted) })`.
+	## `SignalsUi.paste_text({ on_text: Signals.handle(pasted) })`.
 	paste_text : PasteTextProps(ctx) -> Elem(ctx)
-		where [ctx.outside_rows : () -> Engine.OutsideRows(ctx)]
+		where [ctx.outside_rows : () -> Signals.OutsideRows(ctx)]
 	paste_text = |props| window_command(PasteText(props))
 
 	## The chord of Command and `key` (a lower-case letter, or a key name
 	## such as `"Enter"`).
-	command_key : Str -> Engine.Chord
-	command_key = |key| Engine.Chord.plain(key).primary()
+	command_key : Str -> Upstream.Chord
+	command_key = |key| Look.command_key(key).to_signals()
 
 	## The chord of `key` with no modifiers, such as `"Escape"`.
-	plain_key : Str -> Engine.Chord
-	plain_key = |key| Engine.Chord.plain(key)
+	plain_key : Str -> Upstream.Chord
+	plain_key = |key| Look.plain_key(key).to_signals()
 
 	## The chord of Control and `key`.
-	control : Str -> Engine.Chord
-	control = |key| Engine.Chord.plain(key).with_ctrl()
+	control : Str -> Upstream.Chord
+	control = |key| Look.control(key).to_signals()
 
 	## Add Shift to a chord.
-	with_shift : Engine.Chord -> Engine.Chord
+	with_shift : Upstream.Chord -> Upstream.Chord
 	with_shift = |chord| chord.with_shift()
 
 	## Add Option (Alt) to a chord.
-	with_alt : Engine.Chord -> Engine.Chord
+	with_alt : Upstream.Chord -> Upstream.Chord
 	with_alt = |chord| chord.with_alt()
 
 	## A command can have a native menu key equivalent.
-	KeyEquivalent : [NoKey, Key(Engine.Chord)]
+	KeyEquivalent : [NoKey, Key(Upstream.Chord)]
 
 	## A reusable command title, handler, icon and enabled signal.
 	## The key equivalent only takes effect in the menu bar.
@@ -3023,14 +2859,14 @@ Ui := [].{
 		on_run : Handler(ctx),
 		key : KeyEquivalent ?? NoKey,
 		icon : Icon ?? NoIcon,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 	}
 
 	## A menu item that runs the command when selected.
 	menu_action : Command(ctx) -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, st)]
+		where [ctx.store : () -> Signals.Reach(ctx, st)]
 	menu_action = |command|
-		Engine.element(
+		Signals.element(
 			"ui-menu-item",
 			add_menu_key(command_attrs(command, 1), command.key),
 			[],
@@ -3041,22 +2877,22 @@ Ui := [].{
 		checked : Signal(ctx, Bool),
 		on_toggle : HandlerOf(ctx, Bool),
 		key : KeyEquivalent ?? NoKey,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 	}
 
 	## A checkable menu item. The checkmark follows the checked signal.
 	menu_toggle : Signal(ctx, Str), MenuToggleProps(ctx) -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, st)]
+		where [ctx.store : () -> Signals.Reach(ctx, st)]
 	menu_toggle = |title, props|
-		Engine.element(
+		Signals.element(
 			"ui-menu-item",
 			add_menu_key(
 				[
-					Engine.attr_s("title", title),
-					Engine.attr_s("checked", props.checked.map(bool_word)),
-					Engine.on("change", props.on_toggle.from_payload_by(Engine.const({}), |_, word| word == "true")),
+					Signals.attr_s("title", title),
+					Signals.attr_s("checked", props.checked.map(Look.bool_word)),
+					Signals.on("change", props.on_toggle.from_payload_by(Signals.const({}), |_, word| word == "true")),
 				]
-					|> add_set_s("enabled", props.enabled.map(bool_word), usual.enabled),
+					|> add_set_s("enabled", props.enabled.map(Look.bool_word), Look.usual.enabled),
 				props.key,
 			),
 			[],
@@ -3064,11 +2900,11 @@ Ui := [].{
 
 	## A custom menu in the menu bar, or a submenu within another menu.
 	menu : Signal(ctx, Str), List(Elem(ctx)) -> Elem(ctx)
-	menu = |title, items| Engine.element("ui-menu", [Engine.attr_s("title", title)], items)
+	menu = |title, items| Signals.element("ui-menu", [Signals.attr_s("title", title)], items)
 
 	## A separator between groups of items.
 	menu_separator : () -> Elem(ctx)
-	menu_separator = || Engine.element("ui-menu-separator", [], [])
+	menu_separator = || Signals.element("ui-menu-separator", [], [])
 
 	## Items added at the fixed positions in the standard menus.
 	MenuBarProps(ctx) := {
@@ -3084,7 +2920,7 @@ Ui := [].{
 	## View and Window. The most recently mounted bar is active.
 	menu_bar : MenuBarProps(ctx), List(Elem(ctx)) -> Elem(ctx)
 	menu_bar = |props, menus|
-		Engine.element(
+		Signals.element(
 			"ui-menu-bar",
 			[],
 			[
@@ -3104,13 +2940,13 @@ Ui := [].{
 	## the menu is there. The host omits item key equivalents from this menu.
 	context_menu : List(Elem(ctx)), Elem(ctx) -> Elem(ctx)
 	context_menu = |items, content|
-		Engine.element("ui-context-menu", [], [content, Engine.element("ui-menu", [], items)])
+		Signals.element("ui-context-menu", [], [content, Signals.element("ui-menu", [], items)])
 
 	## A pull-down menu button's items and appearance.
 	MenuButtonProps(ctx) := {
 		items : List(Elem(ctx)),
 		focus_name : FocusName(ctx) ?? Unnamed,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 		bezel : Bezel ?? Push,
 		tint : Tint ?? Standard,
 		icon : Icon ?? NoIcon,
@@ -3125,28 +2961,28 @@ Ui := [].{
 	## omits item key equivalents from this menu.
 	menu_button : Signal(ctx, Str), MenuButtonProps(ctx) -> Elem(ctx)
 	menu_button = |title, props|
-		Engine.element(
+		Signals.element(
 			"ui-menu-button",
-			button_attrs("normal", Engine.attr_s("title", title), { enabled: props.enabled, bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: Auto, squeeze: props.squeeze, focus_name: props.focus_name }),
-			[Engine.element("ui-menu", [], props.items)],
+			button_attrs("normal", Signals.attr_s("title", title), { enabled: props.enabled, bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: Auto, squeeze: props.squeeze, focus_name: props.focus_name }),
+			[Signals.element("ui-menu", [], props.items)],
 		)
 
 	## What a status item draws: an SF Symbol by name, or an image from
 	## `assets/`. Both are drawn in the one colour of the menu bar, and of an
 	## image only its transparency counts.
-	StatusIcon : [Symbol(Str), Asset(Str)]
+	StatusIcon : Look.StatusIcon
 
 	## The icon, and a title beside it, which starts out empty. Two items
 	## of an app need different keys. macOS remembers under its key where the
 	## person dragged an item to.
 	StatusItemProps(ctx) := {
 		icon : Signal(ctx, StatusIcon),
-		title : Signal(ctx, Str) ?? Engine.const(""),
+		title : Signal(ctx, Str) ?? Signals.const(""),
 		key : Str ?? "main",
 	}
 
 	## Whether a click on the item opens a menu or runs a handler.
-	StatusItemContent(ctx) : [Menu(List(Elem(ctx))), Press(HandlerOf(ctx, Engine.Click))]
+	StatusItemContent(ctx) : [Menu(List(Elem(ctx))), Press(HandlerOf(ctx, Signals.Click))]
 
 	## An item on the right of the menu bar, for as long as the element is
 	## mounted. The first argument names it to VoiceOver and shows when the
@@ -3163,70 +2999,67 @@ Ui := [].{
 				Asset(path) => "asset:${path}"
 			},
 		)
-		attrs = |opens| [Engine.attr("key", props.key), Engine.attr("opens", opens), Engine.attr_s("label", name), Engine.attr_s("icon", icon), Engine.attr_s("title", props.title)]
+		attrs = |opens| [Signals.attr("key", props.key), Signals.attr("opens", opens), Signals.attr_s("label", name), Signals.attr_s("icon", icon), Signals.attr_s("title", props.title)]
 		match content {
-			Menu(items) => Engine.element("ui-status-item", attrs("menu"), [Engine.element("ui-menu", [], items)])
-			Press(handler) => Engine.element("ui-status-item", attrs("press").append(Engine.on_click(handler)), [])
+			Menu(items) => Signals.element("ui-status-item", attrs("menu"), [Signals.element("ui-menu", [], items)])
+			Press(handler) => Signals.element("ui-status-item", attrs("press").append(Signals.on_click(handler)), [])
 		}
 	}
 
 	## How the toolbar sits against the title.
-	ToolbarStyle : UiWords.ToolbarStyle
+	ToolbarStyle : Look.ToolbarStyle
 
 	## The wire word for a toolbar's style.
-	encode_toolbar_style = UiWords.encode_toolbar_style
+	encode_toolbar_style = Look.encode_toolbar_style
 
 	## Parse the style or return the unrecognized word.
-	decode_toolbar_style = UiWords.decode_toolbar_style
+	decode_toolbar_style = Look.decode_toolbar_style
 
 	## How toolbar items show their icons and labels.
-	ToolbarDisplay : UiWords.ToolbarDisplay
+	ToolbarDisplay : Look.ToolbarDisplay
 
 	## The wire word for a toolbar's display.
-	encode_toolbar_display = UiWords.encode_toolbar_display
+	encode_toolbar_display = Look.encode_toolbar_display
 
 	## Parse the display or return the unrecognized word.
-	decode_toolbar_display = UiWords.decode_toolbar_display
+	decode_toolbar_display = Look.decode_toolbar_display
 
 	## The window toolbar's placement and item display.
-	ToolbarProps := {
-		style : ToolbarStyle ?? Automatic,
-		display : ToolbarDisplay ?? Standard,
-	}
+	ToolbarProps : Look.ToolbarProps
 
 	## Declare one viewless toolbar in the window, with items in display order.
 	toolbar : ToolbarProps, List(Elem(ctx)) -> Elem(ctx)
-	toolbar = |props, items| Engine.element(
+	toolbar = |props, items| Signals.element(
 		"ui-toolbar",
-		add_set([], "style", UiWords.encode_toolbar_style(props.style), usual.toolbar_style)
-			|> add_set("display", UiWords.encode_toolbar_display(props.display), usual.toolbar_display),
+		add_set([], "style", UiWords.encode_toolbar_style(props.style), Look.usual.toolbar_style)
+			|> add_set("display", UiWords.encode_toolbar_display(props.display), Look.usual.toolbar_display),
 		items,
 	)
 
 	## A stable, nonempty key unique among buttons and menus in this toolbar.
-	ToolbarButtonProps := { key : Str }
+	ToolbarButtonProps : Look.ToolbarButtonProps
 
 	## Run a command from the toolbar. Its shortcut belongs to the menu bar.
 	toolbar_button : Command(ctx), ToolbarButtonProps -> Elem(ctx)
-		where [ctx.store : () -> Engine.Reach(ctx, st)]
+		where [ctx.store : () -> Signals.Reach(ctx, st)]
 	toolbar_button = |command, props|
-		Engine.element("ui-toolbar-item", command_attrs(command, 1).append(Engine.attr("key", props.key)), [])
+		Signals.element("ui-toolbar-item", command_attrs(command, 1).append(Signals.attr("key", props.key)), [])
 
 	## A pull-down menu with a stable key, menu items and an optional symbol.
 	ToolbarMenuProps(ctx) := {
 		key : Str,
 		items : List(Elem(ctx)),
 		icon : Icon ?? NoIcon,
-		enabled : Signal(ctx, Bool) ?? Engine.const(Bool.True),
+		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 	}
 
 	## Pull down a menu of actions, toggles, separators and submenus.
 	toolbar_menu : Signal(ctx, Str), ToolbarMenuProps(ctx) -> Elem(ctx)
-	toolbar_menu = |title, props| Engine.element(
+	toolbar_menu = |title, props| Signals.element(
 		"ui-toolbar-menu",
-		[Engine.attr("key", props.key), Engine.attr_s("title", title)]
-			|> add_set("icon", icon_word(props.icon), usual.icon)
-			|> add_set_s("enabled", props.enabled.map(bool_word), usual.enabled),
+		[Signals.attr("key", props.key), Signals.attr_s("title", title)]
+			|> add_set("icon", Look.icon_word(props.icon), Look.usual.icon)
+			|> add_set_s("enabled", props.enabled.map(Look.bool_word), Look.usual.enabled),
 		[menu(title, props.items)],
 	)
 
@@ -3245,49 +3078,49 @@ Ui := [].{
 	## Edit > Find… with Command-F, which shows a hidden toolbar and goes to the
 	## field. AppKit chooses its width, and shows a button in a narrow window.
 	toolbar_search : Signal(ctx, Str), ToolbarSearchProps(ctx) -> Elem(ctx)
-	toolbar_search = |value, props| Engine.element(
+	toolbar_search = |value, props| Signals.element(
 		"ui-toolbar-search",
-		[Engine.attr_s("label", props.label), edited_text(value, props.on_input)]
+		[Signals.attr_s("label", props.label), edited_text(value, props.on_input)]
 			.concat(
 				match props.on_submit {
 					Ignored => []
-					Handled(handler) => [Engine.on("submit", handler)]
+					Handled(handler) => [Signals.on("submit", handler)]
 				},
 			)
-			|> add_set_s("placeholder", props.placeholder, usual.placeholder),
+			|> add_set_s("placeholder", props.placeholder, Look.usual.placeholder),
 		[],
 	)
 
 	## A fixed gap between items. A toolbar can have several.
 	toolbar_space : () -> Elem(ctx)
-	toolbar_space = || Engine.element("ui-toolbar-space", [], [])
+	toolbar_space = || Signals.element("ui-toolbar-space", [], [])
 
 	## A gap that shares the remaining toolbar width with other flexible gaps.
 	toolbar_flexible_space : () -> Elem(ctx)
-	toolbar_flexible_space = || Engine.element("ui-toolbar-flexible-space", [], [])
+	toolbar_flexible_space = || Signals.element("ui-toolbar-flexible-space", [], [])
 
 	## AppKit's button that shows and hides the sidebar of `panes`.
 	toolbar_toggle_sidebar : () -> Elem(ctx)
-	toolbar_toggle_sidebar = || Engine.element("ui-toolbar-toggle-sidebar", [], [])
+	toolbar_toggle_sidebar = || Signals.element("ui-toolbar-toggle-sidebar", [], [])
 
 	## Keep the toolbar items before this one over the sidebar.
 	toolbar_sidebar_separator : () -> Elem(ctx)
-	toolbar_sidebar_separator = || Engine.element("ui-toolbar-sidebar-separator", [], [])
+	toolbar_sidebar_separator = || Signals.element("ui-toolbar-sidebar-separator", [], [])
 
 	## AppKit's button that shows and hides the inspector of `panes`.
 	toolbar_toggle_inspector : () -> Elem(ctx)
-	toolbar_toggle_inspector = || Engine.element("ui-toolbar-toggle-inspector", [], [])
+	toolbar_toggle_inspector = || Signals.element("ui-toolbar-toggle-inspector", [], [])
 
 	## Keep the toolbar items after this one over the inspector.
 	toolbar_inspector_separator : () -> Elem(ctx)
-	toolbar_inspector_separator = || Engine.element("ui-toolbar-inspector-separator", [], [])
+	toolbar_inspector_separator = || Signals.element("ui-toolbar-inspector-separator", [], [])
 
 	## A button that opens an open panel. The user can choose one file, or
 	## several with `selection: MultipleFiles`. `filters` limits the choice to
 	## the files that fit any of them, and an empty list takes every file.
 	FileButtonProps(ctx) := {
 		focus_name : FocusName(ctx) ?? Unnamed,
-		on_files : Engine.FilesHandler(ctx),
+		on_files : Signals.FilesHandler(ctx),
 		selection : [SingleFile, MultipleFiles] ?? SingleFile,
 		filters : List(Files.FileFilter) ?? [],
 		bezel : Bezel ?? Push,
@@ -3302,25 +3135,25 @@ Ui := [].{
 	## A button titled `title` that opens an open panel; `on_files`
 	## receives the chosen file handles together. Read them in a worker job.
 	## Requires `Grants.files`: without it the app stops when it shows the button.
-	## `Ui.file_button("Import…", { on_files, filters: ["csv", "tsv"] })`.
+	## `SignalsUi.file_button("Import…", { on_files, filters: ["csv", "tsv"] })`.
 	file_button : Signal(ctx, Str), FileButtonProps(ctx) -> Elem(ctx)
 	file_button = |title, props|
-		Engine.element(
+		Signals.element(
 			"ui-file-button",
-			button_attrs("normal", Engine.on_files(Change, props.on_files), { enabled: Engine.const(Bool.True), bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: Auto, squeeze: props.squeeze, focus_name: props.focus_name })
-				|> add_set("multiple", bool_word(props.selection == MultipleFiles), "false")
+			button_attrs("normal", Signals.on_files(Change, props.on_files), { enabled: Signals.const(Bool.True), bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: Auto, squeeze: props.squeeze, focus_name: props.focus_name })
+				|> add_set("multiple", Look.bool_word(props.selection == MultipleFiles), "false")
 				|> add_set("filters", FileInternal.filter_words(props.filters), ""),
-			[Engine.text_s(title)],
+			[Signals.text_s(title)],
 		)
 
 	## When a drop zone has an outline: `Always`, dashed until files are over
 	## the zone, or only `WhileDragging` them over it, for a zone around content
 	## that has a look of its own.
-	DropOutline : [Always, WhileDragging]
+	DropOutline : Look.DropOutline
 
 	## A drop target: a dashed outline, accent while files are dragged over.
 	DropZoneProps(ctx) := {
-		on_drop : Engine.FilesHandler(ctx),
+		on_drop : Signals.FilesHandler(ctx),
 		folders : [Refuse, Take] ?? Refuse,
 		padding : Insets ?? All(16),
 		radius : U32 ?? 10,
@@ -3341,13 +3174,13 @@ Ui := [].{
 	## `Grants.files`: without it the app stops when it shows the zone.
 	drop_zone : DropZoneProps(ctx), Elem(ctx) -> Elem(ctx)
 	drop_zone = |props, content|
-		Engine.element(
+		Signals.element(
 			"ui-drop-zone",
-			[Engine.on_files(Drop, props.on_drop)]
-				|> add_set("folders", folders_word(props.folders), "refuse")
-				|> add_set("padding", insets_word(props.padding), usual.drop_padding)
-				|> add_set("radius", props.radius.to_str(), usual.drop_radius)
-				|> add_set("outline", drop_outline_word(props.outline), usual.drop_outline)
+			[Signals.on_files(Drop, props.on_drop)]
+				|> add_set("folders", Look.folders_word(props.folders), "refuse")
+				|> add_set("padding", Look.insets_word(props.padding), Look.usual.drop_padding)
+				|> add_set("radius", props.radius.to_str(), Look.usual.drop_radius)
+				|> add_set("outline", Look.drop_outline_word(props.outline), Look.usual.drop_outline)
 				|> add_frame({ width: props.width, height: props.height, squeeze: Standard }),
 			[content],
 		)
@@ -3372,11 +3205,11 @@ Ui := [].{
 	## VoiceOver. Requires `Grants.files`: without it the app stops when it shows it.
 	drag_source : DragSourceProps(ctx), Elem(ctx) -> Elem(ctx)
 	drag_source = |props, content|
-		Engine.element(
+		Signals.element(
 			"ui-drag-source",
 			[
-				Engine.attr_s("drag-out", props.name.map(FileInternal.drag_name)),
-				FileInternal.on_drag_out(props.on_drop.from_payload_by(Engine.const({}), |_, { place, .. }| place)),
+				Signals.attr_s("drag-out", props.name.map(FileInternal.drag_name)),
+				FileInternal.on_drag_out(props.on_drop.from_payload_by(Signals.const({}), |_, { place, .. }| place)),
 			]
 				|> add_frame({ width: props.width, height: props.height, squeeze: Standard }),
 			[content],
@@ -3390,12 +3223,12 @@ Ui := [].{
 	## pointer enters it and `False` when it leaves it or the window. Hovers
 	## nest: an outer one stays entered while the pointer is over an inner
 	## one. It adds no view: `content` keeps its place and its frame.
-	## `Ui.hover({ on_hover: Engine.handle(|inside| [cells.hot.set(inside)]) }, Ui.box_s(look, Ui.text("Hover me", {})))`.
+	## `SignalsUi.hover({ on_hover: Signals.handle(|inside| [cells.hot.set(inside)]) }, SignalsUi.box_s(look, SignalsUi.text("Hover me", {})))`.
 	hover : HoverProps(ctx), Elem(ctx) -> Elem(ctx)
 	hover = |props, content|
-		Engine.element(
+		Signals.element(
 			"ui-hover",
-			[Engine.on("hover", props.on_hover.from_payload_by(Engine.const({}), |_, word| word == "enter"))],
+			[Signals.on("hover", props.on_hover.from_payload_by(Signals.const({}), |_, word| word == "enter"))],
 			[content],
 		)
 
@@ -3404,14 +3237,14 @@ Ui := [].{
 	## Empty text clears the help.
 	tooltip : Signal(ctx, Str), Elem(ctx) -> Elem(ctx)
 	tooltip = |help, content|
-		Engine.element("ui-tooltip", [Engine.attr_s("text", help)], [content])
+		Signals.element("ui-tooltip", [Signals.attr_s("text", help)], [content])
 
 	## The preferred edge of the anchor. AppKit can choose a different
 	## edge when the popover would not fit there.
-	PopoverEdge : [Above, Below, Leading, Trailing]
+	PopoverEdge : Look.PopoverEdge
 
 	## Whether to present the popover beside its anchor.
-	PopoverPresentation : [Presented, Dismissed]
+	PopoverPresentation : Look.PopoverPresentation
 
 	## Controlled presentation, a dismissal handler, accessible label,
 	## preferred edge, and content built only while presented.
@@ -3429,43 +3262,39 @@ Ui := [].{
 	## the signal to `Dismissed` to close and dispose of its content.
 	popover : PopoverProps(ctx), Elem(ctx) -> Elem(ctx)
 	popover = |props, anchor|
-		Engine.element(
+		Signals.element(
 			"ui-popover",
 			[
-				Engine.attr_s("presentation", props.presentation.map(popover_presentation_word)),
-				Engine.attr_s("label", props.label),
-				Engine.on("dismiss", props.on_dismiss.from_payload_by(Engine.const({}), |_, _| {})),
+				Signals.attr_s("presentation", props.presentation.map(Look.popover_presentation_word)),
+				Signals.attr_s("label", props.label),
+				Signals.on("dismiss", props.on_dismiss.from_payload_by(Signals.const({}), |_, _| {})),
 			]
-				|> add_set("edge", popover_edge_word(props.edge), usual.popover_edge)
-				|> add_set("background", pane_background_word(props.background), usual.pane_background),
+				|> add_set("edge", Look.popover_edge_word(props.edge), Look.usual.popover_edge)
+				|> add_set("background", Look.pane_background_word(props.background), Look.usual.pane_background),
 			[
-				Engine.element("ui-popover-anchor", [], [anchor]),
-				Engine.when(props.presentation.map(|state| state == Presented), props.content, || empty()),
+				Signals.element("ui-popover-anchor", [], [anchor]),
+				Signals.when(props.presentation.map(|state| state == Presented), props.content, || empty()),
 			],
 		)
 
 	# --- Drawing ---
 
 	## A point of a surface's scene, in its `space`'s units.
-	Point : { x : F64, y : F64 }
+	Point : Look.Point
 
 	## A rectangle measured from its top-left corner, with position and size
 	## expressed in the surface's coordinate space.
-	Area : { x : F64, y : F64, width : F64, height : F64 }
+	Area : Look.Area
 
 	## A number in a scene: a constant, the latest scalar of the native
 	## source named `source` (`Source`), or the value at `index` (from 0) of
 	## its latest series (`Element`), as `offset + scale * value`. A source
 	## that is not registered, or has nothing yet, and an index past the end
 	## of the series, count as 0, so the number is `offset`.
-	Number : [
-		Value(F64),
-		Source({ source : Str, scale : F64, offset : F64 }),
-		Element({ source : Str, index : U64, scale : F64, offset : F64 }),
-	]
+	Number : Look.Number
 
 	## One step of a `Path`, from where the last one ended.
-	Segment : [MoveTo(Point), LineTo(Point), QuadTo(Point, Point), CurveTo(Point, Point, Point), Close]
+	Segment : Look.Segment
 
 	## A shape. `Wave`, `Ring` and `Bars` draw the latest series of the
 	## native source named `source`: each value `v` counts as
@@ -3482,48 +3311,26 @@ Ui := [].{
 	## `audio.left` and `audio.right`, say); it has as many points as the
 	## shorter series. A source that is not registered, or has nothing yet,
 	## draws nothing.
-	Shape : [
-		Rect(Area),
-		Oval(Area),
-		Polyline(List(Point)),
-		Polygon(List(Point)),
-		Path(List(Segment)),
-		Wave({ source : Str, area : Area, low : F64, high : F64 }),
-		Ring({ source : Str, x : F64, y : F64, radius : F64, depth : F64, low : F64, high : F64 }),
-		Bars({ source : Str, area : Area, low : F64, high : F64, gap : F64 }),
-		Lissajous({ across : Str, down : Str, area : Area, low : F64, high : F64 }),
-	]
+	Shape : Look.Shape
 
 	## How a shape's outline is drawn: its colour and its line width, in the
 	## scene's units, with round joins and caps. The width is a `Number`, so
 	## a source can drive it; a width below 0 draws as 0, so nothing.
-	Pen : { color : Color, width : Number }
+	Pen : Look.Pen
 
 	## The part of a text's box that is at its place. A scene is never
 	## mirrored, so these are the sides that a person sees.
-	TextAnchor : [Center, Top, Bottom, Left, Right, TopLeft, TopRight, BottomLeft, BottomRight]
+	TextAnchor : Look.TextAnchor
 
 	## The design of a text in a scene. A scene is a drawing, so it takes no
-	## design from a `Ui.font` around it.
-	SceneDesign : [Proportional, Rounded, Serif, Monospaced]
+	## design from a `SignalsUi.font` around it.
+	SceneDesign : Look.SceneDesign
 
 	## One line of text in a scene. `anchor` says which part of it is at `at`.
 	## `size` is the size of the font and `max_width` the most room it may take,
 	## both in the scene's units, so they grow with it. A longer text ends in
 	## an ellipsis, and with room for neither it is not drawn. Line breaks, tabs and other control characters are spaces.
-	SceneText := {
-		text : Str,
-		at : Point,
-		color : Color ?? Label,
-		size : F64 ?? 11,
-		weight : Weight ?? Regular,
-		design : SceneDesign ?? Proportional,
-		digits : Digits ?? Standard,
-		anchor : TextAnchor ?? Center,
-		max_width : [Unbounded, AtMost(F64)] ?? Unbounded,
-	}.{
-		is_eq : _
-	}
+	SceneText : Look.SceneText
 
 	## One step of a surface's scene, drawn in order, as a canvas draws.
 	## `Fill` and `Stroke` draw a shape, and `Text` a line of text; `Translate`, `Rotate` (radians,
@@ -3531,25 +3338,14 @@ Ui := [].{
 	## + ty`) move what is drawn after them, and `Opacity` multiplies its
 	## opacity; `Save` keeps the current transform and opacity, and the
 	## matching `Restore` returns to them.
-	Mark : [
-		Fill(Shape, Color),
-		Stroke(Shape, Pen),
-		Text(SceneText),
-		Save,
-		Restore,
-		Translate(Number, Number),
-		Rotate(Number),
-		Scale(Number, Number),
-		Matrix({ a : F64, b : F64, c : F64, d : F64, tx : F64, ty : F64 }),
-		Opacity(Number),
-	]
+	Mark : Look.Mark
 
 	## A scene's units. `Points`: one unit is one point, from the surface's
 	## top-left corner, y down. `Fit(area)`: that rectangle of the scene,
 	## scaled without distortion to the largest size that fits the surface,
 	## and centred in it, so it follows the surface as it resizes. Another
 	## `area` pans and zooms, and sends no scene.
-	Space : [Points, Fit(Area)]
+	Space : Look.Space
 
 	## When a surface draws a new frame. `OnDemand`: when its scene, look or
 	## size changes, or a source it reads says it changed. `Display`: at
@@ -3559,7 +3355,7 @@ Ui := [].{
 	## at up to 30 frames a second, for a picture that is only there for its
 	## looks. It stands still, as with `OnDemand`, while the person has Reduce
 	## Motion on or the Mac is in Low Power Mode, and then goes on from there.
-	Pacing : [OnDemand, Display, Ambient]
+	Pacing : Look.Pacing
 
 	## Each new frame first draws the previous one beneath it (`Trail`), or
 	## not. `half_life_ms` is how long the old picture takes to fade to half
@@ -3568,12 +3364,12 @@ Ui := [].{
 	## the surface's centre, and `shift` how far it moves each second, in
 	## points. All four are rates, so a trail lasts as long at any refresh
 	## rate.
-	Trail : [NoTrail, Trail({ half_life_ms : F64, zoom : F64, turn : F64, shift : Point })]
+	Trail : Look.Trail
 
 	## A surface's own GPU shaders, in two stages (docs/ui.adoc, "Shaders").
 	## Each is Metal Shading Language source defining one function,
-	## `float4 warp(Frame f, Params p)` or `float4 composite(Frame f, Params p)`,
-	## and any helpers above it; the host supplies the header (`Frame`,
+	## `float4 warp(Look.Frame f, Params p)` or `float4 composite(Look.Frame f, Params p)`,
+	## and any helpers above it; the host supplies the header (`Look.Frame`,
 	## `Params` and the helpers) and the entry point around it.
 	##
 	## Each frame, `warp` makes the new frame from the previous one (`f.image`)
@@ -3594,31 +3390,31 @@ Ui := [].{
 	##
 	## Shaders run only with the Metal renderer. Elsewhere the surface draws its marks and its trail, as without them:
 	## `on_shader` reports which (`Fallback`).
-	Shader : [NoShader, Shaders(ShaderProps)]
+	Shader : Look.Shader
 
 	## The source of one stage, or none.
-	Stage : [NoStage, Stage(Str)]
+	Stage : Look.Stage
 
 	## Name the stages that the surface has, and the numbers that they read.
 	## A stage reads each of its `colors` as a `float4`: the red, green and blue light
 	## that the colour has in the view's appearance now, and its opacity.
-	ShaderProps := { warp : Stage ?? NoStage, composite : Stage ?? NoStage, params : List((Str, Number)) ?? [], colors : List((Str, Color)) ?? [] }
+	ShaderProps : Look.ShaderProps
 
 	## The stage whose source failed. `Warp` transforms the previous frame,
 	## and `Composite` maps the current frame to the screen.
-	ShaderStage : [Warp, Composite]
+	ShaderStage : Look.ShaderStage
 
 	## A compile error at the line and column of the stage's own source,
 	## counting from 1; 0 for an error outside it (a missing function, too
 	## long a source, a bad param name, the GPU stopping a frame).
-	ShaderError : { stage : ShaderStage, line : U32, column : U32, message : Str }
+	ShaderError : Look.ShaderError
 
 	## What a surface's shaders are doing, reported by `on_shader` whenever
 	## it changes: none asked for (`NoShader`); both stages compiled and
 	## drawing (`Running`); drawing with Core Graphics, so the marks and the
 	## trail alone (`Fallback`); or a stage that does not compile (`Failed`),
 	## while the surface keeps drawing that stage's last good source, or none.
-	ShaderStatus : [NoShader, Running, Fallback, Failed(List(ShaderError))]
+	ShaderStatus : Look.ShaderStatus
 
 	## What the pointer does on a surface with its main button. Places are in the units
 	## of the surface's `space`, and a drag can take them outside the surface.
@@ -3628,29 +3424,25 @@ Ui := [].{
 	## `Click` has no `Drag` before it. `from` is where the press began, `by` is the way
 	## since the last `Drag`, and `at` is the pointer now. `Interruption` means that the
 	## press could not end by itself, as when the surface was hidden.
-	SurfacePointer : [
-		Press({ at : Point }),
-		Drag({ from : Point, by : Point, at : Point }),
-		Release({ at : Point, after : [Click, Drag, Interruption] }),
-	]
+	SurfacePointer : Look.SurfacePointer
 
 	## `by` is the way that the picture should go: a positive `y` is down. `Points` come
 	## from a trackpad and are in the units of the surface's `space`. `Lines` come from a wheel
 	## with notches. `at` is the place under the pointer.
-	SurfaceScroll : { by : Point, at : Point, unit : [Points, Lines] }
+	SurfaceScroll : Look.SurfaceScroll
 
 	## Two fingers make the picture `factor` times as large, about the place under the
 	## pointer.
-	SurfaceZoom : { factor : F64, at : Point }
+	SurfaceZoom : Look.SurfaceZoom
 
 	## Where the pointer is while no button is down.
-	SurfaceHover : [Outside, Over(Point)]
+	SurfaceHover : Look.SurfaceHover
 
 	## The short name of a drawing and a longer description that can change
 	## as the picture changes. `NoDetails` clears an earlier description.
 	GraphicDescriptionProps(ctx) := {
 		label : Signal(ctx, Str),
-		details : Signal(ctx, [NoDetails, Details(Str)]) ?? Engine.const(NoDetails),
+		details : Signal(ctx, [NoDetails, Details(Str)]) ?? Signals.const(NoDetails),
 	}
 
 	## VoiceOver reads a `Described` surface and skips a `Decorative` one.
@@ -3658,17 +3450,11 @@ Ui := [].{
 
 	## One read-only part of a drawing, in the same coordinate space as its
 	## marks. Keep `key` stable so VoiceOver can stay on it as its value changes.
-	Region : {
-		key : Str,
-		label : Str,
-		value : [NoValue, Value(Str)],
-		area : Area,
-	}
+	Region : Look.Region
 
 	## Encode one line per region for the host. Empty text is a value in
 	## its own right and differs from `NoValue`.
-	regions_text : List(Region) -> Str
-	regions_text = |regions| Str.join_with(regions.map(region_line), "\n")
+	regions_text = Look.regions_text
 
 	## How a drawing surface draws. Only a described surface can have
 	## `regions`. Supply up to 1,024 in reading order with distinct, nonempty
@@ -3685,13 +3471,13 @@ Ui := [].{
 	## its place, and again when that has changed.
 	SurfaceProps(ctx) := {
 		description : GraphicDescription(ctx),
-		regions : Signal(ctx, List(Region)) ?? Engine.const([]),
-		space : Signal(ctx, Space) ?? Engine.const(Points),
-		background : Signal(ctx, Color) ?? Engine.const(Clear),
-		pacing : Signal(ctx, Pacing) ?? Engine.const(OnDemand),
-		trail : Signal(ctx, Trail) ?? Engine.const(NoTrail),
-		reset : Signal(ctx, U64) ?? Engine.const(0),
-		shader : Signal(ctx, Shader) ?? Engine.const(NoShader),
+		regions : Signal(ctx, List(Region)) ?? Signals.const([]),
+		space : Signal(ctx, Space) ?? Signals.const(Points),
+		background : Signal(ctx, Color) ?? Signals.const(Clear),
+		pacing : Signal(ctx, Pacing) ?? Signals.const(OnDemand),
+		trail : Signal(ctx, Trail) ?? Signals.const(NoTrail),
+		reset : Signal(ctx, U64) ?? Signals.const(0),
+		shader : Signal(ctx, Shader) ?? Signals.const(NoShader),
 		on_shader : [Ignored, Handled(HandlerOf(ctx, ShaderStatus))] ?? Ignored,
 		on_pointer : [Ignored, Handled(HandlerOf(ctx, SurfacePointer))] ?? Ignored,
 		on_scroll : [Ignored, Handled(HandlerOf(ctx, SurfaceScroll))] ?? Ignored,
@@ -3706,30 +3492,30 @@ Ui := [].{
 	## A drawing surface: one native view drawing `scene`, an ordered list of
 	## marks, over `background`. A new scene redraws only this view, with no
 	## view per shape and no layout pass.
-	## `Ui.surface(points.map(|ps| [Stroke(Polyline(ps), { color: Green, width: Value(2) })]), { description: Described({ label: Engine.const("Plot") }) })`.
+	## `SignalsUi.surface(points.map(|ps| [Stroke(Polyline(ps), { color: Green, width: Value(2) })]), { description: Described({ label: Signals.const("Plot") }) })`.
 	surface : Signal(ctx, List(Mark)), SurfaceProps(ctx) -> Elem(ctx)
 	surface = |scene, props| {
-		var $attrs = [Engine.attr_s("scene", scene.map(scene_text))]
-			|> add_set_s("regions", props.regions.map(regions_text), usual.regions)
-			|> add_set_s("space", props.space.map(space_word), usual.space)
-			|> add_set_s("background", props.background.map(color_word), usual.background)
-			|> add_set_s("pacing", props.pacing.map(pacing_word), usual.pacing)
-			|> add_set_s("trail", props.trail.map(trail_word), usual.trail)
-			|> add_set_s("reset", props.reset.map(|n| n.to_str()), usual.reset)
-			|> add_set_s("shader-params", props.shader.map(shader_params_text), usual.shader)
-			|> add_set_s("shader-colors", props.shader.map(shader_colors_text), usual.shader)
-			|> add_set_s("shader-warp", props.shader.map(|s| shader_source(s, Warp)), usual.shader)
-			|> add_set_s("shader-composite", props.shader.map(|s| shader_source(s, Composite)), usual.shader)
+		var $attrs = [Signals.attr_s("scene", scene.map(Look.scene_text))]
+			|> add_set_s("regions", props.regions.map(regions_text), Look.usual.regions)
+			|> add_set_s("space", props.space.map(Look.space_word), Look.usual.space)
+			|> add_set_s("background", props.background.map(Look.color_word), Look.usual.background)
+			|> add_set_s("pacing", props.pacing.map(Look.pacing_word), Look.usual.pacing)
+			|> add_set_s("trail", props.trail.map(Look.trail_word), Look.usual.trail)
+			|> add_set_s("reset", props.reset.map(|n| n.to_str()), Look.usual.reset)
+			|> add_set_s("shader-params", props.shader.map(Look.shader_params_text), Look.usual.shader)
+			|> add_set_s("shader-colors", props.shader.map(Look.shader_colors_text), Look.usual.shader)
+			|> add_set_s("shader-warp", props.shader.map(|s| Look.shader_source(s, Warp)), Look.usual.shader)
+			|> add_set_s("shader-composite", props.shader.map(|s| Look.shader_source(s, Composite)), Look.usual.shader)
 			|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze })
 		match props.description {
 			Decorative => {
-				$attrs = $attrs.append(Engine.attr("label", ""))
+				$attrs = $attrs.append(Signals.attr("label", ""))
 			}
 			Described(info) => {
 				$attrs = $attrs
-					.append(Engine.attr_s("label", info.label.map(label_attr_word)))
+					.append(Signals.attr_s("label", info.label.map(label_attr_word)))
 					.append(
-						Engine.attr_s(
+						Signals.attr_s(
 							"details",
 							info.details.map(
 								|detail| match detail {
@@ -3744,31 +3530,31 @@ Ui := [].{
 		match props.on_shader {
 			Ignored => {}
 			Handled(handler) => {
-				$attrs = $attrs.append(Engine.on("shader", handler.from_payload_by(Engine.const({}), |_, word| shader_status(word))))
+				$attrs = $attrs.append(Signals.on("shader", handler.from_payload_by(Signals.const({}), |_, word| Look.shader_status(word))))
 			}
 		}
 		match props.on_pointer {
 			Ignored => {}
 			Handled(handler) => {
-				$attrs = $attrs.append(Engine.on("surface-pointer", handler.from_payload_by(Engine.const({}), |_, words| surface_pointer(words))))
+				$attrs = $attrs.append(Signals.on("surface-pointer", handler.from_payload_by(Signals.const({}), |_, words| Look.surface_pointer(words))))
 			}
 		}
 		match props.on_scroll {
 			Ignored => {}
 			Handled(handler) => {
-				$attrs = $attrs.append(Engine.on("surface-scroll", handler.from_payload_by(Engine.const({}), |_, words| surface_scroll(words))))
+				$attrs = $attrs.append(Signals.on("surface-scroll", handler.from_payload_by(Signals.const({}), |_, words| Look.surface_scroll(words))))
 			}
 		}
 		match props.on_zoom {
 			Ignored => {}
 			Handled(handler) => {
-				$attrs = $attrs.append(Engine.on("surface-zoom", handler.from_payload_by(Engine.const({}), |_, words| surface_zoom(words))))
+				$attrs = $attrs.append(Signals.on("surface-zoom", handler.from_payload_by(Signals.const({}), |_, words| Look.surface_zoom(words))))
 			}
 		}
 		match props.on_hover {
 			Ignored => {}
 			Handled(handler) => {
-				$attrs = $attrs.append(Engine.on("surface-hover", handler.from_payload_by(Engine.const({}), |_, words| surface_hover(words))))
+				$attrs = $attrs.append(Signals.on("surface-hover", handler.from_payload_by(Signals.const({}), |_, words| Look.surface_hover(words))))
 			}
 		}
 		match props.on_size {
@@ -3777,7 +3563,7 @@ Ui := [].{
 				$attrs = $attrs.append(Upstream.on_size(handler))
 			}
 		}
-		Engine.element(
+		Signals.element(
 			"ui-surface",
 			$attrs,
 			[],
@@ -3788,27 +3574,19 @@ Ui := [].{
 	## is inset 16 points from the background's edges.
 	## `sized_by` names the child that gives the overlay its size. `Foreground` makes a
 	## background as large as the text on it.
-	OverlayProps := {
-		sized_by : [Background, Foreground] ?? Background,
-		horizontal : HorizontalAlign ?? Fill,
-		vertical : [Top, Center, Bottom, Fill] ?? Bottom,
-		padding : Insets ?? All(16),
-		width : Length ?? Fill,
-		height : Length ?? Auto,
-		squeeze : Squeeze ?? Standard,
-	}
+	OverlayProps : Look.OverlayProps
 
 	## `foreground` over `background`, in its frame: the background (a
 	## `surface`, say) fills the overlay and sizes it, and the foreground is
 	## an ordinary native view tree, inside `padding`, that wraps, scrolls and
 	## reads to VoiceOver as anywhere else, and never draws into a surface's
-	## trail. `Ui.overlay({ vertical: Bottom }, plot, Ui.text(line, { overflow: Wrap, width: Fill }))`.
+	## trail. `SignalsUi.overlay({ vertical: Bottom }, plot, SignalsUi.text(line, { overflow: Wrap, width: Fill }))`.
 	overlay : OverlayProps, Elem(ctx), Elem(ctx) -> Elem(ctx)
 	overlay = |props, background, foreground|
-		Engine.element(
+		Signals.element(
 			"ui-overlay",
-			add_set([], "horizontal", horizontal_align_word(props.horizontal), usual.overlay_across)
-				|> add_set("sized-by", if (props.sized_by == Foreground) "foreground" else "background", usual.overlay_size)
+			add_set([], "horizontal", Look.horizontal_align_word(props.horizontal), Look.usual.overlay_across)
+				|> add_set("sized-by", if (props.sized_by == Foreground) "foreground" else "background", Look.usual.overlay_size)
 				|> add_set(
 					"vertical",
 					match props.vertical {
@@ -3817,47 +3595,47 @@ Ui := [].{
 						Bottom => "bottom"
 						Fill => "fill"
 					},
-					usual.overlay_down,
+					Look.usual.overlay_down,
 				)
-				|> add_set("padding", insets_word(props.padding), usual.overlay_padding)
+				|> add_set("padding", Look.insets_word(props.padding), Look.usual.overlay_padding)
 				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
 			[background, foreground],
 		)
 
 	## Draws a horizontal separator across the available width.
 	divider : () -> Elem(ctx)
-	divider = || Engine.element("ui-divider", [], [])
+	divider = || Signals.element("ui-divider", [], [])
 
 	## Takes up extra space along its stack's axis. Multiple spacers in the
 	## same stack share that space equally.
 	spacer : () -> Elem(ctx)
-	spacer = || Engine.element("ui-spacer", [], [])
+	spacer = || Signals.element("ui-spacer", [], [])
 
-	## An empty element for a branch of `Engine.when` or `match` that shows
+	## An empty element for a branch of `Signals.when` or `match` that shows
 	## nothing. It takes no layout space in a stack.
 	## `box`, `overlay`, and `hover` skip it.
 	empty : () -> Elem(ctx)
-	empty = || Engine.text("")
+	empty = || Signals.text("")
 }
 
 ## A status item has a menu or a handler, and says which.
 expect {
 	words = |content| {
-		(_, batch, _) = (ProgramCore.driver(Engine.program(|| Ui.status_item("Watch", { icon: Engine.const(Symbol("stopwatch")) }, content))).init)([])
+		(_, batch, _) = (Program.driver(Signals.program(|| SignalsUi.status_item("Watch", { icon: Signals.const(Symbol("stopwatch")) }, content))).init)([])
 		Str.from_utf8_lossy(batch)
 	}
-	menu = words(Menu([Ui.menu_separator()]))
-	press = words(Press(Engine.does([])))
+	menu = words(Menu([SignalsUi.menu_separator()]))
+	press = words(Press(Signals.does([])))
 	["ui-status-item", "main", "symbol:stopwatch", "Watch", "ui-menu-separator"].all(|word| menu.contains(word))
 		and press.contains("click") and !press.contains("ui-menu")
 }
 
 ## The Dock tile mounts only attributes, with defaults for both signals.
 expect {
-	(_, defaults, _) = (ProgramCore.driver(Engine.program(|| Ui.dock_tile({}))).init)([])
-	(_, custom, _) = (ProgramCore.driver(Engine.program(|| Ui.dock_tile({ badge: Engine.const(Badge("none")), progress: Engine.const(Determinate({ completed: 2, total: 0 })) }))).init)([])
-	(_, badge_only, _) = (ProgramCore.driver(Engine.program(|| Ui.dock_tile({ badge: Engine.const(Badge("2")) }))).init)([])
-	(_, progress_only, _) = (ProgramCore.driver(Engine.program(|| Ui.dock_tile({ progress: Engine.const(Indeterminate) }))).init)([])
+	(_, defaults, _) = (Program.driver(Signals.program(|| SignalsUi.dock_tile({}))).init)([])
+	(_, custom, _) = (Program.driver(Signals.program(|| SignalsUi.dock_tile({ badge: Signals.const(Badge("none")), progress: Signals.const(Determinate({ completed: 2, total: 0 })) }))).init)([])
+	(_, badge_only, _) = (Program.driver(Signals.program(|| SignalsUi.dock_tile({ badge: Signals.const(Badge("2")) }))).init)([])
+	(_, progress_only, _) = (Program.driver(Signals.program(|| SignalsUi.dock_tile({ progress: Signals.const(Indeterminate) }))).init)([])
 	default_words = Str.from_utf8_lossy(defaults)
 	custom_words = Str.from_utf8_lossy(custom)
 	badge_words = Str.from_utf8_lossy(badge_only)
@@ -3871,11 +3649,11 @@ expect {
 ## A disclosure keeps the section and body widths independent.
 expect {
 	(_, commands, _) = (
-		ProgramCore.driver(
-			Engine.program(
-				|| Ui.disclosure(
-					{ title: "Details", width: Fixed(300), expanded: Engine.const(Bool.True), on_toggle: Engine.handle(|_| []) },
-					|| Ui.text("Body", { width: Fixed(80) }),
+		Program.driver(
+			Signals.program(
+				|| SignalsUi.disclosure(
+					{ title: "Details", width: Fixed(300), expanded: Signals.const(Bool.True), on_toggle: Signals.handle(|_| []) },
+					|| SignalsUi.text("Body", { width: Fixed(80) }),
 				),
 			),
 		).init
@@ -3886,18 +3664,18 @@ expect {
 
 ## An empty element mounts with the same command stream as an empty text node.
 expect {
-	(_, empty_commands, _) = (ProgramCore.driver(Engine.program(Ui.empty)).init)([])
-	(_, text_commands, _) = (ProgramCore.driver(Engine.program(|| Engine.text(""))).init)([])
+	(_, empty_commands, _) = (Program.driver(Signals.program(SignalsUi.empty)).init)([])
+	(_, text_commands, _) = (Program.driver(Signals.program(|| Signals.text(""))).init)([])
 	empty_commands == text_commands
 }
 
 ## Validate the actual buttons, including a default role and each bad list shape.
 expect {
-	ok : Ui.AlertButton(Engine.Root)
-	ok = Ui.AlertButton.{ title: "OK", on_press: Engine.handle(|_| []) }
-	cancel = Ui.AlertButton.{ title: "Keep", on_press: Engine.handle(|_| []), role: Cancel }
-	remove = Ui.AlertButton.{ title: "Delete", on_press: Engine.handle(|_| []), role: Destructive }
-	check = |buttons| Ui.validate_alert_buttons(buttons).map_ok(List.len)
+	ok : SignalsUi.AlertButton(Signals.Root)
+	ok = SignalsUi.AlertButton.{ title: "OK", on_press: Signals.handle(|_| []) }
+	cancel = SignalsUi.AlertButton.{ title: "Keep", on_press: Signals.handle(|_| []), role: Cancel }
+	remove = SignalsUi.AlertButton.{ title: "Delete", on_press: Signals.handle(|_| []), role: Destructive }
+	check = |buttons| SignalsUi.validate_alert_buttons(buttons).map_ok(List.len)
 	check([ok]) == Ok(1)
 		and check([remove, ok, cancel]) == Ok(3)
 		and check([]) == Err(EmptyButtons)
@@ -3908,13 +3686,13 @@ expect {
 ## Only the presented branch mounts the native question and its button listener.
 expect {
 	mount = |state| {
-		program = Engine.program(
-			|| Ui.alert(
+		program = Signals.program(
+			|| SignalsUi.alert(
 				"Empty the list?",
-				{ presentation: Engine.const(state), style: Warning, detail: "This clears the list.", buttons: [{ title: "Keep", role: Cancel, on_press: Engine.handle(|_| []) }] },
+				{ presentation: Signals.const(state), style: Warning, detail: "This clears the list.", buttons: [{ title: "Keep", role: Cancel, on_press: Signals.handle(|_| []) }] },
 			),
 		)
-		(_, commands, _) = (ProgramCore.driver(program).init)([])
+		(_, commands, _) = (Program.driver(program).init)([])
 		Str.from_utf8_lossy(commands)
 	}
 	words = mount(Presented)
@@ -3925,13 +3703,13 @@ expect {
 ## Only the presented branch mounts the sheet, its label and its cancellation listener.
 expect {
 	mount = |state| {
-		program = Engine.program(
-			|| Ui.sheet(
-				{ presentation: Engine.const(state), label: "New Contact", on_cancel: Engine.handle(|_| []) },
-				Ui.text("Name goes here", {}),
+		program = Signals.program(
+			|| SignalsUi.sheet(
+				{ presentation: Signals.const(state), label: "New Contact", on_cancel: Signals.handle(|_| []) },
+				SignalsUi.text("Name goes here", {}),
 			),
 		)
-		(_, commands, _) = (ProgramCore.driver(program).init)([])
+		(_, commands, _) = (Program.driver(program).init)([])
 		Str.from_utf8_lossy(commands)
 	}
 	words = mount(Presented)
@@ -3941,358 +3719,150 @@ expect {
 
 # --- Attribute encoding (private) ---
 
-## An element's frame props.
-Frame : { width : Ui.Length, height : Ui.Length, squeeze : Ui.Squeeze }
-
 ## The look props every button shares.
-ButtonLook(ctx) : { enabled : Signal(ctx, Bool), bezel : Ui.Bezel, tint : Ui.Tint, icon : Ui.Icon, title_display : Ui.TitleDisplay, size : Ui.ControlSize, width : Ui.Length, height : Ui.Length, squeeze : Ui.Squeeze, focus_name : Ui.FocusName(ctx) }
+ButtonLook(ctx) : { enabled : Signal(ctx, Bool), bezel : SignalsUi.Bezel, tint : SignalsUi.Tint, icon : SignalsUi.Icon, title_display : SignalsUi.TitleDisplay, size : SignalsUi.ControlSize, width : SignalsUi.Length, height : SignalsUi.Length, squeeze : SignalsUi.Squeeze, focus_name : SignalsUi.FocusName(ctx) }
 
 ## A label that keeps its look sends what differs from the usual look, after
 ## `attrs`.
-add_text_look : List(Engine.Attr(ctx)), Ui.TextProps -> List(Engine.Attr(ctx))
+add_text_look : List(Signals.Attr(ctx)), SignalsUi.TextProps -> List(Signals.Attr(ctx))
 add_text_look = |attrs, p|
 	(
-		match font_presence(p.font) {
+		match Look.font_presence(p.font) {
 			Absent => attrs
-			Present(word) => attrs.append(Engine.attr("font", word))
+			Present(word) => attrs.append(Signals.attr("font", word))
 		}
 	)
-		|> add_set("text-style", text_style_word(p.style), usual.text_style)
-		|> add_set("font-size", font_size_word(p.size), usual.font_size)
-		|> add_set("weight", weight_word(p.weight), usual.weight)
-		|> add_set("design", design_word(p.design, p.digits), usual.design)
-		|> add_set("color", color_word(p.color), usual.color)
-		|> add_set("overflow", overflow_word(p.overflow), usual.overflow)
-		|> add_set("text-align", text_align_word(p.align), usual.text_align)
+		|> add_set("text-style", Look.text_style_word(p.style), Look.usual.text_style)
+		|> add_set("font-size", Look.font_size_word(p.size), Look.usual.font_size)
+		|> add_set("weight", Look.weight_word(p.weight), Look.usual.weight)
+		|> add_set("design", Look.design_word(p.design, p.digits), Look.usual.design)
+		|> add_set("color", Look.color_word(p.color), Look.usual.color)
+		|> add_set("overflow", Look.overflow_word(p.overflow), Look.usual.overflow)
+		|> add_set("text-align", Look.text_align_word(p.align), Look.usual.text_align)
 		|> add_frame({ width: p.width, height: p.height, squeeze: p.squeeze })
 
 ## A label with the usual look has no attribute, and every change that the app
 ## asked for is sent.
 expect {
-	varied = Ui.TextProps.{ style: Headline, size: Fixed(16), weight: Bold, digits: Monospaced, color: Red, overflow: Wrap, align: Center, width: Fill, height: Fixed(22), squeeze: Yield }
-	add_text_look([], Ui.TextProps.{}).is_empty() and add_text_look([], varied).len() == 10
+	varied = SignalsUi.TextProps.{ style: Headline, size: Fixed(16), weight: Bold, digits: Monospaced, color: Red, overflow: Wrap, align: Center, width: Fill, height: Fixed(22), squeeze: Yield }
+	add_text_look([], SignalsUi.TextProps.{}).is_empty() and add_text_look([], varied).len() == 10
 }
 
-font_presence = |font| match font {
-	SystemFont => Absent
-	PackagedFont(props) => match Ui.encode_packaged_font(props) {
-		Ok(word) => Present(word)
-		Err(EmptyAsset) => crash "Ui.text: give the packaged font a path inside assets/."
-		Err(EmptyFamily) => crash "Ui.text: give the packaged font a family name."
-		Err(InvalidFontFieldCharacter) => crash "Ui.text: a packaged font path or family cannot contain CR, LF or NUL."
-		Err(PathTraversal) => crash "Ui.text: a packaged font path cannot contain a .. segment."
-	}
-}
-
-announce_attrs : Signal(ctx, Ui.AnnouncementEvent) -> List(Engine.Attr(ctx))
+announce_attrs : Signal(ctx, SignalsUi.AnnouncementEvent) -> List(Signals.Attr(ctx))
 announce_attrs = |event|
 	[
-		Engine.attr_s("seq", event.map(|e| e.seq.to_str())),
-		Engine.attr_s("text", event.map(|e| e.text)),
-		Engine.attr_s("politeness", event.map(|e| politeness_word(e.politeness))),
+		Signals.attr_s("seq", event.map(|e| e.seq.to_str())),
+		Signals.attr_s("text", event.map(|e| e.text)),
+		Signals.attr_s("politeness", event.map(|e| Look.politeness_word(e.politeness))),
 	]
 
-## An announcement setting as its wire word.
-announcement_word : Ui.Announcement -> Str
-announcement_word = |level| match level {
-	Quiet => "quiet"
-	Polite => "polite"
-	Assertive => "assertive"
-}
-
-## A politeness level as its wire word.
-politeness_word : Ui.Politeness -> Str
-politeness_word = |level| match level {
-	Polite => "polite"
-	Assertive => "assertive"
-}
-
 ## Status text uses one of three announcement words.
-expect [Quiet, Polite, Assertive].map(announcement_word) == ["quiet", "polite", "assertive"]
+expect [Quiet, Polite, Assertive].map(Look.announcement_word) == ["quiet", "polite", "assertive"]
 
 ## Event announcements use either the polite or assertive priority.
-expect [Polite, Assertive].map(politeness_word) == ["polite", "assertive"]
+expect [Polite, Assertive].map(Look.politeness_word) == ["polite", "assertive"]
 
 ## A one-off announcement emits its sequence, message and politeness attributes.
-expect (announce_attrs(Engine.const({ seq: 1, text: "Saved" }))).len() == 3
+expect (announce_attrs(Signals.const({ seq: 1, text: "Saved" }))).len() == 3
 
 ## The attributes of the builders that take their props as one signal: the names
 ## and, in their order, what each sends. They are values of the module, so a view
 ## doesn't make them again.
-stack_names : List(Engine.AttrName)
+stack_names : List(Signals.AttrName)
 stack_names = ["spacing", "padding", "align", "distribution", "width", "height", "squeeze"]
 
-vstack_values : Ui.VStackProps -> List([Absent, Present(Str)])
-vstack_values = |p| [
-	Present(p.spacing.to_str()),
-	Present(insets_word(p.padding)),
-	Present(horizontal_align_word(p.align)),
-	Present(distribution_word(p.distribution)),
-	Present(length_word(p.width)),
-	Present(length_word(p.height)),
-	Present(squeeze_word(p.squeeze)),
-]
-
-hstack_values : Ui.HStackProps -> List([Absent, Present(Str)])
-hstack_values = |p| [
-	Present(p.spacing.to_str()),
-	Present(insets_word(p.padding)),
-	Present(vertical_align_word(p.align)),
-	Present(distribution_word(p.distribution)),
-	Present(length_word(p.width)),
-	Present(length_word(p.height)),
-	Present(squeeze_word(p.squeeze)),
-]
-
-box_names : List(Engine.AttrName)
+box_names : List(Signals.AttrName)
 box_names = ["fill", "border", "shadow", "opacity", "radius", "padding", "width", "height", "squeeze"]
 
-box_values : Ui.BoxProps -> List([Absent, Present(Str)])
-box_values = |p| [
-	Present(fill_word(p.fill)),
-	Present(border_word(p.border)),
-	match p.shadow {
-		NoShadow => Absent
-		shadow => Present(shadow_word(shadow))
-	},
-	if (p.opacity == 1) Absent else Present(num(p.opacity)),
-	Present(p.radius.to_str()),
-	Present(insets_word(p.padding)),
-	Present(length_word(p.width)),
-	Present(length_word(p.height)),
-	Present(squeeze_word(p.squeeze)),
-]
-
-image_names : List(Engine.AttrName)
+image_names : List(Signals.AttrName)
 image_names = ["label", "color", "text-style", "scale", "width", "height", "squeeze"]
 
-image_values : Ui.ImageProps -> List([Absent, Present(Str)])
-image_values = |p| [
-	Present(image_description_word(p.description)),
-	Present(symbol_color_word(p.color, p.rendering)),
-	Present(text_style_word(p.style)),
-	Present(symbol_scale_word(p.scale, p.weight)),
-	Present(length_word(p.width)),
-	Present(length_word(p.height)),
-	Present(squeeze_word(p.squeeze)),
-]
-
-asset_image_names : List(Engine.AttrName)
+asset_image_names : List(Signals.AttrName)
 asset_image_names = ["label", "scaling", "width", "height", "squeeze"]
 
-asset_image_values : Ui.AssetImageProps -> List([Absent, Present(Str)])
-asset_image_values = |p| [
-	Present(image_description_word(p.description)),
-	Present(image_scaling_word(p.scaling)),
-	Present(length_word(p.width)),
-	Present(length_word(p.height)),
-	Present(squeeze_word(p.squeeze)),
-]
-
-text_names : List(Engine.AttrName)
+text_names : List(Signals.AttrName)
 text_names = ["text-style", "font-size", "weight", "design", "color", "overflow", "text-align", "font", "width", "height", "squeeze"]
 
-text_values : Ui.TextProps -> List([Absent, Present(Str)])
-text_values = |p| [
-	Present(text_style_word(p.style)),
-	Present(font_size_word(p.size)),
-	Present(weight_word(p.weight)),
-	Present(design_word(p.design, p.digits)),
-	Present(color_word(p.color)),
-	Present(overflow_word(p.overflow)),
-	Present(text_align_word(p.align)),
-	font_presence(p.font),
-	Present(length_word(p.width)),
-	Present(length_word(p.height)),
-	Present(squeeze_word(p.squeeze)),
-]
-
-## What the host takes for an attribute that a view doesn't have. Each is the
-## default of docs/ui.adoc, and the screen "Defaults" of tests/apps/builders
-## holds the host to it.
-usual = {
-	pane_opening: "shown",
-	pane_background: "standard",
-	length: "auto",
-	squeeze: "standard",
-	spacing: "8",
-	padding: "0 0 0 0",
-	align_down: "leading",
-	align_across: "center",
-	line_align: "top",
-	distribution: "gravity",
-	grid_columns: "auto-fill:220",
-	form_columns: "trailing leading",
-	baseline: "first-baseline",
-	box_fill: "control-background",
-	border: "none",
-	shadow: "none",
-	opacity: "1",
-	box_radius: "8",
-	box_padding: "12 12 12 12",
-	drop_radius: "10",
-	drop_padding: "16 16 16 16",
-	drop_outline: "always",
-	overlay_across: "fill",
-	overlay_size: "background",
-	overlay_down: "bottom",
-	overlay_padding: "16 16 16 16",
-	split_axis: "side-by-side",
-	divider: "thin",
-	opening_primary: "260",
-	min_primary: "140",
-	min_secondary: "180",
-	collapse: "expanded",
-	scroll_axis: "vertical",
-	scroll_width: "320",
-	scroll_height: "240",
-	list_height: "320",
-	area_border: "bezel",
-	selection_shape: "automatic",
-	grid: "none none",
-	min_row_height: "16",
-	list_background: "control-background",
-	text_background: "text-background",
-	filter: "",
-	sort: "none",
-	row_kind: "item",
-	text_style: "body",
-	font_size: "standard",
-	weight: "standard",
-	design: "inherited",
-	color: "label",
-	overflow: "truncate-tail",
-	text_align: "natural",
-	editing: "editable",
-	announcement: "polite",
-	description: "",
-	symbol_scale: "medium",
-	scaling: "fit",
-	enabled: "true",
-	size: "regular",
-	role: "normal",
-	button_bezel: "push",
-	tint: "standard",
-	substitutions: "system",
-	icon: "none",
-	title_display: "visible",
-	placeholder: "",
-	value_of: "",
-	spoken: "",
-	ticks: "none",
-	field_bezel: "square",
-	token_style: "standard",
-	field_border: "bezel",
-	field_background: "clear",
-	placement: "leading",
-	step: "1",
-	stepper_ends: "stops",
-	level_style: "continuous",
-	limit: "none",
-	well_style: "standard",
-	picker_style: "field-and-stepper",
-	precision: "minutes",
-	direction: "vertical",
-	toolbar_style: "automatic",
-	toolbar_display: "standard",
-	alert_style: "informational",
-	detail: "",
-	popover_edge: "below",
-	regions: "",
-	space: "points",
-	background: "clear",
-	pacing: "on-demand",
-	trail: "none",
-	reset: "0",
-	shader: "",
-}
-
-pane_background_word : Ui.PaneBackground -> Str
-pane_background_word = |background| match background {
-	Standard => "standard"
-	Solid(color) => "solid:${color_word(color)}"
-}
-
-expect [Standard, Solid(TextBackground), Solid(Adaptive({ light: 0xf1e7d0, dark: 0x211a13 }))].map(pane_background_word) == ["standard", "solid:text-background", "solid:adaptive:f1e7d0:211a13"]
+expect [Standard, Solid(TextBackground), Solid(Adaptive({ light: 0xf1e7d0, dark: 0x211a13 }))].map(Look.pane_background_word) == ["standard", "solid:text-background", "solid:adaptive:f1e7d0:211a13"]
 
 ## A window's side pane, or nothing.
-side_pane : Str, Ui.SidePane(ctx) -> List(Elem(ctx))
+side_pane : Str, SignalsUi.SidePane(ctx) -> List(Elem(ctx))
 side_pane = |role, pane| match pane {
 	NoPane => []
 	Pane({ opening, width, background }, content) => {
 		attrs =
-			[Engine.attr("role", role)]
-				|> add_set("opening", ListWords.pane_state_word(opening), usual.pane_opening)
-				|> add_set_s("background", background.map(pane_background_word), usual.pane_background)
+			[Signals.attr("role", role)]
+				|> add_set("opening", ListWords.pane_state_word(opening), Look.usual.pane_opening)
+				|> add_set_s("background", background.map(Look.pane_background_word), Look.usual.pane_background)
 		limits = match ListWords.pane_widths(width) {
 			Ok(Unset) => []
-			Ok(Limits({ min, max })) => [Engine.attr("min-width", min), Engine.attr("max-width", max)]
-			Err(MinAboveMax) => crash "Ui.panes: the min width of the ${role} is above its max width"
+			Ok(Limits({ min, max })) => [Signals.attr("min-width", min), Signals.attr("max-width", max)]
+			Err(MinAboveMax) => crash "SignalsUi.panes: the min width of the ${role} is above its max width"
 		}
-		[Engine.element("ui-pane", attrs.concat(limits), [content])]
+		[Signals.element("ui-pane", attrs.concat(limits), [content])]
 	}
 }
 
 ## Add an attribute unless its word is the usual one.
-add_set : List(Engine.Attr(ctx)), Engine.AttrName, Str, Str -> List(Engine.Attr(ctx))
-add_set = |attrs, name, word, usual_word| if (word == usual_word) attrs else attrs.append(Engine.attr(name, word))
+add_set : List(Signals.Attr(ctx)), Signals.AttrName, Str, Str -> List(Signals.Attr(ctx))
+add_set = |attrs, name, word, usual_word| if (word == usual_word) attrs else attrs.append(Signals.attr(name, word))
 
 ## The same for a word that can follow state. One that varies is always sent,
 ## because it can become the usual word again.
-add_set_s : List(Engine.Attr(ctx)), Engine.AttrName, Signal(ctx, Str), Str -> List(Engine.Attr(ctx))
+add_set_s : List(Signals.Attr(ctx)), Signals.AttrName, Signal(ctx, Str), Str -> List(Signals.Attr(ctx))
 add_set_s = |attrs, name, words, usual_word| match EngineHost.constant_value(words) {
 	Ok(word) => add_set(attrs, name, word, usual_word)
-	Err(Varies) => attrs.append(Engine.attr_s(name, words))
+	Err(Varies) => attrs.append(Signals.attr_s(name, words))
 }
 
 ## Add what lays the children of a stack out, except how they align.
-add_stack : List(Engine.Attr(ctx)), U32, Ui.Insets, Ui.Distribution -> List(Engine.Attr(ctx))
+add_stack : List(Signals.Attr(ctx)), U32, SignalsUi.Insets, SignalsUi.Distribution -> List(Signals.Attr(ctx))
 add_stack = |attrs, spacing, padding, distribution|
-	add_set(attrs, "spacing", spacing.to_str(), usual.spacing)
-		|> add_set("padding", insets_word(padding), usual.padding)
-		|> add_set("distribution", distribution_word(distribution), usual.distribution)
+	add_set(attrs, "spacing", spacing.to_str(), Look.usual.spacing)
+		|> add_set("padding", Look.insets_word(padding), Look.usual.padding)
+		|> add_set("distribution", Look.distribution_word(distribution), Look.usual.distribution)
 
 ## Add whether a control takes input, and its size.
-add_control : List(Engine.Attr(ctx)), Signal(ctx, Bool), Ui.ControlSize -> List(Engine.Attr(ctx))
+add_control : List(Signals.Attr(ctx)), Signal(ctx, Bool), SignalsUi.ControlSize -> List(Signals.Attr(ctx))
 add_control = |attrs, enabled, size|
-	add_set_s(attrs, "enabled", enabled.map(bool_word), usual.enabled)
-		|> add_set("size", control_size_word(size), usual.size)
+	add_set_s(attrs, "enabled", enabled.map(Look.bool_word), Look.usual.enabled)
+		|> add_set("size", Look.control_size_word(size), Look.usual.size)
 
 ## Add the frame of a list, an outline or tiles.
-add_opening : List(Engine.Attr(ctx)), U32, Ui.Length, Ui.Length -> List(Engine.Attr(ctx))
+add_opening : List(Signals.Attr(ctx)), U32, SignalsUi.Length, SignalsUi.Length -> List(Signals.Attr(ctx))
 add_opening = |attrs, opening_height, width, height|
-	add_set(attrs, "opening-height", opening_height.to_str(), usual.list_height)
+	add_set(attrs, "opening-height", opening_height.to_str(), Look.usual.list_height)
 		|> add_frame({ width, height, squeeze: Standard })
 
 ## Add the frame that AppKit draws around a scrolling area, and what is behind its content.
-add_area : List(Engine.Attr(ctx)), Ui.AreaBorder, Ui.Color, Str -> List(Engine.Attr(ctx))
+add_area : List(Signals.Attr(ctx)), SignalsUi.AreaBorder, SignalsUi.Color, Str -> List(Signals.Attr(ctx))
 add_area = |attrs, border, background, usual_background|
-	add_set(attrs, "border", ListWords.area_border_word(border), usual.area_border)
-		|> add_set("background", color_word(background), usual_background)
+	add_set(attrs, "border", ListWords.area_border_word(border), Look.usual.area_border)
+		|> add_set("background", Look.color_word(background), usual_background)
 
 ## Add a frame whose lengths are fixed values.
-add_frame : List(Engine.Attr(ctx)), Frame -> List(Engine.Attr(ctx))
+add_frame : List(Signals.Attr(ctx)), Look.Frame -> List(Signals.Attr(ctx))
 add_frame = |attrs, frame|
-	add_set(attrs, "width", length_word(frame.width), usual.length)
-		|> add_set("height", length_word(frame.height), usual.length)
-		|> add_set("squeeze", squeeze_word(frame.squeeze), usual.squeeze)
+	add_set(attrs, "width", Look.length_word(frame.width), Look.usual.length)
+		|> add_set("height", Look.length_word(frame.height), Look.usual.length)
+		|> add_set("squeeze", Look.squeeze_word(frame.squeeze), Look.usual.squeeze)
 
 ## Controls with native sizes omit frame attributes when the label is hidden.
-LabelFrame : [NaturalFrame, Framed(Frame)]
+LabelFrame : [NaturalFrame, Framed(Look.Frame)]
 
 ## A control that can show its label beside it.
-Labeled(ctx) : { tag : Engine.Tag, label : Signal(ctx, Str), size : Ui.ControlSize, placement : Ui.LabelPlacement, enabled : Signal(ctx, Bool), frame : LabelFrame, focus_name : Ui.FocusName(ctx) }
+Labeled(ctx) : { tag : Signals.Tag, label : Signal(ctx, Str), size : SignalsUi.ControlSize, placement : SignalsUi.LabelPlacement, enabled : Signal(ctx, Bool), frame : LabelFrame, focus_name : SignalsUi.FocusName(ctx) }
 
 ## The attributes that every labeled control starts with, with room for `more`
 ## that are always sent. A hidden label names the control, which keeps its own
 ## frame. Beside a visible one the stack has the requested frame, and the control
 ## fills it.
-control_attrs : Labeled(ctx), U64 -> List(Engine.Attr(ctx))
+control_attrs : Labeled(ctx), U64 -> List(Signals.Attr(ctx))
 control_attrs = |labeled, more| {
 	named = add_focus(List.with_capacity(more + 3), labeled.focus_name)
 	match labeled.placement {
 		Hidden => {
-			with_label = named.append(Engine.attr_s("label", labeled.label.map(Ui.label_attr_word)))
+			with_label = named.append(Signals.attr_s("label", labeled.label.map(SignalsUi.label_attr_word)))
 			match labeled.frame {
 				NaturalFrame => with_label
 				Framed(frame) => add_frame(with_label, frame)
@@ -4309,13 +3879,13 @@ control_attrs = |labeled, more| {
 }
 
 ## The title beside a control, in the font of the control's size. It fades with the control.
-control_title : Signal(ctx, Str), Signal(ctx, Bool), Ui.ControlSize -> Elem(ctx)
-control_title = |title, enabled, size| Engine.element("ui-text", add_control([], enabled, size), [Engine.text_s(title)])
+control_title : Signal(ctx, Str), Signal(ctx, Bool), SignalsUi.ControlSize -> Elem(ctx)
+control_title = |title, enabled, size| Signals.element("ui-text", add_control([], enabled, size), [Signals.text_s(title)])
 
 ## Draw the control, inside a stack with its label if the label is visible.
-wrap_labeled : Labeled(ctx), List(Engine.Attr(ctx)) -> Elem(ctx)
+wrap_labeled : Labeled(ctx), List(Signals.Attr(ctx)) -> Elem(ctx)
 wrap_labeled = |labeled, attrs| {
-	drawn = Engine.element(labeled.tag, attrs, [])
+	drawn = Signals.element(labeled.tag, attrs, [])
 	match labeled.placement {
 		Hidden => drawn
 		placement => {
@@ -4323,10 +3893,10 @@ wrap_labeled = |labeled, attrs| {
 				NaturalFrame => { width: Auto, height: Auto, squeeze: Standard }
 				Framed(given) => given
 			}
-			Engine.element(
+			Signals.element(
 				"ui-labeled",
-				add_set([], "placement", if (placement == Above) "above" else "leading", usual.placement) |> add_frame(frame),
-				[control_title(labeled.label.map(Ui.label_attr_word), labeled.enabled, labeled.size), drawn],
+				add_set([], "placement", if (placement == Above) "above" else "leading", Look.usual.placement) |> add_frame(frame),
+				[control_title(labeled.label.map(SignalsUi.label_attr_word), labeled.enabled, labeled.size), drawn],
 			)
 		}
 	}
@@ -4335,16 +3905,16 @@ wrap_labeled = |labeled, attrs| {
 ## The table used by tests/apps/packages stores dates without a text conversion.
 expect {
 	day = GregorianDate.parse("2024-02-29")?
-	table = Engine.Table.empty({}).insert(1.U64, day)
+	table = Signals.Table.empty({}).insert(1.U64, day)
 	table.fold(Bool.False, |_, _, value| value == day)
 }
 
 ## Empty and whitespace-only labels are unnamed, and a nonblank name keeps every character.
-expect ["", " ", "\t\r\n", "\u(00A0)", "\u(200E)", "\u(200F)"].all(|raw| Ui.accessible_label(raw) == Unnamed)
-	and ["  音量 🎵  ", "\u(200B)"].all(|raw| Ui.accessible_label(raw) == Named(raw))
+expect ["", " ", "\t\r\n", "\u(00A0)", "\u(200E)", "\u(200F)"].all(|raw| SignalsUi.accessible_label(raw) == Unnamed)
+	and ["  音量 🎵  ", "\u(200B)"].all(|raw| SignalsUi.accessible_label(raw) == Named(raw))
 
 ## Send an empty word to clear an old label. Send a nonblank label verbatim.
-expect ["", " \t", "\u(200E)\u(200F)", "  音量 🎵  ", "\u(200B)"].map(Ui.label_attr_word) == ["", "", "", "  音量 🎵  ", "\u(200B)"]
+expect ["", " \t", "\u(200E)\u(200F)", "  音量 🎵  ", "\u(200B)"].map(SignalsUi.label_attr_word) == ["", "", "", "  音量 🎵  ", "\u(200B)"]
 
 ## Hidden emits only the native control and its normalized label attribute.
 expect {
@@ -4378,47 +3948,47 @@ expect [(Above, Bool.True), (Leading, Bool.False)].all(
 ## The title beside a small control is small too, and a regular size is not sent.
 expect small_words(Small) == 3 and small_words(Regular) == 1
 
-small_words : Ui.ControlSize -> U64
+small_words : SignalsUi.ControlSize -> U64
 small_words = |size| {
-	program = Engine.program(
-		|| Ui.toggle_switch("Snap", { checked: Engine.const(Bool.True), size, label_placement: Leading, on_change: Engine.does([]) }),
+	program = Signals.program(
+		|| SignalsUi.toggle_switch("Snap", { checked: Signals.const(Bool.True), size, label_placement: Leading, on_change: Signals.does([]) }),
 	)
-	(_, commands, _) = (ProgramCore.driver(program).init)([])
+	(_, commands, _) = (Program.driver(program).init)([])
 	Str.from_utf8_lossy(commands).split_on("small").len()
 }
 
-sample_label_commands : Ui.LabelPlacement -> Str
+sample_label_commands : SignalsUi.LabelPlacement -> Str
 sample_label_commands = |label_placement| {
-	program = Engine.program(
-		|| Ui.text_area("", { label: "Memo", label_placement, width: Fixed(280), height: Fixed(100), on_input: Engine.does([]) }),
+	program = Signals.program(
+		|| SignalsUi.text_area("", { label: "Memo", label_placement, width: Fixed(280), height: Fixed(100), on_input: Signals.does([]) }),
 	)
-	(_, commands, _) = (ProgramCore.driver(program).init)([])
+	(_, commands, _) = (Program.driver(program).init)([])
 	Str.from_utf8_lossy(commands)
 }
 
-## All nine control builders send their name, including the tab bar inside Ui.tabs.
+## All nine control builders send their name, including the tab bar inside SignalsUi.tabs.
 expect {
 	names = ["Draft field", "Notes area", "Level slider", "Theme menu", "Playback mode", "Settings tabs", "Upload progress", "Import activity", "Contacts list"]
-	program = Engine.program(
-		|| Engine.state(
+	program = Signals.program(
+		|| Signals.state(
 			{},
-			|state| Ui.vstack(
+			|state| SignalsUi.vstack(
 				{},
 				[
-					Ui.text_field("", { label: "Draft field", placeholder: "", on_input: state.update(|_| {}) }),
-					Ui.text_area("", { label: "Notes area", on_input: state.update(|_| {}) }),
-					Ui.slider(Engine.const(0), { label: "Level slider", value_of: "", spoken: "", range: Engine.const({ min: 0, max: 1 }), on_input: state.update(|_| {}) }),
-					Ui.dropdown("Light", { label: "Theme menu", choices: Engine.const(Ui.choices(["Light"])), on_change: state.update(|_| {}) }),
-					Ui.segmented("Normal", { label: "Playback mode", choices: Engine.const(Ui.choices(["Normal"])), on_change: state.update(|_| {}) }),
-					Ui.tabs("General", { label: "Settings tabs", choices: Ui.choices(["General"]), on_change: state.update(|_| {}), page: |_| Ui.empty() }),
-					Ui.progress_bar(Engine.const(Idle), { label: "Upload progress" }),
-					Ui.progress_spinner(Engine.const(Indeterminate), { label: "Import activity" }),
-					Ui.list({ label: "Contacts list" }, Ui.empty()),
+					SignalsUi.text_field("", { label: "Draft field", placeholder: "", on_input: state.update(|_| {}) }),
+					SignalsUi.text_area("", { label: "Notes area", on_input: state.update(|_| {}) }),
+					SignalsUi.slider(Signals.const(0), { label: "Level slider", value_of: "", spoken: "", range: Signals.const({ min: 0, max: 1 }), on_input: state.update(|_| {}) }),
+					SignalsUi.dropdown("Light", { label: "Theme menu", choices: Signals.const(SignalsUi.choices(["Light"])), on_change: state.update(|_| {}) }),
+					SignalsUi.segmented("Normal", { label: "Playback mode", choices: Signals.const(SignalsUi.choices(["Normal"])), on_change: state.update(|_| {}) }),
+					SignalsUi.tabs("General", { label: "Settings tabs", choices: SignalsUi.choices(["General"]), on_change: state.update(|_| {}), page: |_| SignalsUi.empty() }),
+					SignalsUi.progress_bar(Signals.const(Idle), { label: "Upload progress" }),
+					SignalsUi.progress_spinner(Signals.const(Indeterminate), { label: "Import activity" }),
+					SignalsUi.list({ label: "Contacts list" }, SignalsUi.empty()),
 				],
 			),
 		),
 	)
-	(_, commands, _) = (ProgramCore.driver(program).init)([])
+	(_, commands, _) = (Program.driver(program).init)([])
 	words = Str.from_utf8_lossy(commands)
 	# ATTR stores a length-prefixed local name, a presence byte, and a length-prefixed value.
 	names.all(
@@ -4435,33 +4005,33 @@ expect {
 	time = ClockTime.parse("09:15")?
 	[(Bool.True, 0), (Bool.False, 2)].all(
 		|(is_enabled, sent)| {
-			enabled = Engine.const(is_enabled)
-			on_input = Engine.does([])
-			range = Engine.const({ min: 0, max: 1 })
-			choices = Engine.const(Ui.choices(["One"]))
+			enabled = Signals.const(is_enabled)
+			on_input = Signals.does([])
+			range = Signals.const({ min: 0, max: 1 })
+			choices = Signals.const(SignalsUi.choices(["One"]))
 			views = [
-				Ui.text_field("", { label: "Off", placeholder: "", label_placement: Leading, enabled, on_input }),
-				Ui.caret_field(Engine.const({ text: "", selection: { start: 0, end: 0 } }), { label: "Off", placeholder: "", label_placement: Leading, enabled, on_edit: Engine.does([]), on_select: Engine.does([]) }),
-				Ui.secure_field("", { label: "Off", placeholder: "", label_placement: Leading, enabled, on_input }),
-				Ui.search_field("", { label: "Off", placeholder: "", label_placement: Leading, enabled, on_input }),
-				Ui.combo_box("", { label: "Off", placeholder: "", label_placement: Leading, enabled, on_input, suggestions: Engine.const([]) }),
-				Ui.token_field(Engine.const([]), { label: "Off", placeholder: "", label_placement: Leading, enabled, on_change: Engine.does([]) }),
-				Ui.text_area("", { label: "Off", label_placement: Leading, enabled, on_input }),
-				Ui.toggle_switch("Off", { checked: Engine.const(Bool.True), label_placement: Leading, enabled, on_change: Engine.does([]) }),
-				Ui.slider(Engine.const(0), { label: "Off", value_of: "", spoken: "", label_placement: Leading, enabled, range, on_input: Engine.does([]) }),
-				Ui.stepper(Engine.const(0), { label: "Off", label_placement: Leading, enabled, range, on_change: Engine.does([]) }),
-				Ui.level_indicator(Engine.const(0), { label: "Off", label_placement: Leading, enabled, range }),
-				Ui.color_well(Engine.const(0), { label: "Off", label_placement: Leading, enabled, on_change: Engine.does([]) }),
-				Ui.date_picker(Engine.const(day), { label: "Off", label_placement: Leading, enabled, on_change: Engine.does([]) }),
-				Ui.time_picker(Engine.const(time), { label: "Off", label_placement: Leading, enabled, on_change: Engine.does([]) }),
-				Ui.dropdown("One", { label: "Off", label_placement: Leading, enabled, choices, on_change: on_input }),
-				Ui.segmented("One", { label: "Off", label_placement: Leading, enabled, choices, on_change: on_input }),
-				Ui.radio_group("One", { label: "Off", label_placement: Leading, enabled, choices, on_change: on_input }),
-				Ui.disclosure({ title: "Off", expanded: Engine.const(Bool.False), enabled, on_toggle: Engine.does([]) }, || Ui.empty()),
+				SignalsUi.text_field("", { label: "Off", placeholder: "", label_placement: Leading, enabled, on_input }),
+				SignalsUi.caret_field(Signals.const({ text: "", selection: { start: 0, end: 0 } }), { label: "Off", placeholder: "", label_placement: Leading, enabled, on_edit: Signals.does([]), on_select: Signals.does([]) }),
+				SignalsUi.secure_field("", { label: "Off", placeholder: "", label_placement: Leading, enabled, on_input }),
+				SignalsUi.search_field("", { label: "Off", placeholder: "", label_placement: Leading, enabled, on_input }),
+				SignalsUi.combo_box("", { label: "Off", placeholder: "", label_placement: Leading, enabled, on_input, suggestions: Signals.const([]) }),
+				SignalsUi.token_field(Signals.const([]), { label: "Off", placeholder: "", label_placement: Leading, enabled, on_change: Signals.does([]) }),
+				SignalsUi.text_area("", { label: "Off", label_placement: Leading, enabled, on_input }),
+				SignalsUi.toggle_switch("Off", { checked: Signals.const(Bool.True), label_placement: Leading, enabled, on_change: Signals.does([]) }),
+				SignalsUi.slider(Signals.const(0), { label: "Off", value_of: "", spoken: "", label_placement: Leading, enabled, range, on_input: Signals.does([]) }),
+				SignalsUi.stepper(Signals.const(0), { label: "Off", label_placement: Leading, enabled, range, on_change: Signals.does([]) }),
+				SignalsUi.level_indicator(Signals.const(0), { label: "Off", label_placement: Leading, enabled, range }),
+				SignalsUi.color_well(Signals.const(0), { label: "Off", label_placement: Leading, enabled, on_change: Signals.does([]) }),
+				SignalsUi.date_picker(Signals.const(day), { label: "Off", label_placement: Leading, enabled, on_change: Signals.does([]) }),
+				SignalsUi.time_picker(Signals.const(time), { label: "Off", label_placement: Leading, enabled, on_change: Signals.does([]) }),
+				SignalsUi.dropdown("One", { label: "Off", label_placement: Leading, enabled, choices, on_change: on_input }),
+				SignalsUi.segmented("One", { label: "Off", label_placement: Leading, enabled, choices, on_change: on_input }),
+				SignalsUi.radio_group("One", { label: "Off", label_placement: Leading, enabled, choices, on_change: on_input }),
+				SignalsUi.disclosure({ title: "Off", expanded: Signals.const(Bool.False), enabled, on_toggle: Signals.does([]) }, || SignalsUi.empty()),
 			]
 			views.all(
 				|view| {
-					(_, commands, _) = (ProgramCore.driver(Engine.program(|| view)).init)([])
+					(_, commands, _) = (Program.driver(Signals.program(|| view)).init)([])
 					Str.from_utf8_lossy(commands).split_on("enabled").len() == sent + 1
 				},
 			)
@@ -4471,472 +4041,162 @@ expect {
 
 ## Name the element for focus, if the app gave it a name. The host sees the name
 ## too, and passes the focus to the next control that has it.
-add_focus : List(Engine.Attr(ctx)), Ui.FocusName(ctx) -> List(Engine.Attr(ctx))
+add_focus : List(Signals.Attr(ctx)), SignalsUi.FocusName(ctx) -> List(Signals.Attr(ctx))
 add_focus = |attrs, focus_name| match focus_name {
 	Unnamed => attrs
-	Named(name) => attrs.append(Engine.ref_s(name)).append(Engine.attr_s("focus-name", name))
+	Named(name) => attrs.append(Signals.ref_s(name)).append(Signals.attr_s("focus-name", name))
 }
 
 ## Listen for an event only when the app handles it.
-add_handler : List(Engine.Attr(ctx)), Engine.EventType, [Ignored, Handled(Handler(ctx))] -> List(Engine.Attr(ctx))
+add_handler : List(Signals.Attr(ctx)), Signals.EventType, [Ignored, Handled(Handler(ctx))] -> List(Signals.Attr(ctx))
 add_handler = |attrs, event, handled| match handled {
 	Ignored => attrs
-	Handled(handler) => attrs.append(Engine.on(event, handler))
+	Handled(handler) => attrs.append(Signals.on(event, handler))
 }
 
 ## Unnamed controls carry no reference attribute.
 expect (add_focus([], Unnamed)).is_empty()
 
 ## A named control carries a reference and its name, including a signal name.
-expect (add_focus([], Named(Engine.const("draft")))).len() == 2
+expect (add_focus([], Named(Signals.const("draft")))).len() == 2
 
 ## Each named builder registers its own native element for focus. The engine
 ## emits one REF per name at the end of mount, in command order.
 expect {
 	names = ["button", "link", "submit", "field", "secure", "search", "combo", "area", "check", "disclosure", "slider", "dropdown", "segments", "tabs", "files", "list", "split"]
 	program = ProgramCore.program(
-		|| Engine.state(
+		|| Signals.state(
 			{},
 			|state| {
-				changes = Engine.watch(Engine.const({}), |_| names.map(|name| Engine.command(Focus(name))), Engine.ignore({}))
-				Ui.vstack(
+				changes = Signals.watch(Signals.const({}), |_| names.map(|name| Signals.command(Focus(name))), Signals.ignore({}))
+				SignalsUi.vstack(
 					{},
 					[
-						Ui.button("Button", { on_press: state.update(|_| {}), focus_name: Named("button") }),
-						Ui.link("Link", { on_press: state.update(|_| {}), focus_name: Named("link") }),
-						Ui.submit_button("Submit", { focus_name: Named("submit") }),
-						Ui.text_field("", { label: "Draft", placeholder: "", on_input: state.update(|_| {}), focus_name: Named("field") }),
-						Ui.secure_field("", { label: "Password", placeholder: "", on_input: state.update(|_| {}), focus_name: Named("secure") }),
-						Ui.search_field("", { label: "Search", placeholder: "", on_input: state.update(|_| {}), focus_name: Named("search") }),
-						Ui.combo_box("", { label: "City", placeholder: "", suggestions: Engine.const([]), on_input: state.update(|_| {}), focus_name: Named("combo") }),
-						Ui.text_area("", { label: "Notes", on_input: state.update(|_| {}), focus_name: Named("area") }),
-						Ui.checkbox("Check", { checked: Engine.const(Bool.False), on_change: state.update(|_| {}), focus_name: Named("check") }),
-						Ui.disclosure({ title: "Disclosure", expanded: Engine.const(Bool.False), on_toggle: state.update(|_| {}), focus_name: Named("disclosure") }, || Ui.empty()),
-						Ui.slider(Engine.const(0), { label: "Level", value_of: "", spoken: "", range: Engine.const({ min: 0, max: 1 }), on_input: state.update(|_| {}), focus_name: Named("slider") }),
-						Ui.dropdown("One", { label: "Choice", choices: Engine.const(Ui.choices(["One"])), on_change: state.update(|_| {}), focus_name: Named("dropdown") }),
-						Ui.segmented("One", { label: "Mode", choices: Engine.const(Ui.choices(["One"])), on_change: state.update(|_| {}), focus_name: Named("segments") }),
-						Ui.tabs("One", { label: "Page", choices: Ui.choices(["One"]), on_change: state.update(|_| {}), focus_name: Named("tabs"), page: |_| Ui.empty() }),
-						Ui.file_button("Open", { on_files: state.update(|_| {}), focus_name: Named("files") }),
-						Ui.list({ label: "Items", focus_name: Named("list") }, Ui.empty()),
-						Ui.split({ focus_name: Named("split") }, { primary: Ui.empty(), secondary: Ui.empty() }),
+						SignalsUi.button("Button", { on_press: state.update(|_| {}), focus_name: Named("button") }),
+						SignalsUi.link("Link", { on_press: state.update(|_| {}), focus_name: Named("link") }),
+						SignalsUi.submit_button("Submit", { focus_name: Named("submit") }),
+						SignalsUi.text_field("", { label: "Draft", placeholder: "", on_input: state.update(|_| {}), focus_name: Named("field") }),
+						SignalsUi.secure_field("", { label: "Password", placeholder: "", on_input: state.update(|_| {}), focus_name: Named("secure") }),
+						SignalsUi.search_field("", { label: "Search", placeholder: "", on_input: state.update(|_| {}), focus_name: Named("search") }),
+						SignalsUi.combo_box("", { label: "City", placeholder: "", suggestions: Signals.const([]), on_input: state.update(|_| {}), focus_name: Named("combo") }),
+						SignalsUi.text_area("", { label: "Notes", on_input: state.update(|_| {}), focus_name: Named("area") }),
+						SignalsUi.checkbox("Check", { checked: Signals.const(Bool.False), on_change: state.update(|_| {}), focus_name: Named("check") }),
+						SignalsUi.disclosure({ title: "Disclosure", expanded: Signals.const(Bool.False), on_toggle: state.update(|_| {}), focus_name: Named("disclosure") }, || SignalsUi.empty()),
+						SignalsUi.slider(Signals.const(0), { label: "Level", value_of: "", spoken: "", range: Signals.const({ min: 0, max: 1 }), on_input: state.update(|_| {}), focus_name: Named("slider") }),
+						SignalsUi.dropdown("One", { label: "Choice", choices: Signals.const(SignalsUi.choices(["One"])), on_change: state.update(|_| {}), focus_name: Named("dropdown") }),
+						SignalsUi.segmented("One", { label: "Mode", choices: Signals.const(SignalsUi.choices(["One"])), on_change: state.update(|_| {}), focus_name: Named("segments") }),
+						SignalsUi.tabs("One", { label: "Page", choices: SignalsUi.choices(["One"]), on_change: state.update(|_| {}), focus_name: Named("tabs"), page: |_| SignalsUi.empty() }),
+						SignalsUi.file_button("Open", { on_files: state.update(|_| {}), focus_name: Named("files") }),
+						SignalsUi.list({ label: "Items", focus_name: Named("list") }, SignalsUi.empty()),
+						SignalsUi.split({ focus_name: Named("split") }, { primary: SignalsUi.empty(), secondary: SignalsUi.empty() }),
 						changes,
 					],
 				)
 			},
 		),
 	)
-	(_, commands, _) = (ProgramCore.driver(program).init)([])
+	(_, commands, _) = (Program.driver(program).init)([])
 	refs = commands.take_last(names.len() * 6)
 	names.map_with_index(|_, index| refs.sublist({ start: index * 6, len: 2 })) == names.map(|_| [18, 1])
 }
 
 ## Add the look of a horizontal stack or a row to `attrs`.
-horizontal_attrs : Ui.HStackProps, List(Engine.Attr(ctx)) -> List(Engine.Attr(ctx))
+horizontal_attrs : SignalsUi.HStackProps, List(Signals.Attr(ctx)) -> List(Signals.Attr(ctx))
 horizontal_attrs = |props, attrs|
 	add_stack(attrs, props.spacing, props.padding, props.distribution)
-		|> add_set("align", vertical_align_word(props.align), usual.align_across)
+		|> add_set("align", Look.vertical_align_word(props.align), Look.usual.align_across)
 		|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze })
 
 ## What every button sends, with its role and `own`, which says what it does.
-button_attrs : Str, Engine.Attr(ctx), ButtonLook(ctx) -> List(Engine.Attr(ctx))
+button_attrs : Str, Signals.Attr(ctx), ButtonLook(ctx) -> List(Signals.Attr(ctx))
 button_attrs = |role, own, props|
 	[own]
-		|> add_set("role", role, usual.role)
-		|> add_set_s("enabled", props.enabled.map(bool_word), usual.enabled)
-		|> add_set("bezel", bezel_word(props.bezel), usual.button_bezel)
-		|> add_set("tint", tint_word(props.tint), usual.tint)
-		|> add_set("icon", icon_word(props.icon), usual.icon)
-		|> add_set("title-display", title_display_word(props.title_display), usual.title_display)
-		|> add_set("size", control_size_word(props.size), usual.size)
+		|> add_set("role", role, Look.usual.role)
+		|> add_set_s("enabled", props.enabled.map(Look.bool_word), Look.usual.enabled)
+		|> add_set("bezel", Look.bezel_word(props.bezel), Look.usual.button_bezel)
+		|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+		|> add_set("icon", Look.icon_word(props.icon), Look.usual.icon)
+		|> add_set("title-display", Look.title_display_word(props.title_display), Look.usual.title_display)
+		|> add_set("size", Look.control_size_word(props.size), Look.usual.size)
 		|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze })
 		|> add_focus(props.focus_name)
 
-FieldLook(ctx) : { focus_name : Ui.FocusName(ctx), label : Signal(ctx, Str), label_placement : Ui.LabelPlacement, on_input : Handler(ctx), placeholder : Signal(ctx, Str), border : Ui.FieldBorder, tint : Ui.Tint, substitutions : Ui.Substitutions, enabled : Signal(ctx, Bool), size : Ui.ControlSize, width : Ui.Length, squeeze : Ui.Squeeze }
+FieldLook(ctx) : { focus_name : SignalsUi.FocusName(ctx), label : Signal(ctx, Str), label_placement : SignalsUi.LabelPlacement, on_input : Handler(ctx), placeholder : Signal(ctx, Str), border : SignalsUi.FieldBorder, tint : SignalsUi.Tint, substitutions : SignalsUi.Substitutions, enabled : Signal(ctx, Bool), size : SignalsUi.ControlSize, width : SignalsUi.Length, squeeze : SignalsUi.Squeeze }
 
 ## The text of a field and the edits the user makes to it, as one pair, so
 ## that text stored as it was typed is not sent back to the field.
-edited_text : Signal(ctx, Str), Handler(ctx) -> Engine.Attr(ctx)
-edited_text = |value, on_input| Engine.attr_edited({ name: "value", value, event: "input", shown: |sent| sent, on_edit: on_input })
+edited_text : Signal(ctx, Str), Handler(ctx) -> Signals.Attr(ctx)
+edited_text = |value, on_input| Signals.attr_edited({ name: "value", value, event: "input", shown: |sent| sent, on_edit: on_input })
 
-labelled_field : Engine.Tag, Signal(ctx, Str), FieldLook(ctx), [NoSuggestions, Suggesting(Signal(ctx, List(Str)))] -> Elem(ctx)
+labelled_field : Signals.Tag, Signal(ctx, Str), FieldLook(ctx), [NoSuggestions, Suggesting(Signal(ctx, List(Str)))] -> Elem(ctx)
 labelled_field = |name, value, props, suggestions| {
 	labeled = { tag: name, label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }), focus_name: props.focus_name }
 	attrs = control_attrs(labeled, 1)
 		.append(edited_text(value, props.on_input))
-		|> add_set_s("placeholder", props.placeholder, usual.placeholder)
+		|> add_set_s("placeholder", props.placeholder, Look.usual.placeholder)
 		|> add_field_border(props.border)
-		|> add_set("tint", tint_word(props.tint), usual.tint)
-		|> add_set("substitutions", substitutions_word(props.substitutions, Inherited), usual.substitutions)
+		|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+		|> add_set("substitutions", Look.substitutions_word(props.substitutions, Inherited), Look.usual.substitutions)
 		|> add_control(props.enabled, props.size)
 	wrap_labeled(
 		labeled,
 		match suggestions {
 			NoSuggestions => attrs
-			Suggesting(words) => attrs.append(Engine.attr_s("suggestions", words.map(UiWords.lines)))
+			Suggesting(words) => attrs.append(Signals.attr_s("suggestions", words.map(UiWords.lines)))
 		},
 	)
 }
 
 ## Add the frame of a field, and its colours when it has none.
-add_field_border : List(Engine.Attr(ctx)), Ui.FieldBorder -> List(Engine.Attr(ctx))
+add_field_border : List(Signals.Attr(ctx)), SignalsUi.FieldBorder -> List(Signals.Attr(ctx))
 add_field_border = |attrs, border| match border {
 	Bezel => attrs
 	NoBorder({ color, background }) =>
 		attrs
-			|> add_set("border", "none", usual.field_border)
-			|> add_set("color", color_word(color), usual.color)
-			|> add_set("background", color_word(background), usual.field_background)
+			|> add_set("border", "none", Look.usual.field_border)
+			|> add_set("color", Look.color_word(color), Look.usual.color)
+			|> add_set("background", Look.color_word(background), Look.usual.field_background)
 }
 
-token_style_word : Ui.TokenStyle -> Str
-token_style_word = |style| match style {
-	Standard => "standard"
-	Squared => "squared"
-	PlainSquared => "plain-squared"
-}
-
-expect [Standard, Squared, PlainSquared].map(token_style_word) == ["standard", "squared", "plain-squared"]
-
-date_limit_word : Ui.DateLimit -> Str
-date_limit_word = |limit| match limit {
-	NoLimit => "none"
-	Limit(date) => date.to_text()
-}
+expect [Standard, Squared, PlainSquared].map(Look.token_style_word) == ["standard", "squared", "plain-squared"]
 
 ChoiceLook(ctx) : {
-	choices : Signal(ctx, List(Ui.Choice)),
+	choices : Signal(ctx, List(SignalsUi.Choice)),
 	on_change : Handler(ctx),
 	enabled : Signal(ctx, Bool),
-	size : Ui.ControlSize,
+	size : SignalsUi.ControlSize,
 }
 
 ## What a control with choices sends, with room for one attribute of its own.
 ## The host finds the choice for the key, and answers with the key of a pick.
-choice_attrs : Labeled(ctx), Signal(ctx, Str), ChoiceLook(ctx) -> List(Engine.Attr(ctx))
+choice_attrs : Labeled(ctx), Signal(ctx, Str), ChoiceLook(ctx) -> List(Signals.Attr(ctx))
 choice_attrs = |labeled, selected, props|
 	control_attrs(labeled, 3)
-		.append(Engine.attr_s("choices", props.choices.map(UiWords.choice_lines)))
-		.append(Engine.attr_s("value", selected))
-		.append(Engine.on("change", props.on_change))
+		.append(Signals.attr_s("choices", props.choices.map(UiWords.choice_lines)))
+		.append(Signals.attr_s("value", selected))
+		.append(Signals.on("change", props.on_change))
 		|> add_control(props.enabled, props.size)
 
-pictures_word : [Skip, Take] -> Str
-pictures_word = |pictures| match pictures {
-	Skip => "skip"
-	Take => "take"
-}
-
-drop_outline_word : Ui.DropOutline -> Str
-drop_outline_word = |outline| match outline {
-	Always => "always"
-	WhileDragging => "while-dragging"
-}
-
-folders_word : [Refuse, Take] -> Str
-folders_word = |folders| match folders {
-	Refuse => "refuse"
-	Take => "take"
-}
-
-bool_word : Bool -> Str
-bool_word = |on| if (on) "true" else "false"
-
-length_word : Ui.Length -> Str
-length_word = |length|
-	match length {
-		Auto => "auto"
-		Fill => "fill"
-		FillAtLeast(points) => "fill-at-least:${points.to_str()}"
-		FillAtMost(points) => "fill-at-most:${points.to_str()}"
-		Fixed(points) => "fixed:${points.to_str()}"
-		AtLeast(points) => "at-least:${points.to_str()}"
-		AtMost(points) => "at-most:${points.to_str()}"
-		Between({ min, max }) => "between:${min.to_str()}:${max.to_str()}"
-	}
-
-squeeze_word : Ui.Squeeze -> Str
-squeeze_word = |squeeze|
-	match squeeze {
-		Standard => "standard"
-		Yield => "yield"
-		Resist => "resist"
-	}
-
-## Top, leading, bottom and trailing, in points.
-insets_word : Ui.Insets -> Str
-insets_word = |insets| {
-	word = |top, leading, bottom, trailing| Str.join_with([top.to_str(), leading.to_str(), bottom.to_str(), trailing.to_str()], " ")
-	match insets {
-		Zero => "0 0 0 0"
-		All(points) => word(points, points, points, points)
-		Axes({ horizontal, vertical }) => word(vertical, horizontal, vertical, horizontal)
-		Each({ top, leading, bottom, trailing }) => word(top, leading, bottom, trailing)
-	}
-}
-
-horizontal_align_word : Ui.HorizontalAlign -> Str
-horizontal_align_word = |align|
-	match align {
-		Leading => "leading"
-		Center => "center"
-		Trailing => "trailing"
-		Fill => "fill"
-	}
-
-vertical_align_word : Ui.VerticalAlign -> Str
-vertical_align_word = |align|
-	match align {
-		Top => "top"
-		Center => "center"
-		Bottom => "bottom"
-		FirstBaseline => "first-baseline"
-		Fill => "fill"
-	}
-
-distribution_word : Ui.Distribution -> Str
-distribution_word = |distribution|
-	match distribution {
-		Gravity => "gravity"
-		Fill => "fill"
-		FillEqually => "fill-equally"
-		FillProportionally => "fill-proportionally"
-		EqualSpacing => "equal-spacing"
-		EqualCentering => "equal-centering"
-	}
-
-text_style_word : Ui.TextStyle -> Str
-text_style_word = |style|
-	match style {
-		LargeTitle => "large-title"
-		Title1 => "title1"
-		Title2 => "title2"
-		Title3 => "title3"
-		Headline => "headline"
-		Subheadline => "subheadline"
-		Body => "body"
-		Callout => "callout"
-		Footnote => "footnote"
-		Caption1 => "caption1"
-		Caption2 => "caption2"
-	}
-
-font_size_word : Ui.FontSize -> Str
-font_size_word = |size|
-	match size {
-		Standard => "standard"
-		Fixed(points) => points.to_str()
-	}
-
-weight_word : Ui.Weight -> Str
-weight_word = |weight|
-	match weight {
-		Standard => "standard"
-		Light => "light"
-		Regular => "regular"
-		Medium => "medium"
-		Semibold => "semibold"
-		Bold => "bold"
-		Heavy => "heavy"
-	}
-
-## The design and its digits are one word, because together they name one font.
-design_word : Ui.Design, Ui.Digits -> Str
-design_word = |design, digits|
-	match (design, digits) {
-		(Inherited, Standard) => "inherited"
-		(Inherited, Monospaced) => "monospaced-digits"
-		(Proportional, Standard) => "proportional"
-		(Proportional, Monospaced) => "proportional-monospaced-digits"
-		(Rounded, Standard) => "rounded"
-		(Rounded, Monospaced) => "rounded-monospaced-digits"
-		(Serif, Standard) => "serif"
-		(Serif, Monospaced) => "serif-monospaced-digits"
-		(Monospaced, _) => "monospaced"
-	}
-
 ## Every design can keep its digits still, and a monospaced one always does.
-expect [Inherited, Proportional, Rounded, Serif, Monospaced].map(|design| [Standard, Monospaced].map(|digits| design_word(design, digits)))
+expect [Inherited, Proportional, Rounded, Serif, Monospaced].map(|design| [Standard, Monospaced].map(|digits| Look.design_word(design, digits)))
 	== [["inherited", "monospaced-digits"], ["proportional", "proportional-monospaced-digits"], ["rounded", "rounded-monospaced-digits"], ["serif", "serif-monospaced-digits"], ["monospaced", "monospaced"]]
 
-overflow_word : Ui.TextOverflow -> Str
-overflow_word = |overflow|
-	match overflow {
-		Clip => "clip"
-		TruncateHead => "truncate-head"
-		TruncateMiddle => "truncate-middle"
-		TruncateTail => "truncate-tail"
-		Wrap => "wrap"
-		WrapUpTo(lines) => "wrap:${lines.to_str()}"
-	}
-
-text_align_word : Ui.TextAlign -> Str
-text_align_word = |align|
-	match align {
-		Natural => "natural"
-		Leading => "leading"
-		Center => "center"
-		Trailing => "trailing"
-		Justified => "justified"
-	}
-
-tint_word : Ui.Tint -> Str
-tint_word = |tint| match tint {
-	Standard => "standard"
-	Tinted(color) => color_word(color)
-}
-
 ## A tint is sent only when the app gives one, and then as the word of its colour.
-expect [Standard, Tinted(Purple), Tinted(Adaptive({ light: 0x1a3359, dark: 0xbfd9ff }))].map(tint_word) == ["standard", "purple", "adaptive:1a3359:bfd9ff"]
+expect [Standard, Tinted(Purple), Tinted(Adaptive({ light: 0x1a3359, dark: 0xbfd9ff }))].map(Look.tint_word) == ["standard", "purple", "adaptive:1a3359:bfd9ff"]
 
-## The design is the view's own. One that comes from a `Ui.font` is a look and says nothing of the text.
-substitutions_word : Ui.Substitutions, Ui.Design -> Str
-substitutions_word = |substitutions, design| match (substitutions, design) {
-	(Off, _) | (Automatic, Monospaced) => "off"
-	(System, _) | (Automatic, _) => "system"
-}
-
-expect [Automatic, System, Off].map(|choice| [Inherited, Serif, Monospaced].map(|design| substitutions_word(choice, design)))
+expect [Automatic, System, Off].map(|choice| [Inherited, Serif, Monospaced].map(|design| Look.substitutions_word(choice, design)))
 	== [["system", "system", "off"], ["system", "system", "system"], ["off", "off", "off"]]
 
-color_word : Ui.Color -> Str
-color_word = UiWords.encode_color
-
-control_size_word : Ui.ControlSize -> Str
-control_size_word = |size|
-	match size {
-		Mini => "mini"
-		Small => "small"
-		Regular => "regular"
-		Large => "large"
-	}
-
-bezel_word : Ui.Bezel -> Str
-bezel_word = |bezel|
-	match bezel {
-		Push => "push"
-		FlexiblePush => "flexible-push"
-		Toolbar => "toolbar"
-		AccessoryBar => "accessory-bar"
-		Badge => "badge"
-		Circular => "circular"
-		SmallSquare => "small-square"
-		Borderless => "borderless"
-		Help => "help"
-		Face({ fill, border, radius, color, pressed }) => {
-			held = match pressed {
-				Shaded => ""
-				Look(look) => ";${face_word(look)}"
-			}
-			"face;${radius.to_str()};${face_word({ fill, border, color })}${held}"
-		}
-	}
-
-face_word : { fill : Ui.FaceFill, border : Ui.Border, color : Ui.Color } -> Str
-face_word = |{ fill, border, color }| {
-	filled = match fill {
-		Solid(plain) => color_word(plain)
-		Gradient(colors) => fill_word(Gradient(colors))
-	}
-	"${filled};${border_word(border)};${color_word(color)}"
-}
-
 ## A help button sends the native help bezel word.
-expect bezel_word(Help) == "help"
+expect Look.bezel_word(Help) == "help"
 
 ## A face has its radius and its look, and another look while it is held if the app gives one.
-expect bezel_word(Face({ fill: Solid(Pink), radius: 99 })) == "face;99;pink;none;label"
-	and bezel_word(Face({ fill: Gradient({ colors: [Blue, Purple] }), border: Line({ color: Red, width: 1 }), pressed: Look({ fill: Solid(Blue), border: NoBorder, color: Yellow }) })) == "face;8;gradient:to-bottom:blue,purple;line:1:red;label;blue;none;yellow"
-
-role_word : Ui.ButtonRole -> Str
-role_word = |role|
-	match role {
-		Normal => "normal"
-		Default => "default"
-		Cancel => "cancel"
-		Destructive => "destructive"
-	}
-
-icon_word : Ui.Icon -> Str
-icon_word = |icon|
-	match icon {
-		NoIcon => "none"
-		Symbol(name) => "symbol:${name}"
-	}
-
-title_display_word : Ui.TitleDisplay -> Str
-title_display_word = |display|
-	match display {
-		Visible => "visible"
-		Hidden => "hidden"
-	}
-
-border_word : Ui.Border -> Str
-border_word = |border|
-	match border {
-		NoBorder => "none"
-		Line({ color, width }) => "line:${width.to_str()}:${color_word(color)}"
-		Dashed({ color, width }) => "dashed:${width.to_str()}:${color_word(color)}"
-		Sides({ colors: All(color), widths }) => "sides:${insets_word(Each(widths))}:${color_word(color)}"
-		Sides({ colors: Each({ top, leading, bottom, trailing }), widths }) => "sides:${insets_word(Each(widths))}:${Str.join_with([top, leading, bottom, trailing].map(color_word), ",")}"
-	}
-
-fill_word : Ui.BoxFill -> Str
-fill_word = |fill|
-	match fill {
-		Solid(color) => color_word(color)
-		Material(material) => "material:${Ui.encode_window_background(Material(material))}"
-		MaterialBehindWindow(material) => "material-behind-window:${Ui.encode_window_background(Material(material))}"
-		Gradient({ colors, direction }) => "gradient:${gradient_direction_word(direction)}:${Str.join_with(colors.map(color_word), ",")}"
-		Label => color_word(Label)
-		SecondaryLabel => color_word(SecondaryLabel)
-		TertiaryLabel => color_word(TertiaryLabel)
-		QuaternaryLabel => color_word(QuaternaryLabel)
-		Accent => color_word(Accent)
-		Link => color_word(Link)
-		PlaceholderText => color_word(PlaceholderText)
-		Separator => color_word(Separator)
-		WindowBackground => color_word(WindowBackground)
-		ControlBackground => color_word(ControlBackground)
-		UnderPageBackground => color_word(UnderPageBackground)
-		TextBackground => color_word(TextBackground)
-		SelectedContentBackground => color_word(SelectedContentBackground)
-		Red => color_word(Red)
-		Orange => color_word(Orange)
-		Yellow => color_word(Yellow)
-		Green => color_word(Green)
-		Mint => color_word(Mint)
-		Teal => color_word(Teal)
-		Cyan => color_word(Cyan)
-		Blue => color_word(Blue)
-		Indigo => color_word(Indigo)
-		Purple => color_word(Purple)
-		Pink => color_word(Pink)
-		Brown => color_word(Brown)
-		Gray => color_word(Gray)
-		Clear => color_word(Clear)
-		Adaptive(pair) => color_word(Adaptive(pair))
-	}
-
-gradient_direction_word : Ui.GradientDirection -> Str
-gradient_direction_word = |direction|
-	match direction {
-		ToBottom => "to-bottom"
-		ToTrailing => "to-trailing"
-		ToBottomTrailing => "to-bottom-trailing"
-		ToTopTrailing => "to-top-trailing"
-	}
-
-## The blur, the offset across and down, the opacity and the colour.
-shadow_word : Ui.Shadow -> Str
-shadow_word = |shadow|
-	match shadow {
-		NoShadow => "none"
-		DropShadow({ blur, across, down, opacity, color }) => "drop:${blur.to_str()} ${across.to_str()} ${down.to_str()} ${num(opacity)}:${color_word(color)}"
-	}
+expect Look.bezel_word(Face({ fill: Solid(Pink), radius: 99 })) == "face;99;pink;none;label"
+	and Look.bezel_word(Face({ fill: Gradient({ colors: [Blue, Purple] }), border: Line({ color: Red, width: 1 }), pressed: Look({ fill: Solid(Blue), border: NoBorder, color: Yellow }) })) == "face;8;gradient:to-bottom:blue,purple;line:1:red;label;blue;none;yellow"
 
 ## Each fill of a box in its grammar. A colour has the same word however it is given.
 expect {
-	fills : List(Ui.BoxFill)
+	fills : List(SignalsUi.BoxFill)
 	fills = [
 		TextBackground,
 		Solid(TextBackground),
@@ -4946,7 +4206,7 @@ expect {
 		Gradient({ colors: [Blue, Adaptive({ light: 0x24404b, dark: 0xF0F0F0 }), Clear] }),
 		Gradient({ colors: [], direction: ToTopTrailing }),
 	]
-	fills.map(fill_word)
+	fills.map(Look.fill_word)
 		== [
 			"text-background",
 			"text-background",
@@ -4959,73 +4219,43 @@ expect {
 }
 
 ## A shadow and lines on single sides in their grammar.
-expect shadow_word(NoShadow) == "none"
-	and shadow_word(DropShadow({})) == "drop:8 0 2 0.25:adaptive:000000:000000"
-	and shadow_word(DropShadow({ blur: 12, across: -3, down: 4, opacity: 0.5, color: Accent })) == "drop:12 -3 4 0.5:accent"
-	and border_word(Sides({ colors: All(Separator), widths: { bottom: 1, leading: 3 } })) == "sides:0 3 1 0:separator"
-	and border_word(Sides({ colors: Each({ top: Red, leading: Blue, bottom: Label, trailing: Separator }), widths: { top: 2, bottom: 1 } })) == "sides:2 0 1 0:red,blue,label,separator"
+expect Look.shadow_word(NoShadow) == "none"
+	and Look.shadow_word(DropShadow({})) == "drop:8 0 2 0.25:adaptive:000000:000000"
+	and Look.shadow_word(DropShadow({ blur: 12, across: -3, down: 4, opacity: 0.5, color: Accent })) == "drop:12 -3 4 0.5:accent"
+	and Look.border_word(Sides({ colors: All(Separator), widths: { bottom: 1, leading: 3 } })) == "sides:0 3 1 0:separator"
+	and Look.border_word(Sides({ colors: Each({ top: Red, leading: Blue, bottom: Label, trailing: Separator }), widths: { top: 2, bottom: 1 } })) == "sides:2 0 1 0:red,blue,label,separator"
 
 ## A box with the usual look sends no attribute of its own, also when its props
 ## are a signal and the look has a shadow or an opacity.
-expect box_values({}).keep_if(|value| value == Absent).len() == 2
-	and box_values({ shadow: DropShadow({}), opacity: 0.5 }).all(|value| value != Absent)
-	and num(1) == usual.opacity
+expect Look.box_values({}).keep_if(|value| value == Absent).len() == 2
+	and Look.box_values({ shadow: DropShadow({}), opacity: 0.5 }).all(|value| value != Absent)
+	and Look.num(1) == Look.usual.opacity
 
-## The scale of a symbol, and after a colon a weight in place of the style's.
-symbol_scale_word : Ui.SymbolScale, Ui.Weight -> Str
-symbol_scale_word = |scale, weight| {
-	word = match scale {
-		Small => "small"
-		Medium => "medium"
-		Large => "large"
-	}
-	if (weight == Standard) word else "${word}:${weight_word(weight)}"
-}
+expect Look.symbol_scale_word(Medium, Standard) == "medium" and Look.symbol_scale_word(Large, Bold) == "large:bold"
 
-expect symbol_scale_word(Medium, Standard) == "medium" and symbol_scale_word(Large, Bold) == "large:bold"
-
-## All the colours of a symbol in one word. The colours of its layers follow
-## `palette:` in their order, with a space between them.
-symbol_color_word : Ui.Color, Ui.SymbolRendering -> Str
-symbol_color_word = |color, rendering|
-	match rendering {
-		Monochrome => color_word(color)
-		Hierarchical => "hierarchical:${color_word(color)}"
-		TwoColors(behind) => "palette:${color_word(color)} ${color_word(behind)}"
-		ThreeColors(second, third) => "palette:${color_word(color)} ${color_word(second)} ${color_word(third)}"
-		Multicolor => "multicolor"
-	}
-
-expect [Monochrome, Hierarchical, TwoColors(Red), ThreeColors(Accent, Adaptive({ light: 0x112233, dark: 0xffffff })), Multicolor].map(|rendering| symbol_color_word(Label, rendering))
+expect [Monochrome, Hierarchical, TwoColors(Red), ThreeColors(Accent, Adaptive({ light: 0x112233, dark: 0xffffff })), Multicolor].map(|rendering| Look.symbol_color_word(Label, rendering))
 	== ["label", "hierarchical:label", "palette:label red", "palette:label accent adaptive:112233:ffffff", "multicolor"]
 
-image_description_word : Ui.Description -> Str
-image_description_word = |description|
-	match description {
-		Decorative => ""
-		Described(text) => text
-	}
+FileImageLook(ctx) : { label : Signal(ctx, Str), scaling : Str, width : SignalsUi.Length, height : SignalsUi.Length, squeeze : SignalsUi.Squeeze }
 
-FileImageLook(ctx) : { label : Signal(ctx, Str), scaling : Str, width : Ui.Length, height : Ui.Length, squeeze : Ui.Squeeze }
+file_image_look : SignalsUi.FileImageProps(outer), Signal(ctx, SignalsUi.Description) -> FileImageLook(ctx)
+file_image_look = |props, description| { label: description.map(Look.image_description_word), scaling: Look.image_scaling_word(props.scaling), width: props.width, height: props.height, squeeze: props.squeeze }
 
-file_image_look : Ui.FileImageProps(outer), Signal(ctx, Ui.Description) -> FileImageLook(ctx)
-file_image_look = |props, description| { label: description.map(image_description_word), scaling: image_scaling_word(props.scaling), width: props.width, height: props.height, squeeze: props.squeeze }
-
-file_picture : Signal(ctx, [NoFile, Show(Engine.File)]), { on_fail : [Ignored, Handled(HandlerOf(ctx, Ui.PictureFailure))], look : FileImageLook(ctx) } -> Elem(ctx)
+file_picture : Signal(ctx, [NoFile, Show(Files.File)]), { on_fail : [Ignored, Handled(HandlerOf(ctx, SignalsUi.PictureFailure))], look : FileImageLook(ctx) } -> Elem(ctx)
 file_picture = |file, { on_fail, look }| {
-	attrs = [Engine.attr_s("file", file.map(picture_file_word))]
-		|> add_set_s("label", look.label, usual.description)
-		|> add_set("scaling", look.scaling, usual.scaling)
+	attrs = [Signals.attr_s("file", file.map(picture_file_word))]
+		|> add_set_s("label", look.label, Look.usual.description)
+		|> add_set("scaling", look.scaling, Look.usual.scaling)
 		|> add_frame({ width: look.width, height: look.height, squeeze: look.squeeze })
 	heard = match on_fail {
-		Handled(handler) => attrs.append(Engine.on("picture-failed", handler.from_payload_by(Engine.const({}), |_, word| picture_failure(word))))
+		Handled(handler) => attrs.append(Signals.on("picture-failed", handler.from_payload_by(Signals.const({}), |_, word| Look.picture_failure(word))))
 		Ignored => attrs
 	}
-	Engine.element("ui-file-image", heard, [])
+	Signals.element("ui-file-image", heard, [])
 }
 
 ## The token, the start and the length of a file, or nothing.
-picture_file_word : [NoFile, Show(Engine.File)] -> Str
+picture_file_word : [NoFile, Show(Files.File)] -> Str
 picture_file_word = |file| match file {
 	NoFile => ""
 	Show(shown) => {
@@ -5034,305 +4264,48 @@ picture_file_word = |file| match file {
 	}
 }
 
-picture_failure : Str -> Ui.PictureFailure
-picture_failure = |word| match word {
-	"not-a-picture" => NotAPicture
-	"too-large" => TooLarge
-	"unreadable" => Unreadable
-	_ => crash "Ui.file_image: the host sent an unknown failure ${Str.inspect(word)}"
-}
+expect Look.shader_colors_text(Shaders({ colors: [("deep", Adaptive({ light: 0xFFFFFF, dark: 0x0A0F24 })), ("glow", Accent)] })) == "deep adaptive:ffffff:0a0f24\nglow accent"
 
-image_scaling_word : Ui.ImageScaling -> Str
-image_scaling_word = |scaling|
-	match scaling {
-		Fit => "fit"
-		Fill => "fill"
-		Stretch => "stretch"
-		Original => "original"
-	}
-
-space_word : Ui.Space -> Str
-space_word = |space|
-	match space {
-		Points => "points"
-		Fit({ x, y, width, height }) => "fit ${num(x)} ${num(y)} ${num(width)} ${num(height)}"
-	}
-
-pacing_word : Ui.Pacing -> Str
-pacing_word = |pacing|
-	match pacing {
-		OnDemand => "on-demand"
-		Display => "display"
-		Ambient => "ambient"
-	}
-
-trail_word : Ui.Trail -> Str
-trail_word = |trail|
-	match trail {
-		NoTrail => "none"
-		Trail({ half_life_ms, zoom, turn, shift }) => "trail ${num(half_life_ms)} ${num(zoom)} ${num(turn)} ${num(shift.x)} ${num(shift.y)}"
-	}
-
-## A stage's source, or empty for none.
-shader_source : Ui.Shader, Ui.ShaderStage -> Str
-shader_source = |shader, stage|
-	match shader {
-		NoShader => ""
-		Shaders({ warp, composite, .. }) =>
-			match (if (stage == Warp) warp else composite) {
-				Stage(source) => source
-				NoStage => ""
-			}
-	}
-
-## The params, one `NAME NUMBER` a line, NUMBER as a scene's.
-shader_params_text : Ui.Shader -> Str
-shader_params_text = |shader|
-	match shader {
-		NoShader => ""
-		Shaders({ params, .. }) => Str.join_with(params.map(|(name, number)| "${name} ${number_word(number)}"), "\n")
-	}
-
-shader_colors_text : Ui.Shader -> Str
-shader_colors_text = |shader|
-	match shader {
-		NoShader => ""
-		Shaders({ colors, .. }) => Str.join_with(colors.map(|(name, color)| "${name} ${color_word(color)}"), "\n")
-	}
-
-expect shader_colors_text(Shaders({ colors: [("deep", Adaptive({ light: 0xFFFFFF, dark: 0x0A0F24 })), ("glow", Accent)] })) == "deep adaptive:ffffff:0a0f24\nglow accent"
-
-## The `shader` event's payload: `none`, `running`, `fallback`, or `failed`
-## and then one `STAGE LINE COLUMN MESSAGE` a line.
-shader_status : Str -> Ui.ShaderStatus
-shader_status = |word|
-	match word.split_on("\n") {
-		["running"] => Running
-		["fallback"] => Fallback
-		["failed", .. as lines] => Failed(lines.map(shader_error))
-		_ => NoShader
-	}
-
-## The host writes these words, so any others are a bug in it.
-surface_pointer : Str -> Ui.SurfacePointer
-surface_pointer = |words|
-	match words.split_on(" ") {
-		["press", x, y] => Press({ at: point_of(x, y) })
-		["drag", from_x, from_y, by_x, by_y, x, y] => Drag({ from: point_of(from_x, from_y), by: point_of(by_x, by_y), at: point_of(x, y) })
-		["release", "click", x, y] => Release({ at: point_of(x, y), after: Click })
-		["release", "drag", x, y] => Release({ at: point_of(x, y), after: Drag })
-		["release", "interruption", x, y] => Release({ at: point_of(x, y), after: Interruption })
-		_ => crash "the host sent \"${words}\" for the pointer on a surface"
-	}
-
-surface_scroll : Str -> Ui.SurfaceScroll
-surface_scroll = |words|
-	match words.split_on(" ") {
-		["points", by_x, by_y, x, y] => { by: point_of(by_x, by_y), at: point_of(x, y), unit: Points }
-		["lines", by_x, by_y, x, y] => { by: point_of(by_x, by_y), at: point_of(x, y), unit: Lines }
-		_ => crash "the host sent \"${words}\" for a scroll on a surface"
-	}
-
-surface_zoom : Str -> Ui.SurfaceZoom
-surface_zoom = |words|
-	match words.split_on(" ") {
-		[factor, x, y] => { factor: host_number(factor), at: point_of(x, y) }
-		_ => crash "the host sent \"${words}\" for a pinch on a surface"
-	}
-
-surface_hover : Str -> Ui.SurfaceHover
-surface_hover = |words|
-	match words.split_on(" ") {
-		["outside"] => Outside
-		["over", x, y] => Over(point_of(x, y))
-		_ => crash "the host sent \"${words}\" for the pointer on a surface"
-	}
-
-expect surface_hover("over 1.5 -2.0") == Over({ x: 1.5, y: -2 }) and surface_hover("outside") == Outside
-
-point_of : Str, Str -> Ui.Point
-point_of = |x, y| { x: host_number(x), y: host_number(y) }
-
-host_number : Str -> F64
-host_number = |word|
-	match F64.from_str(word) {
-		Ok(n) => n
-		Err(_) => crash "the host sent \"${word}\" for a number"
-	}
+expect Look.surface_hover("over 1.5 -2.0") == Over({ x: 1.5, y: -2 }) and Look.surface_hover("outside") == Outside
 
 ## Swift writes a very small or large number with an exponent.
-expect surface_pointer("press -1.5 2.5e-05") == Press({ at: { x: -1.5, y: 0.000025 } })
-	and surface_pointer("drag 1.0 2.0 3.0 4.0 5.0 6.0") == Drag({ from: { x: 1, y: 2 }, by: { x: 3, y: 4 }, at: { x: 5, y: 6 } })
-	and surface_pointer("release interruption 1.0 1e+16") == Release({ at: { x: 1, y: 1e16 }, after: Interruption })
-expect surface_scroll("lines 0.0 -3.0 1.0 2.0") == { by: { x: 0, y: -3 }, at: { x: 1, y: 2 }, unit: Lines }
-	and surface_zoom("1.5 1.0 2.0") == { factor: 1.5, at: { x: 1, y: 2 } }
-
-shader_error : Str -> Ui.ShaderError
-shader_error = |line|
-	match line.split_on(" ") {
-		[stage, row, column, .. as words] =>
-			{
-				stage: if (stage == "composite") Composite else Warp,
-				line: U32.from_str(row) ?? 0,
-				column: U32.from_str(column) ?? 0,
-				message: Str.join_with(words, " "),
-			}
-		_ => { stage: Warp, line: 0, column: 0, message: line }
-	}
-
-## A scene, one mark per line (docs/architecture-media.adoc, "Drawing surfaces").
-region_line : Ui.Region -> Str
-region_line = |{ key, label, value, area }| {
-	field = match value {
-		NoValue => ""
-		Value(text) => "=${region_field(text)}"
-	}
-	"${region_field(key)}\t${region_field(label)}\t${field}\t${area_words(area)}"
-}
-
-region_field : Str -> Str
-region_field = |text| if (!text.to_utf8().any(|byte| byte < 32 or byte == 92)) text else text.replace_each("\\", "\\\\").replace_each("\t", "\\t").replace_each("\n", "\\n").replace_each("\r", "\\r")
+expect Look.surface_pointer("press -1.5 2.5e-05") == Press({ at: { x: -1.5, y: 0.000025 } })
+	and Look.surface_pointer("drag 1.0 2.0 3.0 4.0 5.0 6.0") == Drag({ from: { x: 1, y: 2 }, by: { x: 3, y: 4 }, at: { x: 5, y: 6 } })
+	and Look.surface_pointer("release interruption 1.0 1e+16") == Release({ at: { x: 1, y: 1e16 }, after: Interruption })
+expect Look.surface_scroll("lines 0.0 -3.0 1.0 2.0") == { by: { x: 0, y: -3 }, at: { x: 1, y: 2 }, unit: Lines }
+	and Look.surface_zoom("1.5 1.0 2.0") == { factor: 1.5, at: { x: 1, y: 2 } }
 
 ## Escapes keep tabs and line endings inside their field, including
 ## a backslash followed by a literal `n`.
 expect {
 	area = { x: -1, y: 0, width: 2.5, height: 3 }
-	Ui.regions_text([{ key: "a\tb", label: "c\\n", value: Value("é\r\n"), area }]) == "a\\tb\tc\\\\n\t=é\\r\\n\t-1 0 2.5 3"
+	SignalsUi.regions_text([{ key: "a\tb", label: "c\\n", value: Value("é\r\n"), area }]) == "a\\tb\tc\\\\n\t=é\\r\\n\t-1 0 2.5 3"
 }
 
 ## An empty value has a marker. An absent value has no marker.
 expect {
 	one = { key: "a", label: "A", value: NoValue, area: { x: 0, y: 0, width: 0, height: 0 } }
-	Ui.regions_text([]) == ""
-		and Ui.regions_text([one, { ..one, key: "b", value: Value("") }]) == "a\tA\t\t0 0 0 0\nb\tA\t=\t0 0 0 0"
+	SignalsUi.regions_text([]) == ""
+		and SignalsUi.regions_text([one, { ..one, key: "b", value: Value("") }]) == "a\tA\t\t0 0 0 0\nb\tA\t=\t0 0 0 0"
 }
-
-scene_text : List(Ui.Mark) -> Str
-scene_text = |marks| Str.join_with(marks.map(mark_line), "\n")
-
-mark_line : Ui.Mark -> Str
-mark_line = |mark|
-	match mark {
-		Fill(shape, color) => "fill ${color_word(color)} ${shape_words(shape)}"
-		Stroke(shape, { color, width }) => "stroke ${color_word(color)} ${number_word(width)} ${shape_words(shape)}"
-		Text(text) => text_line(text)
-		Save => "save"
-		Restore => "restore"
-		Translate(x, y) => "translate ${number_word(x)} ${number_word(y)}"
-		Rotate(angle) => "rotate ${number_word(angle)}"
-		Scale(x, y) => "scale ${number_word(x)} ${number_word(y)}"
-		Matrix({ a, b, c, d, tx, ty }) => "matrix ${nums([a, b, c, d, tx, ty])}"
-		Opacity(amount) => "opacity ${number_word(amount)}"
-	}
-
-scene_design_word : Ui.SceneDesign, Ui.Digits -> Str
-scene_design_word = |design, digits|
-	match (design, digits) {
-		(Proportional, Standard) => "proportional"
-		(Proportional, Monospaced) => "monospaced-digits"
-		(Rounded, _) => design_word(Rounded, digits)
-		(Serif, _) => design_word(Serif, digits)
-		(Monospaced, _) => "monospaced"
-	}
-
-## The text is the rest of the line, so it may have spaces but no line end.
-text_line : Ui.SceneText -> Str
-text_line = |{ text, at, color, size, weight, design, digits, anchor, max_width }| {
-	room = match max_width {
-		Unbounded => "any"
-		# A width that an app works out can come out below 0 in a small window.
-		AtMost(width) if width > 0 => num(width.min(1_000_000))
-		AtMost(_) => "0"
-	}
-	"text ${point_words(at)} ${num(size)} ${room} ${weight_word(weight)} ${scene_design_word(design, digits)} ${anchor_word(anchor)} ${color_word(color)} ${one_line(text)}"
-}
-
-## A byte below 32 is never a part of another character.
-one_line : Str -> Str
-one_line = |text| {
-	bytes = text.to_utf8()
-	if (bytes.any(|byte| byte < 32)) Str.from_utf8(bytes.map(|byte| if (byte < 32) 32 else byte)) ?? "" else text
-}
-
-anchor_word : Ui.TextAnchor -> Str
-anchor_word = |anchor|
-	match anchor {
-		Center => "center"
-		Top => "top"
-		Bottom => "bottom"
-		Left => "left"
-		Right => "right"
-		TopLeft => "top-left"
-		TopRight => "top-right"
-		BottomLeft => "bottom-left"
-		BottomRight => "bottom-right"
-	}
 
 ## A text can't add a mark of its own, whatever is in it.
 expect {
-	plain : Ui.Mark
+	plain : SignalsUi.Mark
 	plain = Text({ text: "Two  words", at: { x: 1, y: 2.5 } })
-	hostile : Ui.Mark
+	hostile : SignalsUi.Mark
 	hostile = Text({ text: "é\nsave\t\r", at: { x: 0, y: 0 }, color: Red, size: 9, weight: Bold, digits: Monospaced, anchor: BottomRight, max_width: AtMost(40) })
-	rooms : List(Ui.Mark)
+	rooms : List(SignalsUi.Mark)
 	rooms = [-3, 0.0 / 0, 0, 2e7].map(|width| Text({ text: "", at: { x: 0, y: 0 }, max_width: AtMost(width) }))
-	empty : Ui.Mark
+	empty : SignalsUi.Mark
 	empty = Text({ text: "", at: { x: 0, y: 0 } })
-	scene_text([plain, hostile, empty]) == "text 1 2.5 11 any regular proportional center label Two  words\ntext 0 0 9 40 bold monospaced-digits bottom-right red é save  \ntext 0 0 11 any regular proportional center label "
-		and scene_text(rooms).split_on("\n").map(|line| line.split_on(" ").get(4)) == [Ok("0"), Ok("0"), Ok("0"), Ok("1000000")]
+	Look.scene_text([plain, hostile, empty]) == "text 1 2.5 11 any regular proportional center label Two  words\ntext 0 0 9 40 bold monospaced-digits bottom-right red é save  \ntext 0 0 11 any regular proportional center label "
+		and Look.scene_text(rooms).split_on("\n").map(|line| line.split_on(" ").get(4)) == [Ok("0"), Ok("0"), Ok("0"), Ok("1000000")]
 }
-
-shape_words : Ui.Shape -> Str
-shape_words = |shape|
-	match shape {
-		Rect(area) => "rect ${area_words(area)}"
-		Oval(area) => "oval ${area_words(area)}"
-		Polyline(points) => "line ${points.len().to_str()} ${points_words(points)}".trim()
-		Polygon(points) => "polygon ${points.len().to_str()} ${points_words(points)}".trim()
-		Path(segments) => "path ${segments.len().to_str()} ${Str.join_with(segments.map(segment_words), " ")}".trim()
-		Wave({ source, area, low, high }) => "wave ${source} ${area_words(area)} ${num(low)} ${num(high)}"
-		Ring({ source, x, y, radius, depth, low, high }) => "ring ${source} ${nums([x, y, radius, depth, low, high])}"
-		Bars({ source, area, low, high, gap }) => "bars ${source} ${area_words(area)} ${nums([low, high, gap])}"
-		Lissajous({ across, down, area, low, high }) => "lissajous ${across} ${down} ${area_words(area)} ${num(low)} ${num(high)}"
-	}
-
-segment_words : Ui.Segment -> Str
-segment_words = |segment|
-	match segment {
-		MoveTo(p) => "M ${point_words(p)}"
-		LineTo(p) => "L ${point_words(p)}"
-		QuadTo(c, p) => "Q ${point_words(c)} ${point_words(p)}"
-		CurveTo(c1, c2, p) => "C ${point_words(c1)} ${point_words(c2)} ${point_words(p)}"
-		Close => "Z"
-	}
-
-area_words : Ui.Area -> Str
-area_words = |{ x, y, width, height }| "${num(x)} ${num(y)} ${num(width)} ${num(height)}"
-
-point_words : Ui.Point -> Str
-point_words = |{ x, y }| "${num(x)} ${num(y)}"
-
-points_words : List(Ui.Point) -> Str
-points_words = |points| Str.join_with(points.map(point_words), " ")
-
-## A constant, `@source:scale:offset`, or `@source[index]:scale:offset`.
-number_word : Ui.Number -> Str
-number_word = |number|
-	match number {
-		Value(v) => num(v)
-		Source({ source, scale, offset }) => "@${source}:${num(scale)}:${num(offset)}"
-		Element({ source, index, scale, offset }) => "@${source}[${index.to_str()}]:${num(scale)}:${num(offset)}"
-	}
-
-nums : List(F64) -> Str
-nums = |values| Str.join_with(values.map(num), " ")
-
-num : F64 -> Str
-num = |value| value.to_str()
 
 ## A scene's marks in their grammar.
 expect {
-	scene : List(Ui.Mark)
+	scene : List(SignalsUi.Mark)
 	scene = [
 		Fill(Rect({ x: 10, y: 20, width: 30.5, height: 40 }), Red),
 		Save,
@@ -5349,7 +4322,7 @@ expect {
 		Stroke(Polygon([]), { color: Blue, width: Value(1) }),
 		Stroke(Lissajous({ across: "audio.left", down: "audio.right", area: { x: 0, y: 0, width: 200, height: 200 }, low: -1, high: 1 }), { color: Green, width: Value(1) }),
 	]
-	actual = scene_text(scene)
+	actual = Look.scene_text(scene)
 	expected =
 		\\fill red rect 10 20 30.5 40
 		\\save
@@ -5370,17 +4343,17 @@ expect {
 
 ## A surface's space, pacing and trail in their grammar.
 expect {
-	actual = "${space_word(Points)}|${space_word(Fit({ x: -10, y: 2.5, width: 400, height: 300 }))}|${pacing_word(Display)}|${pacing_word(Ambient)}|${trail_word(NoTrail)}|${trail_word(Trail({ half_life_ms: 300, zoom: 1.25, turn: 0, shift: { x: 100, y: -2 } }))}"
+	actual = "${Look.space_word(Points)}|${Look.space_word(Fit({ x: -10, y: 2.5, width: 400, height: 300 }))}|${Look.pacing_word(Display)}|${Look.pacing_word(Ambient)}|${Look.trail_word(NoTrail)}|${Look.trail_word(Trail({ half_life_ms: 300, zoom: 1.25, turn: 0, shift: { x: 100, y: -2 } }))}"
 	actual == "points|fit -10 2.5 400 300|display|ambient|none|trail 300 1.25 0 100 -2"
 }
 
 ## A surface's shaders in their attributes, and its status read back.
 expect {
-	shader : Ui.Shader
-	shader = Shaders({ warp: Stage("float4 warp(Frame f, Params p) { return sample(f, f.uv); }"), params: [("zoom", Value(1.5)), ("push", Source({ source: "audio.bass", scale: 0.2, offset: 1 }))] })
-	attrs = (shader_source(shader, Warp), shader_source(shader, Composite), shader_params_text(shader), shader_params_text(NoShader))
-	statuses = ["none", "running", "fallback", "failed\nwarp 3 12 use of undeclared identifier 'x'\ncomposite 0 0 too long"].map(shader_status)
-	attrs == ("float4 warp(Frame f, Params p) { return sample(f, f.uv); }", "", "zoom 1.5\npush @audio.bass:0.2:1", "")
+	shader : SignalsUi.Shader
+	shader = Shaders({ warp: Stage("float4 warp(Look.Frame f, Params p) { return sample(f, f.uv); }"), params: [("zoom", Value(1.5)), ("push", Source({ source: "audio.bass", scale: 0.2, offset: 1 }))] })
+	attrs = (Look.shader_source(shader, Warp), Look.shader_source(shader, Composite), Look.shader_params_text(shader), Look.shader_params_text(NoShader))
+	statuses = ["none", "running", "fallback", "failed\nwarp 3 12 use of undeclared identifier 'x'\ncomposite 0 0 too long"].map(Look.shader_status)
+	attrs == ("float4 warp(Look.Frame f, Params p) { return sample(f, f.uv); }", "", "zoom 1.5\npush @audio.bass:0.2:1", "")
 		and statuses
 			== [
 				NoShader,
@@ -5391,22 +4364,22 @@ expect {
 }
 
 ## A blank description leaves the graphic out of the accessibility tree.
-expect image_description_word(Decorative) == ""
-	and image_description_word(Described("Done")) == "Done"
-	and image_description_word(Described("")) == ""
+expect Look.image_description_word(Decorative) == ""
+	and Look.image_description_word(Described("Done")) == "Done"
+	and Look.image_description_word(Described("")) == ""
 
 ## Image scalings in their grammar.
 expect {
-	cases : List(Ui.ImageScaling)
+	cases : List(SignalsUi.ImageScaling)
 	cases = [Fit, Fill, Stretch, Original]
-	Str.join_with(cases.map(image_scaling_word), " ") == "fit fill stretch original"
+	Str.join_with(cases.map(Look.image_scaling_word), " ") == "fit fill stretch original"
 }
 
 ## Every `Length` reaches the host in its grammar.
 expect {
-	cases : List(Ui.Length)
+	cases : List(SignalsUi.Length)
 	cases = [Auto, Fill, FillAtLeast(240), FillAtMost(520), Fixed(36), AtLeast(220), AtMost(400), Between({ min: 80, max: 200 })]
-	actual = Str.join_with(cases.map(length_word), "\n")
+	actual = Str.join_with(cases.map(Look.length_word), "\n")
 	expected =
 		\\auto
 		\\fill
@@ -5421,9 +4394,9 @@ expect {
 
 ## Insets expand to four numbers: top, leading, bottom, trailing.
 expect {
-	cases : List(Ui.Insets)
+	cases : List(SignalsUi.Insets)
 	cases = [Zero, All(12), Axes({ horizontal: 8, vertical: 2 }), Each({ top: 4 }), Each({ leading: 1, trailing: 3 })]
-	actual = Str.join_with(cases.map(insets_word), "\n")
+	actual = Str.join_with(cases.map(Look.insets_word), "\n")
 	expected =
 		\\0 0 0 0
 		\\12 12 12 12
@@ -5435,9 +4408,9 @@ expect {
 
 ## Colours: semantic words, and adaptive pairs as six hex digits each.
 expect {
-	cases : List(Ui.Color)
+	cases : List(SignalsUi.Color)
 	cases = [Label, SecondaryLabel, SelectedContentBackground, Red, Clear, Adaptive({ light: 0x24404b, dark: 0xF0F0F0 }), Adaptive({ light: 0, dark: 0x0a0b0c })]
-	actual = Str.join_with(cases.map(color_word), "\n")
+	actual = Str.join_with(cases.map(Look.color_word), "\n")
 	expected =
 		\\label
 		\\secondary-label
@@ -5452,12 +4425,12 @@ expect {
 ## Text styles, sizes, borders and icons in their grammar.
 expect {
 	actual =
-		\\${text_style_word(LargeTitle)} ${text_style_word(Caption2)} ${text_style_word(Title1)}
-		\\${font_size_word(Standard)} ${font_size_word(Fixed(36))}
-		\\${overflow_word(WrapUpTo(2))} ${overflow_word(TruncateMiddle)}
-		\\${border_word(NoBorder)} ${border_word(Line({ color: Separator, width: 1 }))} ${border_word(Dashed({ color: Accent, width: 2 }))}
-		\\${icon_word(NoIcon)} ${icon_word(Symbol("trash"))}
-		\\${distribution_word(FillEqually)} ${vertical_align_word(FirstBaseline)} ${bezel_word(AccessoryBar)}
+		\\${Look.text_style_word(LargeTitle)} ${Look.text_style_word(Caption2)} ${Look.text_style_word(Title1)}
+		\\${Look.font_size_word(Standard)} ${Look.font_size_word(Fixed(36))}
+		\\${Look.overflow_word(WrapUpTo(2))} ${Look.overflow_word(TruncateMiddle)}
+		\\${Look.border_word(NoBorder)} ${Look.border_word(Line({ color: Separator, width: 1 }))} ${Look.border_word(Dashed({ color: Accent, width: 2 }))}
+		\\${Look.icon_word(NoIcon)} ${Look.icon_word(Symbol("trash"))}
+		\\${Look.distribution_word(FillEqually)} ${Look.vertical_align_word(FirstBaseline)} ${Look.bezel_word(AccessoryBar)}
 	expected =
 		\\large-title caption2 title1
 		\\standard 36
@@ -5468,46 +4441,32 @@ expect {
 	actual == expected
 }
 
-popover_presentation_word : Ui.PopoverPresentation -> Str
-popover_presentation_word = |state| match state {
-	Presented => "presented"
-	Dismissed => "dismissed"
-}
-
-popover_edge_word : Ui.PopoverEdge -> Str
-popover_edge_word = |edge| match edge {
-	Above => "above"
-	Below => "below"
-	Leading => "leading"
-	Trailing => "trailing"
-}
-
 ## The host receives one of two closed presentation words.
-expect [Presented, Dismissed].map(popover_presentation_word) == ["presented", "dismissed"]
+expect [Presented, Dismissed].map(Look.popover_presentation_word) == ["presented", "dismissed"]
 
 ## Leading and trailing preserve their logical sides on the wire.
-expect [Above, Below, Leading, Trailing].map(popover_edge_word) == ["above", "below", "leading", "trailing"]
+expect [Above, Below, Leading, Trailing].map(Look.popover_edge_word) == ["above", "below", "leading", "trailing"]
 
 ## A file with no requested traits uses Regular.
 expect {
-	font = Ui.PackagedFontProps.{ asset: "fonts/IBMPlexMono-Medium.ttf", family: "IBM Plex Mono" }
-	Ui.encode_packaged_font(font) == Ok("regular\nfonts/IBMPlexMono-Medium.ttf\nIBM Plex Mono")
+	font = SignalsUi.PackagedFontProps.{ asset: "fonts/IBMPlexMono-Medium.ttf", family: "IBM Plex Mono" }
+	SignalsUi.encode_packaged_font(font) == Ok("regular\nfonts/IBMPlexMono-Medium.ttf\nIBM Plex Mono")
 }
 
 ## Reject empty fields, line separators, NUL and parent path segments.
-expect Ui.encode_packaged_font({ asset: "", family: "Plex" }) == Err(EmptyAsset)
-	and Ui.encode_packaged_font({ asset: "Plex.ttf", family: "" }) == Err(EmptyFamily)
-	and Ui.encode_packaged_font({ asset: "fonts/../Plex.ttf", family: "Plex" }) == Err(PathTraversal)
+expect SignalsUi.encode_packaged_font({ asset: "", family: "Plex" }) == Err(EmptyAsset)
+	and SignalsUi.encode_packaged_font({ asset: "Plex.ttf", family: "" }) == Err(EmptyFamily)
+	and SignalsUi.encode_packaged_font({ asset: "fonts/../Plex.ttf", family: "Plex" }) == Err(PathTraversal)
 	and ["\n", "\r", "\u(0000)"].all(
 		|char|
-			Ui.encode_packaged_font({ asset: "Plex${char}.ttf", family: "Plex" }) == Err(InvalidFontFieldCharacter)
-				and Ui.encode_packaged_font({ asset: "Plex.ttf", family: "Plex${char}" }) == Err(InvalidFontFieldCharacter),
+			SignalsUi.encode_packaged_font({ asset: "Plex${char}.ttf", family: "Plex" }) == Err(InvalidFontFieldCharacter)
+				and SignalsUi.encode_packaged_font({ asset: "Plex.ttf", family: "Plex${char}" }) == Err(InvalidFontFieldCharacter),
 	)
 
 ## A constant system style omits the font attribute. Both paths send the
 ## same attributes when every field differs from its default.
 expect {
-	props = Ui.TextProps.{
+	props = SignalsUi.TextProps.{
 		style: Headline,
 		size: Fixed(22),
 		weight: Bold,
@@ -5520,8 +4479,8 @@ expect {
 		height: Fixed(30),
 		squeeze: Resist,
 	}
-	(_, direct, _) = (ProgramCore.driver(Engine.program(|| Ui.text("Sample", props))).init)([])
-	(_, mapped, _) = (ProgramCore.driver(Engine.program(|| Ui.text_s("Sample", Engine.const(props)))).init)([])
+	(_, direct, _) = (Program.driver(Signals.program(|| SignalsUi.text("Sample", props))).init)([])
+	(_, mapped, _) = (Program.driver(Signals.program(|| SignalsUi.text_s("Sample", Signals.const(props)))).init)([])
 	direct == mapped
 		and Str.from_utf8_lossy(direct).contains("regular\none.otf\nOne")
 		and add_text_look([], { ..props, font: SystemFont }).len() + 1 == add_text_look([], props).len()
@@ -5531,26 +4490,26 @@ expect {
 ## different from its default.
 expect {
 	sent = |view| {
-		(_, commands, _) = (ProgramCore.driver(Engine.program(view)).init)([])
+		(_, commands, _) = (Program.driver(Signals.program(view)).init)([])
 		commands
 	}
-	v = Ui.VStackProps.{ spacing: 3, padding: All(4), align: Fill, distribution: FillEqually, width: Fill, height: Fixed(30), squeeze: Resist }
-	h = Ui.HStackProps.{ spacing: 3, padding: All(4), align: Fill, distribution: FillEqually, width: Fill, height: Fixed(30), squeeze: Resist }
-	b = Ui.BoxProps.{ fill: Orange, border: Line({ color: Separator, width: 2 }), shadow: DropShadow({}), opacity: 0.5, radius: 3, padding: All(4), width: Fill, height: Fixed(30), squeeze: Resist }
-	i = Ui.ImageProps.{ description: Described("Star"), color: Orange, rendering: ThreeColors(Red, Blue), style: Headline, weight: Heavy, scale: Large, width: Fill, height: Fixed(30), squeeze: Resist }
-	a = Ui.AssetImageProps.{ description: Described("Map"), scaling: Stretch, width: Fill, height: Fixed(30), squeeze: Resist }
-	sent(|| Ui.vstack(v, [])) == sent(|| Ui.vstack_s(Engine.const(v), []))
-		and sent(|| Ui.hstack(h, [])) == sent(|| Ui.hstack_s(Engine.const(h), []))
-		and sent(|| Ui.box(b, Ui.empty())) == sent(|| Ui.box_s(Engine.const(b), Ui.empty()))
-		and sent(|| Ui.image("star", i)) == sent(|| Ui.image_s("star", Engine.const(i)))
-		and sent(|| Ui.asset_image("map.png", a)) == sent(|| Ui.asset_image_s("map.png", Engine.const(a)))
+	v = SignalsUi.VStackProps.{ spacing: 3, padding: All(4), align: Fill, distribution: FillEqually, width: Fill, height: Fixed(30), squeeze: Resist }
+	h = SignalsUi.HStackProps.{ spacing: 3, padding: All(4), align: Fill, distribution: FillEqually, width: Fill, height: Fixed(30), squeeze: Resist }
+	b = SignalsUi.BoxProps.{ fill: Orange, border: Line({ color: Separator, width: 2 }), shadow: DropShadow({}), opacity: 0.5, radius: 3, padding: All(4), width: Fill, height: Fixed(30), squeeze: Resist }
+	i = SignalsUi.ImageProps.{ description: Described("Star"), color: Orange, rendering: ThreeColors(Red, Blue), style: Headline, weight: Heavy, scale: Large, width: Fill, height: Fixed(30), squeeze: Resist }
+	a = SignalsUi.AssetImageProps.{ description: Described("Map"), scaling: Stretch, width: Fill, height: Fixed(30), squeeze: Resist }
+	sent(|| SignalsUi.vstack(v, [])) == sent(|| SignalsUi.vstack_s(Signals.const(v), []))
+		and sent(|| SignalsUi.hstack(h, [])) == sent(|| SignalsUi.hstack_s(Signals.const(h), []))
+		and sent(|| SignalsUi.box(b, SignalsUi.empty())) == sent(|| SignalsUi.box_s(Signals.const(b), SignalsUi.empty()))
+		and sent(|| SignalsUi.image("star", i)) == sent(|| SignalsUi.image_s("star", Signals.const(i)))
+		and sent(|| SignalsUi.asset_image("map.png", a)) == sent(|| SignalsUi.asset_image_s("map.png", Signals.const(a)))
 }
 
 ## Several windows mount under one outer container in declaration order.
 expect {
-	first = || Ui.window({ title: Engine.const(Title("Directory")), close: Handle(Engine.handle_by(Engine.const({}), |_, _| [])) }, Ui.empty())
-	second = || Ui.window({ title: Engine.const(Title("Card")), close: Handle(Engine.handle_by(Engine.const({}), |_, _| [])) }, Ui.empty())
-	(_, batch, _) = (ProgramCore.driver(Engine.program(|| Ui.windows([first(), second()]))).init)([])
+	first = || SignalsUi.window({ title: Signals.const(Title("Directory")), close: Handle(Signals.handle_by(Signals.const({}), |_, _| [])) }, SignalsUi.empty())
+	second = || SignalsUi.window({ title: Signals.const(Title("Card")), close: Handle(Signals.handle_by(Signals.const({}), |_, _| [])) }, SignalsUi.empty())
+	(_, batch, _) = (Program.driver(Signals.program(|| SignalsUi.windows([first(), second()]))).init)([])
 	match Str.from_utf8_lossy(batch).split_on("ui-window") {
 		[_, container, one, two] => container.starts_with("s") and one.contains("Directory") and two.contains("Card")
 		_ => Bool.False
@@ -5559,26 +4518,26 @@ expect {
 
 ## The default window ignores activation. A handled window listens for it.
 expect {
-	(_, ordinary, _) = (ProgramCore.driver(Engine.program(|| Ui.window({}, Ui.empty()))).init)([])
-	(_, handled, _) = (ProgramCore.driver(Engine.program(|| Ui.window({ on_activate: Handle(Engine.handle_by(Engine.const({}), |_, _| [])) }, Ui.empty()))).init)([])
+	(_, ordinary, _) = (Program.driver(Signals.program(|| SignalsUi.window({}, SignalsUi.empty()))).init)([])
+	(_, handled, _) = (Program.driver(Signals.program(|| SignalsUi.window({ on_activate: Handle(Signals.handle_by(Signals.const({}), |_, _| [])) }, SignalsUi.empty()))).init)([])
 	!Str.from_utf8_lossy(ordinary).contains("activate") and Str.from_utf8_lossy(handled).contains("activate")
 }
 
 ## The default omits the status bar wrapper from the mount batch.
 expect {
-	(_, batch, _) = (ProgramCore.driver(Engine.program(|| Ui.window({}, Ui.text("Page", {})))).init)([])
+	(_, batch, _) = (Program.driver(Signals.program(|| SignalsUi.window({}, SignalsUi.text("Page", {})))).init)([])
 	!Str.from_utf8_lossy(batch).contains("ui-status-bar")
 }
 
 ## A window without a backdrop says nothing of one.
 expect {
-	mounted = |props| Str.from_utf8_lossy((ProgramCore.driver(Engine.program(|| Ui.window(props, Ui.text("Page", {})))).init)([]).1)
-	!mounted({}).contains("backdrop") and mounted({ backdrop: Backdrop(Ui.empty()) }).contains("ui-backdrop")
+	mounted = |props| Str.from_utf8_lossy((Program.driver(Signals.program(|| SignalsUi.window(props, SignalsUi.text("Page", {})))).init)([]).1)
+	!mounted({}).contains("backdrop") and mounted({ backdrop: Backdrop(SignalsUi.empty()) }).contains("ui-backdrop")
 }
 
 ## A status bar mounts after the page and owns its own element.
 expect {
-	(_, batch, _) = (ProgramCore.driver(Engine.program(|| Ui.window({ status_bar: StatusBar(Ui.text("Status", {})) }, Ui.text("Page", {})))).init)([])
+	(_, batch, _) = (Program.driver(Signals.program(|| SignalsUi.window({ status_bar: StatusBar(SignalsUi.text("Status", {})) }, SignalsUi.text("Page", {})))).init)([])
 	parts = Str.from_utf8_lossy(batch).split_on("ui-status-bar")
 	match parts {
 		[before, after] => before.contains("Page") and after.contains("Status")
@@ -5587,34 +4546,34 @@ expect {
 }
 
 ## Startup and state-change events agree on the four presentations.
-expect [Normal, Minimized, Zoomed, FullScreen].all(|state| Ui.decode_window_state(Ui.encode_window_state(state)) == Ok(state))
+expect [Normal, Minimized, Zoomed, FullScreen].all(|state| SignalsUi.decode_window_state(SignalsUi.encode_window_state(state)) == Ok(state))
 
 ## Decode only the host's exact state names.
-expect Ui.decode_window_state("maximized") == Err(UnknownWindowState("maximized"))
+expect SignalsUi.decode_window_state("maximized") == Err(UnknownWindowState("maximized"))
 
 ## Public codecs preserve literal titles and reject bare text.
-expect Ui.decode_window_title(Ui.encode_window_title(Title("app"))) == Ok(Title("app"))
-	and Ui.decode_window_title("bare") == Err(MalformedWindowTitle("bare"))
+expect SignalsUi.decode_window_title(SignalsUi.encode_window_title(Title("app"))) == Ok(Title("app"))
+	and SignalsUi.decode_window_title("bare") == Err(MalformedWindowTitle("bare"))
 
 ## Public bounds allow an omitted axis and reject extra coordinates.
-expect Ui.decode_window_bounds(Ui.encode_window_bounds(Constrained({ width: Points(480) }))) == Ok(Constrained({ width: Points(480) }))
-	and Ui.decode_window_bounds("1,2,3") == Err(MalformedWindowBounds("1,2,3"))
+expect SignalsUi.decode_window_bounds(SignalsUi.encode_window_bounds(Constrained({ width: Points(480) }))) == Ok(Constrained({ width: Points(480) }))
+	and SignalsUi.decode_window_bounds("1,2,3") == Err(MalformedWindowBounds("1,2,3"))
 
 ## Public startup codecs preserve position and size and reject malformed pairs.
-expect Ui.decode_window_startup_pos(Ui.encode_window_startup_pos(At({ x: -80, y: 12 }))) == Ok(At({ x: -80, y: 12 }))
-	and Ui.decode_window_startup_pos("1.5,2") == Err(MalformedWindowPos("1.5,2"))
-	and Ui.decode_window_startup_size(Ui.encode_window_startup_size(Size({ width: 520, height: 640 }))) == Ok(Size({ width: 520, height: 640 }))
-	and Ui.decode_window_startup_size("1,-2") == Err(MalformedWindowSize("1,-2"))
+expect SignalsUi.decode_window_startup_pos(SignalsUi.encode_window_startup_pos(At({ x: -80, y: 12 }))) == Ok(At({ x: -80, y: 12 }))
+	and SignalsUi.decode_window_startup_pos("1.5,2") == Err(MalformedWindowPos("1.5,2"))
+	and SignalsUi.decode_window_startup_size(SignalsUi.encode_window_startup_size(Size({ width: 520, height: 640 }))) == Ok(Size({ width: 520, height: 640 }))
+	and SignalsUi.decode_window_startup_size("1,-2") == Err(MalformedWindowSize("1,-2"))
 
 ## Share the same dimensions and insets across both grid builders.
-add_tile_layout : List(Engine.Attr(ctx)), Ui.TileSize, U32, U32, Ui.Insets, U32, Ui.Length, Ui.Length -> List(Engine.Attr(ctx))
+add_tile_layout : List(Signals.Attr(ctx)), SignalsUi.TileSize, U32, U32, SignalsUi.Insets, U32, SignalsUi.Length, SignalsUi.Length -> List(Signals.Attr(ctx))
 add_tile_layout = |attrs, size, spacing, line_spacing, padding, opening_height, width, height| {
-	word = ListWords.tile_size_word(size) ?? crash "Ui.tiles: tile_size width and height must be at least 1"
+	word = ListWords.tile_size_word(size) ?? crash "SignalsUi.tiles: tile_size width and height must be at least 1"
 	attrs
-		.append(Engine.attr("tile-size", word))
-		|> add_set("spacing", spacing.to_str(), usual.spacing)
-		|> add_set("line-spacing", line_spacing.to_str(), usual.spacing)
-		|> add_set("padding", insets_word(padding), usual.padding)
+		.append(Signals.attr("tile-size", word))
+		|> add_set("spacing", spacing.to_str(), Look.usual.spacing)
+		|> add_set("line-spacing", line_spacing.to_str(), Look.usual.spacing)
+		|> add_set("padding", Look.insets_word(padding), Look.usual.padding)
 		|> add_opening(opening_height, width, height)
 }
 
@@ -5622,14 +4581,14 @@ add_tile_layout = |attrs, size, spacing, line_spacing, padding, opening_height, 
 ## asks for others, and send nothing for the usual ones. Neither do tiles.
 expect {
 	batch_of = |page| {
-		(_, batch, _) = (ProgramCore.driver(Engine.program(page)).init)([])
+		(_, batch, _) = (Program.driver(Signals.program(page)).init)([])
 		Str.from_utf8_lossy(batch)
 	}
-	usual_ones = [batch_of(|| Ui.list({ label: "Rows" }, Ui.empty())), batch_of(|| Ui.outline({ label: "Tree" }, Ui.empty())), batch_of(|| Ui.tiles({ label: "Tiles", tile_size: { width: 40, height: 20 } }, Ui.empty()))]
-	own_tiles = batch_of(|| Ui.tiles({ label: "Tiles", tile_size: { width: 40, height: 20 }, tint: Tinted(Purple), selection_shape: Rounded(6) }, Ui.empty()))
+	usual_ones = [batch_of(|| SignalsUi.list({ label: "Rows" }, SignalsUi.empty())), batch_of(|| SignalsUi.outline({ label: "Tree" }, SignalsUi.empty())), batch_of(|| SignalsUi.tiles({ label: "Tiles", tile_size: { width: 40, height: 20 } }, SignalsUi.empty()))]
+	own_tiles = batch_of(|| SignalsUi.tiles({ label: "Tiles", tile_size: { width: 40, height: 20 }, tint: Tinted(Purple), selection_shape: Rounded(6) }, SignalsUi.empty()))
 	others = [
-		batch_of(|| Ui.list({ label: "Rows", grid: { rows: Solid, columns: Solid, tint: Tinted(Teal) }, min_row_height: 40, tint: Tinted(Purple), selection_shape: Pill }, Ui.empty())),
-		batch_of(|| Ui.outline({ label: "Tree", grid: { rows: Solid, columns: Solid, tint: Tinted(Teal) }, min_row_height: 40, stripes: Striped, tint: Tinted(Purple), selection_shape: Pill }, Ui.empty())),
+		batch_of(|| SignalsUi.list({ label: "Rows", grid: { rows: Solid, columns: Solid, tint: Tinted(Teal) }, min_row_height: 40, tint: Tinted(Purple), selection_shape: Pill }, SignalsUi.empty())),
+		batch_of(|| SignalsUi.outline({ label: "Tree", grid: { rows: Solid, columns: Solid, tint: Tinted(Teal) }, min_row_height: 40, stripes: Striped, tint: Tinted(Purple), selection_shape: Pill }, SignalsUi.empty())),
 	]
 	usual_ones.all(|batch| !batch.contains("grid") and !batch.contains("row-height") and !batch.contains("tint") and !batch.contains("selection-shape") and !batch.contains("stripes"))
 		and others.all(|batch| batch.contains("grid") and batch.contains("solid solid") and batch.contains("grid-tint") and batch.contains("teal") and batch.contains("min-row-height") and batch.contains("40") and batch.contains("tint") and batch.contains("purple") and batch.contains("selection-shape") and batch.contains("pill"))
@@ -5640,20 +4599,20 @@ expect {
 ## the app asks for others, and send nothing for the usual ones.
 expect {
 	batch_of = |page| {
-		(_, batch, _) = (ProgramCore.driver(Engine.program(page)).init)([])
+		(_, batch, _) = (Program.driver(Signals.program(page)).init)([])
 		Str.from_utf8_lossy(batch)
 	}
 	usual_ones = [
-		batch_of(|| Ui.list({ label: "Rows" }, Ui.empty())),
-		batch_of(|| Ui.outline({ label: "Tree" }, Ui.empty())),
-		batch_of(|| Ui.tiles({ label: "Tiles", tile_size: { width: 40, height: 20 } }, Ui.empty())),
-		batch_of(|| Ui.text_area("", { label: "Notes", on_input: Engine.does([]) })),
+		batch_of(|| SignalsUi.list({ label: "Rows" }, SignalsUi.empty())),
+		batch_of(|| SignalsUi.outline({ label: "Tree" }, SignalsUi.empty())),
+		batch_of(|| SignalsUi.tiles({ label: "Tiles", tile_size: { width: 40, height: 20 } }, SignalsUi.empty())),
+		batch_of(|| SignalsUi.text_area("", { label: "Notes", on_input: Signals.does([]) })),
 	]
 	others = [
-		batch_of(|| Ui.list({ label: "Rows", border: NoBorder, background: Clear }, Ui.empty())),
-		batch_of(|| Ui.outline({ label: "Tree", border: NoBorder, background: Clear }, Ui.empty())),
-		batch_of(|| Ui.tiles({ label: "Tiles", tile_size: { width: 40, height: 20 }, border: NoBorder, background: Clear }, Ui.empty())),
-		batch_of(|| Ui.text_area("", { label: "Notes", on_input: Engine.does([]), border: NoBorder, background: Clear })),
+		batch_of(|| SignalsUi.list({ label: "Rows", border: NoBorder, background: Clear }, SignalsUi.empty())),
+		batch_of(|| SignalsUi.outline({ label: "Tree", border: NoBorder, background: Clear }, SignalsUi.empty())),
+		batch_of(|| SignalsUi.tiles({ label: "Tiles", tile_size: { width: 40, height: 20 }, border: NoBorder, background: Clear }, SignalsUi.empty())),
+		batch_of(|| SignalsUi.text_area("", { label: "Notes", on_input: Signals.does([]), border: NoBorder, background: Clear })),
 	]
 	usual_ones.all(|batch| !batch.contains("border") and !batch.contains("background"))
 		and others.all(|batch| batch.contains("border") and batch.contains("none") and batch.contains("background") and batch.contains("clear"))
@@ -5662,17 +4621,17 @@ expect {
 ## Every field that a person types in takes a tint, and sends nothing for the usual one.
 expect {
 	batch_of = |field| {
-		(_, batch, _) = (ProgramCore.driver(Engine.program(|| field)).init)([])
+		(_, batch, _) = (Program.driver(Signals.program(|| field)).init)([])
 		Str.from_utf8_lossy(batch)
 	}
 	fields = |tint| [
-		Ui.text_field("", { label: "Name", tint, on_input: Engine.does([]) }),
-		Ui.caret_field(Engine.const({ text: "", selection: Ui.caret_at(0) }), { label: "Code", tint, on_edit: Engine.handle(|_| []), on_select: Engine.handle(|_| []) }),
-		Ui.secure_field("", { label: "Password", tint, on_input: Engine.does([]) }),
-		Ui.search_field("", { label: "Search", tint, on_input: Engine.does([]) }),
-		Ui.combo_box("", { label: "Fruit", tint, suggestions: Engine.const([]), on_input: Engine.does([]) }),
-		Ui.token_field(Engine.const([]), { label: "Tags", tint, on_change: Engine.handle(|_| []) }),
-		Ui.text_area("", { label: "Notes", tint, on_input: Engine.does([]) }),
+		SignalsUi.text_field("", { label: "Name", tint, on_input: Signals.does([]) }),
+		SignalsUi.caret_field(Signals.const({ text: "", selection: SignalsUi.caret_at(0) }), { label: "Code", tint, on_edit: Signals.handle(|_| []), on_select: Signals.handle(|_| []) }),
+		SignalsUi.secure_field("", { label: "Password", tint, on_input: Signals.does([]) }),
+		SignalsUi.search_field("", { label: "Search", tint, on_input: Signals.does([]) }),
+		SignalsUi.combo_box("", { label: "Fruit", tint, suggestions: Signals.const([]), on_input: Signals.does([]) }),
+		SignalsUi.token_field(Signals.const([]), { label: "Tags", tint, on_change: Signals.handle(|_| []) }),
+		SignalsUi.text_area("", { label: "Notes", tint, on_input: Signals.does([]) }),
 	]
 	fields(Standard).map(batch_of).all(|batch| !batch.contains("tint"))
 		and fields(Tinted(Purple)).map(batch_of).all(|batch| batch.contains("tint") and batch.contains("purple"))
@@ -5681,21 +4640,21 @@ expect {
 ## Every view that macOS may change typed text in can keep it, and code does without being told.
 expect {
 	batch_of = |field| {
-		(_, batch, _) = (ProgramCore.driver(Engine.program(|| field)).init)([])
+		(_, batch, _) = (Program.driver(Signals.program(|| field)).init)([])
 		Str.from_utf8_lossy(batch)
 	}
 	fields = |substitutions| [
-		Ui.text_field("", { label: "Name", substitutions, on_input: Engine.does([]) }),
-		Ui.caret_field(Engine.const({ text: "", selection: Ui.caret_at(0) }), { label: "Code", substitutions, on_edit: Engine.handle(|_| []), on_select: Engine.handle(|_| []) }),
-		Ui.search_field("", { label: "Search", substitutions, on_input: Engine.does([]) }),
-		Ui.combo_box("", { label: "Fruit", substitutions, suggestions: Engine.const([]), on_input: Engine.does([]) }),
-		Ui.token_field(Engine.const([]), { label: "Tags", substitutions, on_change: Engine.handle(|_| []) }),
-		Ui.text_area("", { label: "Notes", substitutions, on_input: Engine.does([]) }),
-		Ui.editable_text("", { substitutions, on_commit: Engine.handle(|_| []) }),
+		SignalsUi.text_field("", { label: "Name", substitutions, on_input: Signals.does([]) }),
+		SignalsUi.caret_field(Signals.const({ text: "", selection: SignalsUi.caret_at(0) }), { label: "Code", substitutions, on_edit: Signals.handle(|_| []), on_select: Signals.handle(|_| []) }),
+		SignalsUi.search_field("", { label: "Search", substitutions, on_input: Signals.does([]) }),
+		SignalsUi.combo_box("", { label: "Fruit", substitutions, suggestions: Signals.const([]), on_input: Signals.does([]) }),
+		SignalsUi.token_field(Signals.const([]), { label: "Tags", substitutions, on_change: Signals.handle(|_| []) }),
+		SignalsUi.text_area("", { label: "Notes", substitutions, on_input: Signals.does([]) }),
+		SignalsUi.editable_text("", { substitutions, on_commit: Signals.handle(|_| []) }),
 	]
 	codes = |substitutions| [
-		Ui.text_area("", { label: "Source", design: Monospaced, substitutions, on_input: Engine.does([]) }),
-		Ui.editable_text("", { design: Monospaced, substitutions, on_commit: Engine.handle(|_| []) }),
+		SignalsUi.text_area("", { label: "Source", design: Monospaced, substitutions, on_input: Signals.does([]) }),
+		SignalsUi.editable_text("", { design: Monospaced, substitutions, on_commit: Signals.handle(|_| []) }),
 	]
 	keeps = |field| batch_of(field).contains("substitutions")
 	!fields(Automatic).any(keeps) and !fields(System).any(keeps) and fields(Off).all(keeps)
@@ -5704,16 +4663,16 @@ expect {
 
 ## Add the lines of a list or an outline, the least height of its rows, and the colour
 ## and shape of the selected ones.
-add_rows : List(Engine.Attr(ctx)), Ui.GridLines, U32, Ui.Tint, Ui.SelectionShape -> List(Engine.Attr(ctx))
+add_rows : List(Signals.Attr(ctx)), SignalsUi.GridLines, U32, SignalsUi.Tint, SignalsUi.SelectionShape -> List(Signals.Attr(ctx))
 add_rows = |attrs, grid, min_row_height, tint, selection_shape|
-	add_set(attrs, "grid", ListWords.grid_word(grid.rows, grid.columns), usual.grid)
-		|> add_set("grid-tint", tint_word(grid.tint), usual.tint)
-		|> add_set("min-row-height", min_row_height.to_str(), usual.min_row_height)
-		|> add_set("tint", tint_word(tint), usual.tint)
-		|> add_set("selection-shape", ListWords.selection_shape_word(selection_shape), usual.selection_shape)
+	add_set(attrs, "grid", ListWords.grid_word(grid.rows, grid.columns), Look.usual.grid)
+		|> add_set("grid-tint", Look.tint_word(grid.tint), Look.usual.tint)
+		|> add_set("min-row-height", min_row_height.to_str(), Look.usual.min_row_height)
+		|> add_set("tint", Look.tint_word(tint), Look.usual.tint)
+		|> add_set("selection-shape", ListWords.selection_shape_word(selection_shape), Look.usual.selection_shape)
 
 ## Encode static list display options in either list builder context.
-add_list_appearance : List(Engine.Attr(ctx)), Ui.Columns, [Fixed, Reorderable], [Forget, Remember(Str)], Ui.ListStyle, [Plain, Striped], Ui.SectionHeaders -> List(Engine.Attr(ctx))
+add_list_appearance : List(Signals.Attr(ctx)), SignalsUi.Columns, [Fixed, Reorderable], [Forget, Remember(Str)], SignalsUi.ListStyle, [Plain, Striped], SignalsUi.SectionHeaders -> List(Signals.Attr(ctx))
 add_list_appearance = |attrs, columns, order, remember, style, stripes, section_headers| {
 	wire_columns = match columns {
 		OneColumn => OneColumn
@@ -5734,66 +4693,66 @@ add_list_appearance = |attrs, columns, order, remember, style, stripes, section_
 	}
 	word = match ListWords.columns_word(wire_columns) {
 		Ok(encoded) => encoded
-		Err(EmptyColumns) => crash "Ui.list: expected at least one named column"
-		Err(InvalidColumnKey(_)) => crash "Ui.list: column keys must be nonempty and contain no control characters"
-		Err(DuplicateColumnKey(key)) => crash "Ui.list: column key \"${key}\" appears more than once"
+		Err(EmptyColumns) => crash "SignalsUi.list: expected at least one named column"
+		Err(InvalidColumnKey(_)) => crash "SignalsUi.list: column keys must be nonempty and contain no control characters"
+		Err(DuplicateColumnKey(key)) => crash "SignalsUi.list: column key \"${key}\" appears more than once"
 	}
-	saved = ListWords.remember_word(remember) ?? crash "Ui.list: remember needs a nonempty name"
+	saved = ListWords.remember_word(remember) ?? crash "SignalsUi.list: remember needs a nonempty name"
 	# Defaults keep the headerless list's wire and native geometry unchanged.
 	var $attrs = attrs
 	if word != "one" {
-		$attrs = $attrs.append(Engine.attr("columns", word))
+		$attrs = $attrs.append(Signals.attr("columns", word))
 	}
 	if order != Fixed {
-		$attrs = $attrs.append(Engine.attr("column-order", ListWords.column_order_word(order)))
+		$attrs = $attrs.append(Signals.attr("column-order", ListWords.column_order_word(order)))
 	}
 	if saved != "forget" {
-		$attrs = $attrs.append(Engine.attr("remember", saved))
+		$attrs = $attrs.append(Signals.attr("remember", saved))
 	}
 	if style != Inset {
-		$attrs = $attrs.append(Engine.attr("style", ListWords.style_word(style)))
+		$attrs = $attrs.append(Signals.attr("style", ListWords.style_word(style)))
 	}
 	if stripes != Plain {
-		$attrs = $attrs.append(Engine.attr("stripes", ListWords.stripes_word(stripes)))
+		$attrs = $attrs.append(Signals.attr("stripes", ListWords.stripes_word(stripes)))
 	}
 	if section_headers != Auto {
-		$attrs = $attrs.append(Engine.attr("section-headers", ListWords.section_headers_word(section_headers)))
+		$attrs = $attrs.append(Signals.attr("section-headers", ListWords.section_headers_word(section_headers)))
 	}
 	$attrs
 }
 
 ## Listen for a request to sort only when the app handles it.
-add_sort_handler : List(Engine.Attr(ctx)), [Ignored, Handled(HandlerOf(ctx, Ui.ColumnSort))] -> List(Engine.Attr(ctx))
+add_sort_handler : List(Signals.Attr(ctx)), [Ignored, Handled(HandlerOf(ctx, SignalsUi.ColumnSort))] -> List(Signals.Attr(ctx))
 add_sort_handler = |attrs, on_sort| match on_sort {
 	Ignored => attrs
-	Handled(handler) => attrs.append(Engine.on("sort", handler.from_payload_by(Engine.const({}), |_, word|
-		ListWords.parse_sort_event(word) ?? crash "Ui.list: unknown sort request ${Str.inspect(word)}")))
+	Handled(handler) => attrs.append(Signals.on("sort", handler.from_payload_by(Signals.const({}), |_, word|
+		ListWords.parse_sort_event(word) ?? crash "SignalsUi.list: unknown sort request ${Str.inspect(word)}")))
 }
 
 ## The attributes that `list` and `paged_list` share.
-list_attrs : Ui.ListProps(ctx), Str -> List(Engine.Attr(ctx))
+list_attrs : SignalsUi.ListProps(ctx), Str -> List(Signals.Attr(ctx))
 list_attrs = |props, selection|
 	[
-		Engine.attr_s("label", props.label.map(Ui.label_attr_word)),
-		Engine.attr("selection", selection),
+		Signals.attr_s("label", props.label.map(SignalsUi.label_attr_word)),
+		Signals.attr("selection", selection),
 	]
-		|> add_set_s("filter", props.filter, usual.filter)
-		|> add_set_s("sort", props.sort.map(ListWords.sort_word), usual.sort)
+		|> add_set_s("filter", props.filter, Look.usual.filter)
+		|> add_set_s("sort", props.sort.map(ListWords.sort_word), Look.usual.sort)
 		|> add_opening(props.opening_height, props.width, props.height)
-		|> add_area(props.border, props.background, usual.list_background)
+		|> add_area(props.border, props.background, Look.usual.list_background)
 		|> add_list_appearance(props.columns, props.column_order, props.remember, props.style, props.stripes, props.section_headers)
 		|> add_rows(props.grid, props.min_row_height, props.tint, props.selection_shape)
 		|> add_sort_handler(props.on_sort)
 		|> add_handler("deselect", props.on_deselect)
 		|> add_focus(props.focus_name)
 
-numbered_row : Ui.TableRow(ctx), List(Engine.Attr(ctx)) -> Ui.TableRow(ctx)
+numbered_row : SignalsUi.TableRow(ctx), List(Signals.Attr(ctx)) -> SignalsUi.TableRow(ctx)
 numbered_row = |{ attrs, kids }, numbered| { attrs: attrs.concat(numbered), kids }
 
 ## The row that a template described, with what the list adds.
-table_row_elem : Ui.TableRow(ctx), [Unselectable, Selectable(Engine.Attr(ctx))] -> Engine.Elem(ctx)
+table_row_elem : SignalsUi.TableRow(ctx), [Unselectable, Selectable(Signals.Attr(ctx))] -> Signals.Elem(ctx)
 table_row_elem = |{ attrs, kids }, selection|
-	Engine.element(
+	Signals.element(
 		"ui-row",
 		match selection {
 			Unselectable => attrs
@@ -5803,7 +4762,7 @@ table_row_elem = |{ attrs, kids }, selection|
 	)
 
 ## The props of a list that has no sort.
-unsorted : Ui.OrderedListProps(ctx) -> Ui.ListProps(ctx)
+unsorted : SignalsUi.OrderedListProps(ctx) -> SignalsUi.ListProps(ctx)
 unsorted = |{ label, columns, column_order, remember, style, stripes, grid, min_row_height, tint, selection_shape, border, background, section_headers, filter, focus_name, opening_height, height, width }| { label, columns, column_order, remember, style, stripes, grid, min_row_height, tint, selection_shape, border, background, section_headers, filter, focus_name, opening_height, height, width }
 
 ## What `table_list` and `ordered_list` share. The list keeps the window of its
@@ -5812,10 +4771,10 @@ unsorted = |{ label, columns, column_order, remember, style, stripes, grid, min_
 windowed_list = |builder, props, initial_rows, rows, moving, view_of, template| {
 	match props.on_deselect {
 		Ignored => {}
-		Handled(_) => crash "Ui.${builder}: the list keeps its own selection, so use on_change in place of on_deselect"
+		Handled(_) => crash "SignalsUi.${builder}: the list keeps its own selection, so use on_change in place of on_deselect"
 	}
-	Engine.state(
-		Ui.ListState.({ window: ListWords.opening_window(initial_rows), meant: [], menus: 0 }),
+	Signals.state(
+		SignalsUi.ListState.({ window: ListWords.opening_window(initial_rows), meant: [], menus: 0 }),
 		|list_state| {
 			row_window = list_state.signal().map(|state| state.window)
 			menus = {
@@ -5828,19 +4787,19 @@ windowed_list = |builder, props, initial_rows, rows, moving, view_of, template| 
 				SelectOne(selecting) => ("one", selecting_kids(builder, selecting, moving, menus, |table, ranges, draw| view_of(row_window, table, ranges, draw), template))
 				SelectMany(selecting) => ("many", selecting_kids(builder, selecting, moving, menus, |table, ranges, draw| view_of(row_window, table, ranges, draw), template))
 			}
-			Engine.element(
+			Signals.element(
 				"ui-list",
 				[
-					Engine.attr_s("label", props.label.lift().map(Ui.label_attr_word)),
-					Engine.attr("selection", mode),
-					Engine.attr_s("window-start", row_window.map(|w| w.start.to_str())),
-					Engine.on("window", list_state.set_value(|before, asked| { ..before, window: ListWords.window_of(asked) ?? crash "Ui.${builder}: the host asked for the window \"${asked}\", not \"start count\"" })),
+					Signals.attr_s("label", props.label.lift().map(SignalsUi.label_attr_word)),
+					Signals.attr("selection", mode),
+					Signals.attr_s("window-start", row_window.map(|w| w.start.to_str())),
+					Signals.on("window", list_state.set_value(|before, asked| { ..before, window: ListWords.window_of(asked) ?? crash "SignalsUi.${builder}: the host asked for the window \"${asked}\", not \"start count\"" })),
 				]
-					|> add_set_s("filter", props.filter.lift(), usual.filter)
-					|> add_set_s("sort", props.sort.lift().map(ListWords.sort_word), usual.sort)
+					|> add_set_s("filter", props.filter.lift(), Look.usual.filter)
+					|> add_set_s("sort", props.sort.lift().map(ListWords.sort_word), Look.usual.sort)
 					|> add_moves(moving)
 					|> add_opening(props.opening_height, props.width, props.height)
-					|> add_area(props.border, props.background, usual.list_background)
+					|> add_area(props.border, props.background, Look.usual.list_background)
 					|> add_list_appearance(props.columns, props.column_order, props.remember, props.style, props.stripes, props.section_headers)
 					|> add_rows(props.grid, props.min_row_height, props.tint, props.selection_shape)
 					|> add_sort_handler(
@@ -5863,10 +4822,10 @@ windowed_list = |builder, props, initial_rows, rows, moving, view_of, template| 
 
 ## The number of the table whose rows the user can drag. Lists with the same number
 ## take each other's rows.
-add_moves : List(Engine.Attr(ctx)), [Fixed, Movable({ table : U64, handler : HandlerOf(ctx, Engine.Moved(k)) })] -> List(Engine.Attr(ctx))
+add_moves : List(Signals.Attr(ctx)), [Fixed, Movable({ table : U64, handler : HandlerOf(ctx, Signals.Moved(k)) })] -> List(Signals.Attr(ctx))
 add_moves = |attrs, moving| match moving {
 	Fixed => attrs
-	Movable({ table, .. }) => attrs.append(Engine.attr("moves", table.to_str()))
+	Movable({ table, .. }) => attrs.append(Signals.attr("moves", table.to_str()))
 }
 
 ## The view of a table whose rows the user selects, and the menu of its rows. The
@@ -5878,13 +4837,13 @@ selecting_kids = |builder, { table, on_change, on_activate, menu, .. }, moving, 
 	rows = view_of(
 		table.rows,
 		Selecting(
-			Engine.row_gestures(
+			Signals.row_gestures(
 				table,
 				{
 					event: "gesture",
 					order: "view-order",
 					answer: "gesture-answer",
-					read: |word| ListWords.parse_gesture(word) ?? crash "Ui.${builder}: unknown gesture ${Str.inspect(word)}",
+					read: |word| ListWords.parse_gesture(word) ?? crash "SignalsUi.${builder}: unknown gesture ${Str.inspect(word)}",
 					on_change: match on_change {
 						Ignored => NoHandler
 						Handled(handler) => Runs(handler)
@@ -5901,33 +4860,33 @@ selecting_kids = |builder, { table, on_change, on_activate, menu, .. }, moving, 
 				},
 			),
 		),
-		|key, value| table_row_elem(template(key, value), Selectable(Engine.attr_s("selected", chosen.select().map(|is| ListWords.selected_word(if (is) Selected else Unselected))))),
+		|key, value| table_row_elem(template(key, value), Selectable(Signals.attr_s("selected", chosen.select().map(|is| ListWords.selected_word(if (is) Selected else Unselected))))),
 	)
 	if (items.is_empty()) [rows] else [rows_menu([], opened, items), rows]
 }
 
 ## The menu that a list has for all its rows. `menus` counts how often it was
 ## opened, so that the host sees that the rows are known. The items are made for the first.
-rows_menu : List(Engine.Attr(ctx)), Engine.Signal(ctx, U64), List(Engine.Elem(ctx)) -> Engine.Elem(ctx)
+rows_menu : List(Signals.Attr(ctx)), Signals.Signal(ctx, U64), List(Signals.Elem(ctx)) -> Signals.Elem(ctx)
 rows_menu = |attrs, menus, items| {
 	opened = menus.map(|count| count > 0)
-	Engine.element("ui-menu", attrs.append(Engine.attr_s("asked", menus.map(U64.to_str))), items.map(|item| Engine.when(opened, || item, || Ui.empty())))
+	Signals.element("ui-menu", attrs.append(Signals.attr_s("asked", menus.map(U64.to_str))), items.map(|item| Signals.when(opened, || item, || SignalsUi.empty())))
 }
 
 ## The menu for the rows of a `paged_list`. The host names the clicked row by its
 ## number. While nobody knows yet which rows are selected, there is no menu. A list
 ## without items keeps nothing for one.
-page_menu : Ui.PageSelecting(ctx, q, item) -> List(Engine.Elem(ctx))
-page_menu = |{ chosen, menu, .. }| if (menu(Engine.const(RowSet.Rows.of([]))).is_empty()) [] else [
-	Engine.state(
-		Ui.PageMenu.({ meant: RowSet.Rows.of([]), menus: 0 }),
+page_menu : SignalsUi.PageSelecting(ctx, q, item) -> List(Signals.Elem(ctx))
+page_menu = |{ chosen, menu, .. }| if (menu(Signals.const(RowSet.Rows.of([]))).is_empty()) [] else [
+	Signals.state(
+		SignalsUi.PageMenu.({ meant: RowSet.Rows.of([]), menus: 0 }),
 		|page_state| {
-			asks = Engine.on(
+			asks = Signals.on(
 				"menu",
 				page_state.set_value_by(
 					chosen.lift(),
 					|before, set, word| {
-						row = U64.from_str(word) ?? crash "Ui.paged_list: a menu for the row ${Str.inspect(word)}"
+						row = U64.from_str(word) ?? crash "SignalsUi.paged_list: a menu for the row ${Str.inspect(word)}"
 						match set.rows() {
 							Err(Waiting) => before
 							Ok(rows) if set.contains(row) => { meant: rows, menus: before.menus + 1 }
@@ -5943,17 +4902,17 @@ page_menu = |{ chosen, menu, .. }| if (menu(Engine.const(RowSet.Rows.of([]))).is
 
 ## What a `paged_list` says about its page.
 page_attrs = |props, mode, page, on_window| list_attrs(props, mode)
-	.append(Engine.attr_s("window-start", page.map(|{ start, .. }| start.to_str())))
-	.append(Engine.attr_s("view-rows", page.map(|{ total, .. }| total.to_str())))
-	.append(Engine.on("window", on_window.from_payload_by(Engine.const({}), |_, asked| ListWords.window_of(asked) ?? crash "Ui.paged_list: invalid window \"${asked}\"")))
+	.append(Signals.attr_s("window-start", page.map(|{ start, .. }| start.to_str())))
+	.append(Signals.attr_s("view-rows", page.map(|{ total, .. }| total.to_str())))
+	.append(Signals.on("window", on_window.from_payload_by(Signals.const({}), |_, asked| ListWords.window_of(asked) ?? crash "SignalsUi.paged_list: invalid window \"${asked}\"")))
 
 ## A new marker tells the host that positions now mean other rows.
-page_marker = |page| Engine.remount_on(page.map(|{ question, version, .. }| { question, version }), || Engine.element("ui-list-question", [], []))
+page_marker = |page| Signals.remount_on(page.map(|{ question, version, .. }| { question, version }), || Signals.element("ui-list-question", [], []))
 
 ## A second row with a key would leave the list, and the places of all rows after it
 ## would be those of their neighbours.
-page_rows : List(item), (item -> Str) -> Engine.Rows(item)
-page_rows = |rows, key| match Engine.Rows.from_list(rows, key) {
+page_rows : List(item), (item -> Str) -> Signals.Rows(item)
+page_rows = |rows, key| match Signals.Rows.from_list(rows, key) {
 	Ok(keyed) => keyed
 	Err(_) => {
 		again = rows.fold(
@@ -5963,21 +4922,21 @@ page_rows = |rows, key| match Engine.Rows.from_list(rows, key) {
 				if (seen.contains(name)) { seen, twice: name } else { seen: seen.insert(name), twice }
 			},
 		)
-		crash "contract: Ui.paged_list: two rows of a page have the key ${Str.inspect(again.twice)}. Give `key` something that each row has for itself, such as its id in the database."
+		crash "contract: SignalsUi.paged_list: two rows of a page have the key ${Str.inspect(again.twice)}. Give `key` something that each row has for itself, such as its id in the database."
 	}
 }
 
 ## Listen for each gesture, and answer the last one that is decided. The lines
 ## of the page go with it, read in the turn that delivers it.
-gesture_attrs : Ui.PageSelecting(ctx, q, item), Engine.Signal(ctx, Ui.ListPage(q, item)) -> List(Engine.Attr(ctx))
+gesture_attrs : SignalsUi.PageSelecting(ctx, q, item), Signals.Signal(ctx, SignalsUi.ListPage(q, item)) -> List(Signals.Attr(ctx))
 gesture_attrs = |{ chosen, line, on_gesture, drag_out, .. }, page| [
-	Engine.attr_s("gesture-answer", chosen.map(RowSet.answer_word)),
-	Engine.on(
+	Signals.attr_s("gesture-answer", chosen.map(RowSet.answer_word)),
+	Signals.on(
 		"gesture",
 		on_gesture.from_payload_by(
 			page,
 			|{ question, version, total, start, rows }, word| RowSet.gesture(
-				ListWords.parse_page_gesture(word) ?? crash "Ui.paged_list: unknown gesture ${Str.inspect(word)}",
+				ListWords.parse_page_gesture(word) ?? crash "SignalsUi.paged_list: unknown gesture ${Str.inspect(word)}",
 				{ question, version, total, start, lines: rows.map(line) },
 			),
 		),
@@ -5986,33 +4945,33 @@ gesture_attrs = |{ chosen, line, on_gesture, drag_out, .. }, page| [
 	match drag_out {
 		Fixed => []
 		DragOut({ name, on_drop }) => [
-			Engine.attr_s("drag-out", name.map(FileInternal.drag_name)),
+			Signals.attr_s("drag-out", name.map(FileInternal.drag_name)),
 			FileInternal.on_drag_out(on_drop.from_payload_by(chosen, |set, { place, lift }| { dragged: set.dragged(lift), place })),
 		]
 	},
 )
 
 ## The caret is a zero-width scalar selection, including at the start.
-expect Ui.caret_at(0) == Ui.TextRange.{ start: 0, end: 0 }
-	and Ui.caret_at(5) == Ui.TextRange.{ start: 5, end: 5 }
+expect SignalsUi.caret_at(0) == SignalsUi.TextRange.{ start: 0, end: 0 }
+	and SignalsUi.caret_at(5) == SignalsUi.TextRange.{ start: 5, end: 5 }
 
 ## The shortcut uses the same engine chords as a menu item or key handler.
-expect Ui.command_key("l") == Engine.Chord.plain("l").primary()
+expect SignalsUi.command_key("l") == Signals.Chord.plain("l").primary()
 
 ## Control stays distinct from the primary modifier.
-expect Ui.control("a") == Engine.Chord.plain("a").with_ctrl()
+expect SignalsUi.control("a") == Signals.Chord.plain("a").with_ctrl()
 
 ## Plain keys carry no modifiers.
-expect Ui.plain_key("Escape") == Engine.Chord.plain("Escape")
+expect SignalsUi.plain_key("Escape") == Signals.Chord.plain("Escape")
 
 ## Shift and Option keep the chord's key and existing modifiers.
-expect Ui.with_alt(Ui.with_shift(Ui.control("x"))) == Engine.Chord.plain("x").with_ctrl().with_shift().with_alt()
+expect SignalsUi.with_alt(SignalsUi.with_shift(SignalsUi.control("x"))) == Signals.Chord.plain("x").with_ctrl().with_shift().with_alt()
 
 ## A shortcut mounts one hidden element and one keymap, in chord order.
 expect {
-	chords = [Ui.command_key("l"), Ui.control("a"), Ui.plain_key("Escape"), Ui.with_shift(Ui.plain_key("x")), Ui.with_alt(Ui.plain_key("x"))]
-	program = ProgramCore.program(|| Ui.shortcut(chords, { on_key: Engine.handle(|_| []) }))
-	(_, commands, _) = (ProgramCore.driver(program).init)([])
+	chords = [SignalsUi.command_key("l"), SignalsUi.control("a"), SignalsUi.plain_key("Escape"), SignalsUi.with_shift(SignalsUi.plain_key("x")), SignalsUi.with_alt(SignalsUi.plain_key("x"))]
+	program = ProgramCore.program(|| SignalsUi.shortcut(chords, { on_key: Signals.handle(|_| []) }))
+	(_, commands, _) = (Program.driver(program).init)([])
 	word = "pa----P1:lpaC----1:apa-----6:Escapepa--S--1:xpa-A---1:x"
 	# Batch, element 1, no template/path, empty namespace and hints.
 	element = ServiceWire.put_str([0, 8, 1, 0, 0, 0].concat(List.repeat(0, 13)), "ui-shortcut").append(0)
@@ -6023,79 +4982,70 @@ expect {
 }
 
 menu_slot : Str, List(Elem(ctx)) -> Elem(ctx)
-menu_slot = |slot, items| Engine.element("ui-menu", [Engine.attr("slot", slot)], items)
+menu_slot = |slot, items| Signals.element("ui-menu", [Signals.attr("slot", slot)], items)
 
 ## The element that answers one command of a window. It draws nothing. The host takes
 ## it from the window in front, so a window made from a row can have it. Only `window`
 ## gives it without evidence that the context is outside all rows.
-window_command : Ui.WindowCommand(ctx) -> Elem(ctx)
+window_command : SignalsUi.WindowCommand(ctx) -> Elem(ctx)
 window_command = |command| match command {
-	PasteFiles(props) => Engine.element(
+	PasteFiles(props) => Signals.element(
 		"ui-paste-files",
-		[Engine.on_files(Paste, props.on_files)]
-			|> add_set("folders", folders_word(props.folders), "refuse")
-			|> add_set("pictures", pictures_word(props.pictures), "skip"),
+		[Signals.on_files(Paste, props.on_files)]
+			|> add_set("folders", Look.folders_word(props.folders), "refuse")
+			|> add_set("pictures", Look.pictures_word(props.pictures), "skip"),
 		[],
 	)
-	PasteText(props) => Engine.element(
+	PasteText(props) => Signals.element(
 		"ui-paste-text",
 		[
-			Engine.on("paste", props.on_text.from_payload_by(Engine.const({}), |_, words| Ok(words))),
-			Engine.on("paste-failed", props.on_text.from_payload_by(Engine.const({}), |_, why| Err(if (why == "too-large") TooLarge else Unavailable))),
+			Signals.on("paste", props.on_text.from_payload_by(Signals.const({}), |_, words| Ok(words))),
+			Signals.on("paste-failed", props.on_text.from_payload_by(Signals.const({}), |_, why| Err(if (why == "too-large") TooLarge else Unavailable))),
 		],
 		[],
 	)
 	Edit(answered, props) => {
-		attrs = [Engine.attr("command", edit_command_word(answered)), Engine.on("select", props.on_run)]
-			|> add_set_s("enabled", props.enabled.map(bool_word), usual.enabled)
-		Engine.element(
+		attrs = [Signals.attr("command", Look.edit_command_word(answered)), Signals.on("select", props.on_run)]
+			|> add_set_s("enabled", props.enabled.map(Look.bool_word), Look.usual.enabled)
+		Signals.element(
 			"ui-edit-command",
 			match props.title {
 				StandardTitle => attrs
-				Titled(title) => attrs.append(Engine.attr_s("title", title))
+				Titled(title) => attrs.append(Signals.attr_s("title", title))
 			},
 			[],
 		)
 	}
-	Shortcut(chords, props) => Engine.element("ui-shortcut", [Engine.on_key({ keymap: Engine.const(Engine.Keymap.prevent(chords)) }, props.on_key)], [])
-}
-
-edit_command_word : Ui.EditCommand -> Str
-edit_command_word = |command| match command {
-	Undo => "undo"
-	Redo => "redo"
-	Copy => "copy"
-	Cut => "cut"
-	Delete => "delete"
+	Shortcut(chords, props) => Signals.element("ui-shortcut", [Signals.on_key({ keymap: Signals.const(Signals.Keymap.prevent(chords)) }, props.on_key)], [])
 }
 
 ## What a menu item or toolbar button sends, with room for `more`.
-command_attrs : Ui.Command(ctx), U64 -> List(Engine.Attr(ctx))
-	where [ctx.store : () -> Engine.Reach(ctx, st)]
+command_attrs : SignalsUi.Command(ctx), U64 -> List(Signals.Attr(ctx))
+	where [ctx.store : () -> Signals.Reach(ctx, st)]
 command_attrs = |command, more|
 	List.with_capacity(2 + more)
-		.append(Engine.attr_s("title", command.title))
-		.append(Engine.on("select", command.on_run))
-		|> add_set_s("enabled", command.enabled.map(bool_word), usual.enabled)
-		|> add_set("icon", icon_word(command.icon), usual.icon)
+		.append(Signals.attr_s("title", command.title))
+		.append(Signals.on("select", command.on_run))
+		|> add_set_s("enabled", command.enabled.map(Look.bool_word), Look.usual.enabled)
+		|> add_set("icon", Look.icon_word(command.icon), Look.usual.icon)
 
-add_menu_key : List(Engine.Attr(ctx)), Ui.KeyEquivalent -> List(Engine.Attr(ctx))
-	where [ctx.store : () -> Engine.Reach(ctx, st)]
+add_menu_key : List(Signals.Attr(ctx)), SignalsUi.KeyEquivalent -> List(Signals.Attr(ctx))
+	where [ctx.store : () -> Signals.Reach(ctx, st)]
 add_menu_key = |attrs, key| match key {
 	NoKey => attrs
-	Key(chord) => attrs.append(Engine.on_key({ keymap: Engine.const(Engine.Keymap.prevent([chord])) }, Engine.handle(|_| [])))
+	Key(chord) => attrs.append(Signals.on_key({ keymap: Signals.const(Signals.Keymap.prevent([chord])) }, Signals.handle(|_| [])))
 }
 
 ## A declared action emits its title, enabled state, select listener and
 ## key equivalent. A toggle emits its checked state and change listener.
 expect {
-	program = Engine.program(
-		|| Ui.menu_bar(
-			{ file: [Ui.menu_action({ title: "New Note", enabled: Engine.const(Bool.True), on_run: Engine.handle(|_| []), key: Key(Ui.command_key("n")) })] },
-			[Ui.menu("Tools", [Ui.menu_separator(), Ui.menu_toggle("Pinned", { enabled: Engine.const(Bool.True), checked: Engine.const(Bool.True), on_toggle: Engine.handle(|_| []) })])],
+	program = Signals.program(
+		|| SignalsUi.menu_bar(
+			{ file: [SignalsUi.menu_action({ title: "New Note", enabled: Signals.const(Bool.True), on_run: Signals.handle(|_| []), key: Key(SignalsUi.command_key("n")) })] },
+			[SignalsUi.menu("Tools", [SignalsUi.menu_separator(), SignalsUi.menu_toggle("Pinned", { enabled: Signals.const(Bool.True), checked: Signals.const(Bool.True), on_toggle: Signals.handle(|_| []) })])],
 		),
 	)
-	(_, commands, _) = (ProgramCore.driver(program).init)([])
+	(_, commands, _) = (Program.driver(program).init)([])
 	batch = Str.from_utf8_lossy(commands)
 	batch.contains("ui-menu-bar") and batch.contains("ui-menu-separator")
 		and batch.contains("select") and batch.contains("change") and batch.contains("checked")
@@ -6104,8 +5054,8 @@ expect {
 
 ## A context menu mounts its content and a menu of the declared items.
 expect {
-	program = Engine.program(|| Ui.context_menu([Ui.menu_separator()], Ui.text("Target", {})))
-	(_, commands, _) = (ProgramCore.driver(program).init)([])
+	program = Signals.program(|| SignalsUi.context_menu([SignalsUi.menu_separator()], SignalsUi.text("Target", {})))
+	(_, commands, _) = (Program.driver(program).init)([])
 	batch = Str.from_utf8_lossy(commands)
 	["ui-context-menu", "ui-text", "Target", "ui-menu-separator"].all(|word| batch.contains(word))
 }
@@ -6113,10 +5063,10 @@ expect {
 ## An empty menu button still mounts a titled, disabled control with its
 ## declared appearance and one menu child.
 expect {
-	program = Engine.program(
-		|| Ui.menu_button("Sort", { items: [], enabled: Engine.const(Bool.False), bezel: Borderless, icon: Symbol("arrow.up.arrow.down"), title_display: Hidden, size: Small, width: Fixed(90), squeeze: Resist }),
+	program = Signals.program(
+		|| SignalsUi.menu_button("Sort", { items: [], enabled: Signals.const(Bool.False), bezel: Borderless, icon: Symbol("arrow.up.arrow.down"), title_display: Hidden, size: Small, width: Fixed(90), squeeze: Resist }),
 	)
-	(_, commands, _) = (ProgramCore.driver(program).init)([])
+	(_, commands, _) = (Program.driver(program).init)([])
 	batch = Str.from_utf8_lossy(commands)
 	menu_tag = Str.from_utf8_lossy(ServiceWire.put_str([], "ui-menu"))
 	["ui-menu-button", "title", "Sort", "false", "borderless", "symbol:arrow.up.arrow.down", "hidden", "small", "fixed:90", "resist"].all(|word| batch.contains(word))
@@ -6124,31 +5074,31 @@ expect {
 }
 
 ## Round-trip the preferred color scheme with stable wire words.
-expect [FollowSystem, Dark].map(Ui.encode_window_scheme) == ["system", "dark"]
-	and [FollowSystem, Dark].all(|value| Ui.decode_window_scheme(Ui.encode_window_scheme(value)) == Ok(value))
+expect [FollowSystem, Dark].map(SignalsUi.encode_window_scheme) == ["system", "dark"]
+	and [FollowSystem, Dark].all(|value| SignalsUi.decode_window_scheme(SignalsUi.encode_window_scheme(value)) == Ok(value))
 
 ## Reject unknown scheme words and preserve the input for diagnostics.
-expect ["", "unknown", "DARK", "system "].all(|word| Ui.decode_window_scheme(word) == Err(UnknownWindowScheme(word)))
+expect ["", "unknown", "DARK", "system "].all(|word| SignalsUi.decode_window_scheme(word) == Err(UnknownWindowScheme(word)))
 
 ## Round-trip the window fill or semantic material with stable wire words.
-expect [Opaque, Material(Selection)].map(Ui.encode_window_background) == ["opaque", "selection"]
-	and [Opaque, Material(Selection)].all(|value| Ui.decode_window_background(Ui.encode_window_background(value)) == Ok(value))
+expect [Opaque, Material(Selection)].map(SignalsUi.encode_window_background) == ["opaque", "selection"]
+	and [Opaque, Material(Selection)].all(|value| SignalsUi.decode_window_background(SignalsUi.encode_window_background(value)) == Ok(value))
 
 ## Reject unknown background words and preserve the input for diagnostics.
-expect ["", "unknown", "SELECTION", "opaque "].all(|word| Ui.decode_window_background(word) == Err(UnknownWindowBackground(word)))
+expect ["", "unknown", "SELECTION", "opaque "].all(|word| SignalsUi.decode_window_background(word) == Err(UnknownWindowBackground(word)))
 
 ## Round-trip the title bar style with stable wire words.
-expect [Standard, OverContent].map(Ui.encode_window_title_bar) == ["standard", "over-content"]
-	and [Standard, OverContent].all(|value| Ui.decode_window_title_bar(Ui.encode_window_title_bar(value)) == Ok(value))
+expect [Standard, OverContent].map(SignalsUi.encode_window_title_bar) == ["standard", "over-content"]
+	and [Standard, OverContent].all(|value| SignalsUi.decode_window_title_bar(SignalsUi.encode_window_title_bar(value)) == Ok(value))
 
 ## Reject unknown title bar words and preserve the input for diagnostics.
-expect ["", "unknown", "OVER-CONTENT", "standard "].all(|word| Ui.decode_window_title_bar(word) == Err(UnknownWindowTitleBar(word)))
+expect ["", "unknown", "OVER-CONTENT", "standard "].all(|word| SignalsUi.decode_window_title_bar(word) == Err(UnknownWindowTitleBar(word)))
 
 ## A material window sends all three attributes, including a nonstandard title bar.
 expect {
 	(_, commands, _) = (
-		ProgramCore.driver(
-			Engine.program(|| Ui.window({ appearance: Engine.const({ scheme: Dark, background: Material(HudWindow), title_bar: OverContent }) }, Ui.empty())),
+		Program.driver(
+			Signals.program(|| SignalsUi.window({ appearance: Signals.const({ scheme: Dark, background: Material(HudWindow), title_bar: OverContent }) }, SignalsUi.empty())),
 		).init
 	)([])
 	batch = Str.from_utf8_lossy(commands)
@@ -6156,35 +5106,35 @@ expect {
 }
 
 ## A window's fixed attributes, with those that the app asked for.
-window_attrs : List(Engine.Attr(ctx)), { frame : Ui.WindowFrame, close : Ui.WindowClose(ctx), on_state_change : Ui.WindowStateChange(ctx), on_activate : Ui.WindowActivate(ctx), focus_name : Ui.FocusName(ctx) } -> List(Engine.Attr(ctx))
+window_attrs : List(Signals.Attr(ctx)), { frame : SignalsUi.WindowFrame, close : SignalsUi.WindowClose(ctx), on_state_change : SignalsUi.WindowStateChange(ctx), on_activate : SignalsUi.WindowActivate(ctx), focus_name : SignalsUi.FocusName(ctx) } -> List(Signals.Attr(ctx))
 window_attrs = |fixed, { frame, close, on_state_change, on_activate, focus_name }| {
 	var $attrs = fixed
-	match Ui.encode_frame_name(frame) {
+	match SignalsUi.encode_frame_name(frame) {
 		Ok(Absent) => {}
 		Ok(Name(name)) => {
-			$attrs = $attrs.append(Engine.attr("frame-name", name))
+			$attrs = $attrs.append(Signals.attr("frame-name", name))
 		}
-		Err(EmptyFrameName) => crash "Ui.window: frame name must not be empty"
-		Err(InvalidFrameNameCharacter) => crash "Ui.window: frame name must not contain NUL"
+		Err(EmptyFrameName) => crash "SignalsUi.window: frame name must not be empty"
+		Err(InvalidFrameNameCharacter) => crash "SignalsUi.window: frame name must not contain NUL"
 	}
 	match close {
 		UseDefaultClose => {}
 		Handle(handler) => {
-			$attrs = $attrs.append(Engine.on("close-request", handler.from_payload_by(Engine.const({}), |_, word|
-				UiWords.decode_close_reason(word) ?? crash "Ui.window: unknown reason to close ${Str.inspect(word)}")))
+			$attrs = $attrs.append(Signals.on("close-request", handler.from_payload_by(Signals.const({}), |_, word|
+				UiWords.decode_close_reason(word) ?? crash "SignalsUi.window: unknown reason to close ${Str.inspect(word)}")))
 		}
 	}
 	match on_state_change {
 		IgnoreState => {}
 		Handle(handler) => {
-			$attrs = $attrs.append(Engine.on("window-state", handler.from_payload_by(Engine.const({}), |_, word|
-				Ui.decode_window_state(word) ?? crash "Ui.window: unknown window state ${Str.inspect(word)}")))
+			$attrs = $attrs.append(Signals.on("window-state", handler.from_payload_by(Signals.const({}), |_, word|
+				SignalsUi.decode_window_state(word) ?? crash "SignalsUi.window: unknown window state ${Str.inspect(word)}")))
 		}
 	}
 	match on_activate {
 		IgnoreActivate => {}
 		Handle(handler) => {
-			$attrs = $attrs.append(Engine.on("activate", handler.from_payload_by(Engine.const({}), |_, _| {})))
+			$attrs = $attrs.append(Signals.on("activate", handler.from_payload_by(Signals.const({}), |_, _| {})))
 		}
 	}
 	add_focus($attrs, focus_name)
@@ -6192,17 +5142,17 @@ window_attrs = |fixed, { frame, close, on_state_change, on_activate, focus_name 
 
 ## Only an explicitly remembered frame adds a name to the mount batch.
 expect {
-	(_, plain, _) = (ProgramCore.driver(Engine.program(|| Ui.window({}, Ui.empty()))).init)([])
-	(_, named, _) = (ProgramCore.driver(Engine.program(|| Ui.window({ frame: Remember("editor 2") }, Ui.empty()))).init)([])
+	(_, plain, _) = (Program.driver(Signals.program(|| SignalsUi.window({}, SignalsUi.empty()))).init)([])
+	(_, named, _) = (Program.driver(Signals.program(|| SignalsUi.window({ frame: Remember("editor 2") }, SignalsUi.empty()))).init)([])
 	!Str.from_utf8_lossy(plain).contains("frame-name") and Str.from_utf8_lossy(named).contains("frame-name") and Str.from_utf8_lossy(named).contains("editor 2")
 }
 
 ## An opening state is always sent, while observing it is optional.
 expect {
-	(_, ordinary, _) = (ProgramCore.driver(Engine.program(|| Ui.window({}, Ui.empty()))).init)([])
+	(_, ordinary, _) = (Program.driver(Signals.program(|| SignalsUi.window({}, SignalsUi.empty()))).init)([])
 	(_, handled, _) = (
-		ProgramCore.driver(
-			Engine.program(|| Ui.window({ startup: { state: FullScreen }, on_state_change: Handle(Engine.handle_by(Engine.const({}), |_, _| [])) }, Ui.empty())),
+		Program.driver(
+			Signals.program(|| SignalsUi.window({ startup: { state: FullScreen }, on_state_change: Handle(Signals.handle_by(Signals.const({}), |_, _| [])) }, SignalsUi.empty())),
 		).init
 	)([])
 	plain = Str.from_utf8_lossy(ordinary)
@@ -6213,10 +5163,10 @@ expect {
 
 ## Only a handled window mounts a close-request listener, and edited defaults to false.
 expect {
-	(_, ordinary, _) = (ProgramCore.driver(Engine.program(|| Ui.window({}, Ui.empty()))).init)([])
+	(_, ordinary, _) = (Program.driver(Signals.program(|| SignalsUi.window({}, SignalsUi.empty()))).init)([])
 	(_, handled, _) = (
-		ProgramCore.driver(
-			Engine.program(|| Ui.window({ close: Handle(Engine.handle_by(Engine.const({}), |_, _| [])), edited: Engine.const(Bool.True) }, Ui.empty())),
+		Program.driver(
+			Signals.program(|| SignalsUi.window({ close: Handle(Signals.handle_by(Signals.const({}), |_, _| [])), edited: Signals.const(Bool.True) }, SignalsUi.empty())),
 		).init
 	)([])
 	plain = Str.from_utf8_lossy(ordinary)
@@ -6226,8 +5176,8 @@ expect {
 
 ## A window is shown unless the app hides it.
 expect {
-	(_, shown, _) = (ProgramCore.driver(Engine.program(|| Ui.window({}, Ui.empty()))).init)([])
-	(_, hidden, _) = (ProgramCore.driver(Engine.program(|| Ui.window({ visibility: Engine.const(Hidden) }, Ui.empty()))).init)([])
+	(_, shown, _) = (Program.driver(Signals.program(|| SignalsUi.window({}, SignalsUi.empty()))).init)([])
+	(_, hidden, _) = (Program.driver(Signals.program(|| SignalsUi.window({ visibility: Signals.const(Hidden) }, SignalsUi.empty()))).init)([])
 	Str.from_utf8_lossy(shown).contains("visible") and Str.from_utf8_lossy(hidden).contains("hidden")
 }
 
@@ -6236,46 +5186,46 @@ expect ["close", "quit"].map(UiWords.decode_close_reason) == [Ok(Close), Ok(Quit
 	and ["", "Close", "exit"].all(|word| UiWords.decode_close_reason(word) == Err(UnknownCloseReason(word)))
 
 ## Every toolbar style has its own word and round-trips.
-expect [Automatic, Unified, UnifiedCompact, Expanded].map(Ui.encode_toolbar_style) == ["automatic", "unified", "unified-compact", "expanded"]
-	and [Automatic, Unified, UnifiedCompact, Expanded].all(|tag| Ui.decode_toolbar_style(Ui.encode_toolbar_style(tag)) == Ok(tag))
+expect [Automatic, Unified, UnifiedCompact, Expanded].map(SignalsUi.encode_toolbar_style) == ["automatic", "unified", "unified-compact", "expanded"]
+	and [Automatic, Unified, UnifiedCompact, Expanded].all(|tag| SignalsUi.decode_toolbar_style(SignalsUi.encode_toolbar_style(tag)) == Ok(tag))
 
 ## Reject missing, unrecognized and noncanonical toolbar style words.
-expect ["", "other", "UNIFIED", "automatic "].all(|word| Ui.decode_toolbar_style(word) == Err(UnknownToolbarStyle(word)))
+expect ["", "other", "UNIFIED", "automatic "].all(|word| SignalsUi.decode_toolbar_style(word) == Err(UnknownToolbarStyle(word)))
 
 ## Every toolbar display has its own word and round-trips.
-expect [Standard, IconOnly, IconAndLabel, LabelOnly].map(Ui.encode_toolbar_display) == ["standard", "icon-only", "icon-and-label", "label-only"]
-	and [Standard, IconOnly, IconAndLabel, LabelOnly].all(|tag| Ui.decode_toolbar_display(Ui.encode_toolbar_display(tag)) == Ok(tag))
+expect [Standard, IconOnly, IconAndLabel, LabelOnly].map(SignalsUi.encode_toolbar_display) == ["standard", "icon-only", "icon-and-label", "label-only"]
+	and [Standard, IconOnly, IconAndLabel, LabelOnly].all(|tag| SignalsUi.decode_toolbar_display(SignalsUi.encode_toolbar_display(tag)) == Ok(tag))
 
 ## Reject missing, unrecognized and noncanonical toolbar display words.
-expect ["", "other", "ICON-ONLY", "standard "].all(|word| Ui.decode_toolbar_display(word) == Err(UnknownToolbarDisplay(word)))
+expect ["", "other", "ICON-ONLY", "standard "].all(|word| SignalsUi.decode_toolbar_display(word) == Err(UnknownToolbarDisplay(word)))
 
 ## The search field sends its name, its text and its edits, and its placeholder
 ## unless that is empty.
 expect {
 	words = |props| {
-		(_, commands, _) = (ProgramCore.driver(Engine.program(|| Ui.toolbar({}, [Ui.toolbar_search("ada", props)]))).init)([])
+		(_, commands, _) = (Program.driver(Signals.program(|| SignalsUi.toolbar({}, [SignalsUi.toolbar_search("ada", props)]))).init)([])
 		Str.from_utf8_lossy(commands)
 	}
-	usually = words({ label: "Notes", on_input: Engine.handle(|_| []), placeholder: "Search" })
+	usually = words({ label: "Notes", on_input: Signals.handle(|_| []), placeholder: "Search" })
 	["ui-toolbar-search", "Notes", "ada", "input", "placeholder", "Search"].all(|word| usually.contains(word))
-		and !words({ label: "Notes", on_input: Engine.handle(|_| []), placeholder: "" }).contains("placeholder")
+		and !words({ label: "Notes", on_input: Signals.handle(|_| []), placeholder: "" }).contains("placeholder")
 }
 
 ## All toolbar items mount in the window. Sharing a menu command adds
 ## the action and its symbol without installing a second key equivalent.
 expect {
-	program = Engine.program(
-		|| Ui.toolbar(
+	program = Signals.program(
+		|| SignalsUi.toolbar(
 			{ style: UnifiedCompact, display: IconAndLabel },
 			[
-				Ui.toolbar_button({ title: "New Note", enabled: Engine.const(Bool.True), on_run: Engine.handle(|_| []), icon: Symbol("plus"), key: Key(Ui.command_key("n")) }, { key: "create" }),
-				Ui.toolbar_space(),
-				Ui.toolbar_flexible_space(),
-				Ui.toolbar_menu("Group", { key: "group", enabled: Engine.const(Bool.True), items: [Ui.menu_action({ title: "By City", enabled: Engine.const(Bool.True), on_run: Engine.handle(|_| []) })] }),
+				SignalsUi.toolbar_button({ title: "New Note", enabled: Signals.const(Bool.True), on_run: Signals.handle(|_| []), icon: Symbol("plus"), key: Key(SignalsUi.command_key("n")) }, { key: "create" }),
+				SignalsUi.toolbar_space(),
+				SignalsUi.toolbar_flexible_space(),
+				SignalsUi.toolbar_menu("Group", { key: "group", enabled: Signals.const(Bool.True), items: [SignalsUi.menu_action({ title: "By City", enabled: Signals.const(Bool.True), on_run: Signals.handle(|_| []) })] }),
 			],
 		),
 	)
-	(_, commands, _) = (ProgramCore.driver(program).init)([])
+	(_, commands, _) = (Program.driver(program).init)([])
 	batch = Str.from_utf8_lossy(commands)
 	["ui-toolbar-item", "ui-toolbar-menu", "ui-toolbar-space", "ui-toolbar-flexible-space", "unified-compact", "icon-and-label", "create", "New Note", "symbol:plus", "select", "By City"].all(|word| batch.contains(word))
 		and !batch.contains("pa----P1:n")

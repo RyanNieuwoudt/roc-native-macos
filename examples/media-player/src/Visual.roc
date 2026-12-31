@@ -1,5 +1,4 @@
-import pf.Engine exposing [Elem, Signal]
-import pf.Ui
+import pf.TeaUi as Ui
 import logic.Scene
 
 ## Draw a `Scene.Drawing` on a display-paced surface. Its `audio.*`
@@ -17,8 +16,7 @@ Visual := [].{
 	height : U32
 	height = 332
 
-	## The lyrics and the scene each have their own derived signals.
-	view : Elem(ctx), Elem(ctx), Ui.Length -> Elem(ctx)
+	view : Ui.View(msg), Ui.View(msg), Ui.Length -> Ui.View(msg)
 	view = |background, words, extent|
 		Ui.overlay(
 			{ vertical: Bottom, padding: All(14), height: extent },
@@ -26,25 +24,35 @@ Visual := [].{
 			words,
 		)
 
-	## The drawing surface. A new session generation clears the trail.
-	picture : Signal(ctx, { name : Str, scene : Scene.Drawing }), Signal(ctx, [NoDetails, Details(Str)]), Signal(ctx, U64), Signal(ctx, Ui.Pacing), Engine.HandlerOf(ctx, Ui.ShaderStatus) -> Elem(ctx)
-	picture = |shown, details, reset, pacing, on_shader| {
-		drawing = shown.map(|p| p.scene)
-		Ui.surface(
-			drawing.map(|d| Scene.marks(d).map(Visual.mark)),
+	## Encode a scene once when the shown preset changes.
+	encode : Scene.Drawing -> Ui.Scene
+	encode = |drawing| Ui.scene(Scene.marks(drawing).map(Visual.mark))
+
+	## The drawing surface for a pre-encoded scene. A new session generation clears the trail.
+	picture : {
+		name : Str,
+		scene : Scene.Drawing,
+		encoded : Ui.Scene,
+		details : [NoDetails, Details(Str)],
+		reset : U64,
+		pacing : Ui.Pacing,
+		on_shader : Ui.ShaderStatus -> msg,
+	} -> Ui.View(msg)
+	picture = |props|
+		Ui.surface_scene(
+			props.encoded,
 			{
-				description: Described({ label: shown.map(|p| "Visualizer, ${p.name}"), details }),
-				space: Engine.const(Fit(Scene.space)),
-				background: drawing.map(|d| Visual.color(Scene.background(d))),
-				pacing,
-				trail: drawing.map(|d| Visual.trail(Scene.trail(d))),
-				reset,
-				shader: drawing.map(|d| Visual.shader(d.shader)),
-				on_shader: Handled(on_shader),
+				description: Described({ label: "Visualizer, ${props.name}", details: props.details }),
+				space: Fit(Scene.space),
+				background: Visual.color(Scene.background(props.scene)),
+				pacing: props.pacing,
+				trail: Visual.trail(Scene.trail(props.scene)),
+				reset: props.reset,
+				shader: Visual.shader(props.scene.shader),
+				on_shader: Handled(props.on_shader),
 				height: AtLeast(Visual.height),
 			},
 		)
-	}
 
 	## A scene's mark as the surface takes it: the same tags and fields,
 	## with each `0xRRGGBB` as a colour.
