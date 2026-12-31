@@ -516,15 +516,20 @@ enum PasteboardTests {
             }
             board.clearContents()
             try check(board.writeObjects(files(40)), "The files were not put there.")
-            try check(zone.performDragOperation(DragInfo(from: nil, with: board)), "The zone refused the files.")
+            try check(zone.performDragOperation(DragInfo(from: nil, with: board, operation: .copy)), "The zone refused the files.")
             try check(asks() == 40, "The drop ended before its files were read.")
             // A zone that has gone reads no address, because macOS gives access with it.
             let provider = Provider(), item = NSPasteboardItem()
             item.setDataProvider(provider, forTypes: [.fileURL])
             board.clearContents()
             try check(board.writeObjects([item]), "The promise of an address was not put there.")
+            let drag = DragInfo(from: nil, with: board, operation: .copy)
+            _ = zone.draggingEntered(drag)
+            drag.draggingSourceOperationMask = .move
+            try check(!zone.performDragOperation(drag), "The zone took a drop without copy permission.")
+            try check(provider.asks == 0 && asks() == 0, "A disallowed drop read an address.")
             host.byView.removeValue(forKey: ObjectIdentifier(zone))
-            try check(!zone.performDragOperation(DragInfo(from: nil, with: board)), "A zone that has gone took a drop.")
+            try check(!zone.performDragOperation(DragInfo(from: nil, with: board, operation: .copy)), "A zone that has gone took a drop.")
             try check(provider.asks == 0, "A zone that has gone read the address of a file.")
         }
     }

@@ -28,8 +28,8 @@ carries the accepted files and a count of what was refused, such as a file that 
 With `folders: Take` a drop zone and a paste take folders too (xref:files.adoc#read-a-folder[Read a folder]).
 Show that count, because an event can bring nothing else.
 A drop from Mail, Photos or a browser arrives when the other app has written its files, which can take a while.
-The zone shows that by itself. A drop can bring thousands of files, and a
-folder many more. So the jobs of Checksum keep the results in a database, and the page asks only for the rows
+The zone shows that by itself. A zone accepts a drag only when its source permits copying.
+A drop can bring thousands of files, and a folder many more. So the jobs of Checksum keep the results in a database, and the page asks only for the rows
 near those in sight. Two files with the same name have a row each.
 
 [source,roc]

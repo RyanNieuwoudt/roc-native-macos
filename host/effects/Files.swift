@@ -769,7 +769,8 @@ extension Host {
 @MainActor
 final class DropZoneView: Surface {
     weak var host: Host?
-    private var targeted = false { didSet { lookChanged() } }
+    private var targeted = false { didSet { if targeted != oldValue { lookChanged() } } }
+    private var permittedHover = false
     override class var usualFill: NSColor { .clear }
     override class var usualRadius: Double { 10 }
     override var usualBorder: Stroke { .dashed(.separatorColor, 1.5) }
@@ -820,18 +821,34 @@ final class DropZoneView: Surface {
     private func contains(sourceOf info: NSDraggingInfo) -> Bool { (info.draggingSource as? NSView)?.isDescendant(of: self) == true }
 
     override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation {
-        guard !contains(sourceOf: info) else { return [] }
-        let board = info.draggingPasteboard, hasPromises = board.hasPromises
-        targeted = board.hasFiles || hasPromises
-        if targeted, hasPromises { DropFolders.current.prepare() }
+        permittedHover = false
+        return draggingUpdated(info)
+    }
+
+    override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation {
+        guard info.draggingSourceOperationMask.contains(.copy), !contains(sourceOf: info) else {
+            permittedHover = false
+            targeted = false
+            return []
+        }
+        if !permittedHover {
+            permittedHover = true
+            let board = info.draggingPasteboard, hasPromises = board.hasPromises
+            targeted = board.hasFiles || hasPromises
+            if targeted, hasPromises { DropFolders.current.prepare() }
+        }
         return targeted ? .copy : []
     }
 
-    override func draggingExited(_ info: NSDraggingInfo?) { targeted = false }
+    override func draggingExited(_ info: NSDraggingInfo?) {
+        permittedHover = false
+        targeted = false
+    }
 
     override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+        permittedHover = false
         targeted = false
-        guard !contains(sourceOf: info) else { return false }
+        guard info.draggingSourceOperationMask.contains(.copy), !contains(sourceOf: info) else { return false }
         let board = info.draggingPasteboard
         // To read an address is to get access to the file, so a zone that has gone reads none.
         guard let host, let n = host.byView[ObjectIdentifier(self)], board.hasPromises || board.hasFileAddress else { return false }
