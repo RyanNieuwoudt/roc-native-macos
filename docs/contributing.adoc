@@ -132,7 +132,7 @@ identifier for window tabs and the bundle's `UserDefaults` domain.
 [#the-pinned-xcode]
 === The pinned Xcode
 
-CI, releases and every local build of the host use Xcode 26.3 (17C529,
+CI, releases and ordinary local builds of the host use Xcode 26.3 (17C529,
 Swift 6.2.4). The pin is written once, as the input defaults of
 `.github/actions/setup-xcode/action.yml`: the action selects and verifies
 that Xcode in CI, and `scripts/build.roc` reads the same defaults
@@ -153,10 +153,11 @@ which every Clang from Xcode 26.3's on takes, so every call is to
 
 To move to another Xcode, change the action's four defaults, run the check
 gate with that Xcode and `ROC_HOST_TOOLCHAIN=any` until the pin names it,
-and catalog any symbol the audit names, with its evidence. Built with Xcode
-26.6 (Swift 6.3.3), the host references one symbol the catalog does not
-own yet, `ContiguousArray._allocateBufferUninitialized(minimumCapacity:)`
-of the standard library.
+and catalog any symbol the audit names, with its evidence. The host built
+with Xcode 26.6 (Swift 6.3.3) or Xcode 27.3 (Swift 6.4.4) references the
+standard library's `ContiguousArray._allocateBufferUninitialized(minimumCapacity:)`,
+which the catalog includes. Building with Xcode 27.3 is experimental, not
+required.
 
 [#the-pinned-zig]
 === The pinned Zig
