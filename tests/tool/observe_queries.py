@@ -1151,7 +1151,7 @@ def check_query_planning(capture, directory):
 def check_worker_capture(path):
     """Work on another thread is not the page's, and each answer is compared with its own."""
     with TemporaryDirectory(dir="build") as tmp, closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
-        later = Path(tmp) / "later.db"
+        later = Path(tmp).resolve() / "later.db"
         with closing(sqlite3.connect(later)) as db:
             source.backup(db)
             db.row_factory = sqlite3.Row
