@@ -103,7 +103,7 @@ private final class CornerDrag {
         let level = window.level, front = NSApp.orderedWindows.prefix { $0 !== window }.last { $0.isVisible && $0.level == level }
         window.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
         // The window server has to know it at the press.
-        window.syncWindowServerFrame()
+        CATransaction.flush()
         defer {
             window.level = level
             if let front { window.order(.below, relativeTo: front.windowNumber) }

@@ -877,7 +877,8 @@ enum WindowPanesTests {
             let refusal = Refusal(app), size = owner.usableContentSize, width = Int(size.width)
             if natively { window.contentMaxSize.width = size.width } else { window.delegate = refusal }
             let stopped = owner.dragCorner(to: NSSize(width: size.width + 60, height: size.height))
-            try check(stopped == "the window stopped at a width of \(width) points, not \(width + 60)", "The drag said \(stopped ?? "nothing").")
+            try check(stopped == "the window stopped at a width of \(width) points, not \(width + 60)",
+                      "The drag said \(stopped ?? "nothing") (frame \(window.frame), max \(window.contentMaxSize), dragged \(String(describing: owner.dragged)), screen \(String(describing: window.screen?.visibleFrame))).")
             try check(natively || refusal.drags == 1, "The hand dragged \(refusal.drags) times.")
         } }
         let drags = notes.filter { $0.contains("the window kept its size") }
