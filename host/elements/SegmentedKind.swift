@@ -16,8 +16,13 @@ final class InputSegments: NSSegmentedControl, ChoiceControl {
 
     func choose(_ index: Int?) { selectedSegment = index ?? -1 }
 
+    private var displayObserver: DisplayOptionsObserver?
+
     var tint: NSColor? {
-        didSet { showTint() }
+        didSet {
+            updateDisplayObserver()
+            showTint()
+        }
     }
 
     /// AppKit can draw the light form of a colour in a dark window, so it gets the form for this one.
@@ -28,7 +33,23 @@ final class InputSegments: NSSegmentedControl, ChoiceControl {
         effectiveAppearance.performAsCurrentDrawingAppearance { selectedSegmentBezelColor = NSColor(cgColor: tint.cgColor) }
     }
 
+    private func updateDisplayObserver() {
+        if tint != nil && window != nil {
+            if displayObserver == nil {
+                displayObserver = DisplayOptionsObserver { [weak self] in self?.showTint() }
+            }
+        } else {
+            displayObserver = nil
+        }
+    }
+
     override var isEnabled: Bool { didSet { if tint != nil, isEnabled != oldValue { showTint() } } }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateDisplayObserver()
+        if window != nil && tint != nil { showTint() }
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

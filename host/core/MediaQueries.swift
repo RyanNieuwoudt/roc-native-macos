@@ -6,14 +6,16 @@ package struct MediaFacts {
     package let reduceMotion: Bool
     package let reduceTransparency: Bool
     package let invertColors: Bool
+    package let differentiateWithoutColor: Bool
 
     package init(dark: Bool, increaseContrast: Bool, reduceMotion: Bool, reduceTransparency: Bool,
-                 invertColors: Bool) {
+                 invertColors: Bool, differentiateWithoutColor: Bool = false) {
         self.dark = dark
         self.increaseContrast = increaseContrast
         self.reduceMotion = reduceMotion
         self.reduceTransparency = reduceTransparency
         self.invertColors = invertColors
+        self.differentiateWithoutColor = differentiateWithoutColor
     }
 
     private typealias Read = @Sendable (MediaFacts) -> Bool
@@ -24,6 +26,7 @@ package struct MediaFacts {
         ("prefers-reduced-motion", "reduce", "no-preference", { $0.reduceMotion }),
         ("prefers-reduced-transparency", "reduce", "no-preference", { $0.reduceTransparency }),
         ("inverted-colors", "inverted", "none", { $0.invertColors }),
+        ("prefers-differentiate-without-color", "differentiate", "no-preference", { $0.differentiateWithoutColor }),
     ]
 
     private static let queries: [String: (Read, Bool)] = {

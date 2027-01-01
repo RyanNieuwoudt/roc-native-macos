@@ -75,15 +75,22 @@ extension Host {
         let size = Host.controlSize(value ?? "regular"), changed = control.controlSize != size
         control.controlSize = size
         if font {
-            let usual = control is NSTextField && size == .regular ? Self.fieldFont : .systemFont(ofSize: NSFont.systemFontSize(for: size))
+            let usual = control is NSTextField && size == .regular ? Self.fieldFont() : .systemFont(ofSize: NSFont.systemFontSize(for: size))
             control.font = fonts(of: n).font(usual)
         }
         if changed, !(control is NSButton) { Self.takeControlSize(control) }
     }
 
-    /// The font that AppKit gives a new field. The system font of the same name and
-    /// size is another one, with which the text of a field stands one point higher.
-    private static let fieldFont = NSTextField(string: "").font ?? .systemFont(ofSize: NSFont.systemFontSize)
+    /// The font that AppKit gives a new field, refreshed if the system text size changes.
+    /// The system font of the same name and size is another one, with which the text of a field stands one point higher.
+    private static var cachedFieldFont: (bodySize: CGFloat, systemSize: CGFloat, font: NSFont)?
+    private static func fieldFont() -> NSFont {
+        let bodySize = NSFont.preferredFont(forTextStyle: .body).pointSize, systemSize = NSFont.systemFontSize
+        if let cached = cachedFieldFont, cached.bodySize == bodySize, cached.systemSize == systemSize { return cached.font }
+        let font = NSTextField(string: "").font ?? .systemFont(ofSize: systemSize)
+        cachedFieldFont = (bodySize, systemSize, font)
+        return font
+    }
 
     /// Never shown. AppKit lays out a view only in a window.
     private static let stage = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [], backing: .buffered, defer: true)

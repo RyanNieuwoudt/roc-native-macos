@@ -49,10 +49,31 @@ final class FontScope {
         }
     }
 
-    /// A font of AppKit's in this design, with the same size.
+    /// A font of AppKit's in this design, preserving its size, weight and symbolic traits.
     func font(_ usual: NSFont) -> NSFont {
-        let design = design
-        return design == "proportional" ? usual : FontWords.font(size: usual.pointSize, weight: "regular", design: design)
+        Self.styled(usual, size: usual.pointSize, design: design)
+    }
+
+    /// Derives a font in `design` at `size` while preserving AppKit's text-style
+    /// weight, symbolic traits, and optical size where supported.
+    static func styled(_ usual: NSFont, size: CGFloat, design: String) -> NSFont {
+        let base = size == usual.pointSize ? usual : (NSFont(descriptor: usual.fontDescriptor, size: size) ?? usual)
+        switch design {
+        case "proportional":
+            return base
+        case "rounded":
+            return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+        case "serif":
+            return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+        case "monospaced", "monospaced-digits", "rounded-monospaced-digits", "serif-monospaced-digits":
+            let traits = base.fontDescriptor.symbolicTraits
+            let weight = traits.contains(.bold) ? "bold" : "regular"
+            let derived = FontWords.font(size: size, weight: weight, design: design)
+            guard traits.contains(.italic) else { return derived }
+            return NSFont(descriptor: derived.fontDescriptor.withSymbolicTraits(derived.fontDescriptor.symbolicTraits.union(.italic)), size: size) ?? derived
+        default:
+            fatal("design \(design) is not in the grammar")
+        }
     }
 }
 
@@ -147,7 +168,7 @@ extension Host {
 
     fileprivate func applyFont(_ n: Node) {
         if case .text = n.kind {
-            (n.view as? Label)?.font = fonts(of: n).font(Self.labelFont)
+            (n.view as? Label)?.font = fonts(of: n).font(Self.labelFont())
         } else {
             elementKind(for: n)?.applyFont(n)
         }
@@ -166,14 +187,32 @@ extension Host {
             guard title.length > 0 else { continue }
             let isSorted = sorted != nil && column.sortDescriptorPrototype?.key == sorted
             var look = title.attributes(at: 0, effectiveRange: nil)
-            look[.font] = FontWords.font(size: Self.headFont.pointSize, weight: isSorted ? "bold" : "regular", design: scope.design)
+            let base = column.headerCell.font ?? Self.headFont()
+            let styled = FontScope.styled(base, size: base.pointSize, design: scope.design)
+            look[.font] = isSorted
+                ? (NSFont(descriptor: styled.fontDescriptor.withSymbolicTraits(styled.fontDescriptor.symbolicTraits.union(.bold)), size: styled.pointSize) ?? styled)
+                : styled
             column.headerCell.attributedStringValue = NSAttributedString(string: title.string, attributes: look)
         }
         head.needsDisplay = true
     }
 
-    private static let headFont = NSTableHeaderCell(textCell: "").font ?? .systemFont(ofSize: NSFont.smallSystemFontSize)
+    private static var cachedHeadFont: (systemSize: CGFloat, smallSize: CGFloat, font: NSFont)?
+    private static func headFont() -> NSFont {
+        let systemSize = NSFont.systemFontSize, smallSize = NSFont.smallSystemFontSize
+        if let cached = cachedHeadFont, cached.systemSize == systemSize, cached.smallSize == smallSize { return cached.font }
+        let font = NSTableHeaderCell(textCell: "").font ?? .systemFont(ofSize: smallSize)
+        cachedHeadFont = (systemSize, smallSize, font)
+        return font
+    }
 
-    /// The font of a label that AppKit makes.
-    private static let labelFont = NSTextField(labelWithString: "").font ?? .systemFont(ofSize: NSFont.systemFontSize)
+    /// The font of a label that AppKit makes, refreshed if the system text size changes.
+    private static var cachedLabelFont: (bodySize: CGFloat, systemSize: CGFloat, font: NSFont)?
+    private static func labelFont() -> NSFont {
+        let bodySize = NSFont.preferredFont(forTextStyle: .body).pointSize, systemSize = NSFont.systemFontSize
+        if let cached = cachedLabelFont, cached.bodySize == bodySize, cached.systemSize == systemSize { return cached.font }
+        let font = NSTextField(labelWithString: "").font ?? .systemFont(ofSize: systemSize)
+        cachedLabelFont = (bodySize, systemSize, font)
+        return font
+    }
 }
