@@ -740,9 +740,9 @@ Store := [].{
 	not_opened = |why|
 		match why {
 			NoDisk(disk) => "the disk ${disk} is not connected"
-			FileGone => "macOS can't find the file. If you still have it, add it again"
+			FileGone => "macOS can’t find the file. If you still have it, add it again"
 			Missing => "Music has no record of where the file is. Add it again"
-			NotPermitted => "macOS doesn't let Music read the file. Add it again"
+			NotPermitted => "macOS doesn’t let Music read the file. Add it again"
 			TooManyHandles => "Music has too many files open. Quit Music and open it again"
 			_ => "the file could not be read. Try again, or add it again"
 		}

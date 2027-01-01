@@ -489,37 +489,57 @@ view = |model| {
 		_ => ""
 	}
 	signature_status = if (model.signatures.waiting > 0) "Checking signatures…" else Signature.summary(model.signatures.found.map(|one| one.answer))
-	Ui.form(
+	Ui.window(
 		{
-			on_submit: Handled(SaveReport),
-			spacing: 12,
-			align: Fill,
-			padding: All(16),
-			width: AtLeast(660),
+			title: AppTitle,
+			frame: Remember("main"),
+			min_size: Constrained({ width: Points(660), height: Points(480) }),
 		},
-		[
-			# tag::open-command[]
-			Ui.menu_bar(
-				{
-					file: [
-						Ui.menu_action({
-							title: "Open…",
-							on_run: PickFiles,
-							key: Key(Ui.command_key("o")),
-							# A second press asks for no second panel.
-							enabled: !model.panel_open,
-						}),
-						Ui.menu_action({
-							title: "Open Folder…",
-							on_run: PickFolder,
-							key: Key(Ui.command_key("o").with_shift()),
-							enabled: !model.panel_open,
-						}),
-					],
-				},
-				[],
-			),
-			# end::open-command[]
+		Ui.form(
+			{
+				on_submit: Handled(SaveReport),
+				spacing: 12,
+				align: Fill,
+				padding: All(16),
+				width: AtLeast(660),
+			},
+			[
+				# tag::open-command[]
+				Ui.menu_bar(
+					{
+						file: [
+							Ui.menu_action({
+								title: "Open…",
+								on_run: PickFiles,
+								key: Key(Ui.command_key("o")),
+								# A second press asks for no second panel.
+								enabled: !model.panel_open,
+							}),
+							Ui.menu_action({
+								title: "Open Folder…",
+								on_run: PickFolder,
+								key: Key(Ui.command_key("o").with_shift()),
+								enabled: !model.panel_open,
+							}),
+							Ui.menu_separator(),
+							Ui.menu_action({
+								title: "Save Report…",
+								on_run: SaveReport,
+								key: Key(Ui.command_key("s")),
+								enabled: can_save(status),
+							}),
+						],
+						edit: [
+							Ui.menu_action({
+								title: "Focus Expected SHA-256",
+								on_run: FocusExpected,
+								key: Key(Ui.command_key("l")),
+							}),
+						],
+					},
+					[],
+				),
+				# end::open-command[]
 			Ui.hstack(
 				{ align: Center, spacing: 10 },
 				[
@@ -583,8 +603,8 @@ view = |model| {
 			Signatures.answers(model.signatures.found),
 			# VoiceOver reads this too when it changes.
 			Ui.status_text(model.message, { text: { width: Fill, style: Caption1, overflow: Wrap } }),
-			Ui.shortcut([Ui.command_key("l")], { on_key: FocusExpected }),
 		],
+		),
 	)
 }
 

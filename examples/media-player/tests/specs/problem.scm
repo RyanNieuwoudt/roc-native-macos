@@ -14,7 +14,7 @@
     (frame)
     (expect-dump (window :width 760 :height 840 :title _ :edited #t
                    (vstack :views 1
-                     (vstack :views 8
+                     (vstack :views 7
                        (hstack :views 6
                          (asset-image icon.png :pixels 1024x1024 :width 30 :height 30)
                          (text "Music" :text-style title2 :weight bold)
@@ -22,7 +22,7 @@
                          (spacer)
                          (hstack :views 2
                            (text "" :color red :text-style caption1)
-                           (file-button "Add lyrics…"))
+                           (file-button "Add Lyrics…"))
                          (checkbox "Lyrics" :checked #f))
                        (hstack :views 2
                          (drop-zone
@@ -68,7 +68,7 @@
                              (hstack :views 4
                                (text "Preset" :text-style headline)
                                (text-field "Untitled")
-                               (button "Save As")
+                               (button "Save As…")
                                (button "Delete…" :enabled #f))
                              (text "version is 2; this app reads version 1" :color red :text-style callout)
                              (hstack :views 4
@@ -84,5 +84,4 @@
                                  (text "File"))
                                (text-area "{\"version\": 2}" :substitutions off)))))
                        (status-text "A new preset: add a layer, then Save As." :color secondary-label :text-style callout)
-                       (shortcut)
                        (shortcut)))))))

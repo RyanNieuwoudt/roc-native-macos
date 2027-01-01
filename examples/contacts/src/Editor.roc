@@ -168,18 +168,18 @@ changed_alert = |key, draft| {
 	)
 }
 
-## Delete also takes away text that nobody saved, so it asks first.
+## Delete asks first whether or not the card has unsaved changes.
 delete_alert : Signal(ctx, Cards.Key), Signal(ctx, State.Form) -> Elem(ctx)
 	where [ctx.store : () -> Signals.Reach(ctx, _)]
 delete_alert = |key, draft| Ui.alert(
 	draft.map(|e| "Delete “${e.title}”?"),
 	{
 		presentation: draft.map(|e| if (e.asks == BeforeDelete) Presented else Dismissed),
-		detail: Signals.const("The changes in this card are lost too."),
+		detail: draft.map(|e| if (State.is_changed(e)) "You can’t undo this, and the changes in this card are lost too." else "You can’t undo this."),
 		style: Warning,
 		buttons: [
-			{ title: "Delete", role: Destructive, on_press: Signals.handle_by(at_desk_and_card(key, draft), |{ key: card_key, desk, .. }, _| delete_contact(desk, card_key)) },
 			{ title: "Cancel", role: Cancel, on_press: Signals.handle_by(key, |card_key, _| [update_editor(card_key, |e| { ..e, asks: Nothing })]) },
+			{ title: "Delete", role: Destructive, on_press: Signals.handle_by(at_desk_and_card(key, draft), |{ key: card_key, desk, .. }, _| delete_contact(desk, card_key)) },
 		],
 	},
 )
@@ -204,12 +204,12 @@ form = |key, editing| {
 			Ui.form_grid(
 				{ columns: [Trailing, Fill], width: Fill },
 				[
-					edit_field(key, "Name", draft.map(|d| d.name), |d, text| { ..d, name: text }, name_problem),
+					edit_field(key, "Name", draft.map(|d| d.name), |d, text| { ..d, name: text }),
 					# The announcement takes no space, so the message is below its field.
 					Signals.when(editing.map(|e| e.nameless_saves > 0), || Ui.form_row([Ui.announce(no_name), Ui.text(name_problem, { style: Caption1, color: Red })]), || Ui.empty()),
-					edit_field(key, "Company", draft.map(|d| d.company), |d, text| { ..d, company: text }, ""),
-					edit_field(key, "Email", draft.map(|d| d.email), |d, text| { ..d, email: text }, ""),
-					edit_field(key, "Phone", draft.map(|d| d.phone), |d, text| { ..d, phone: text }, ""),
+					edit_field(key, "Company", draft.map(|d| d.company), |d, text| { ..d, company: text }),
+					edit_field(key, "Email", draft.map(|d| d.email), |d, text| { ..d, email: text }),
+					edit_field(key, "Phone", draft.map(|d| d.phone), |d, text| { ..d, phone: text }),
 					Ui.form_row([
 						Ui.text("City", { style: Caption1, color: SecondaryLabel }),
 						Ui.combo_box(
@@ -244,7 +244,7 @@ form = |key, editing| {
 						|| Ui.button(
 							"Delete",
 							{
-								on_press: Signals.handle_by(at, |{ key: current, value, desk }, _| if (State.is_changed(value)) [update_editor(current, |e| { ..e, asks: BeforeDelete })] else delete_contact(desk, current)),
+								on_press: Signals.handle_by(key, |current, _| [update_editor(current, |e| { ..e, asks: BeforeDelete })]),
 							},
 						),
 						Ui.empty,
@@ -355,14 +355,13 @@ tag_editor = |key, editing| {
 # end::contact-tag-editor[]
 
 # tag::contact-field[]
-## Give each draft field a label and update only that field on input. What is wrong
-## is the help of the field.
-edit_field : Signal(ctx, Cards.Key), Str, Signal(ctx, Str), (Contact.Draft, Str -> Contact.Draft), Signal(ctx, Str) -> Elem(ctx)
+## Give each draft field a label and update only that field on input.
+edit_field : Signal(ctx, Cards.Key), Str, Signal(ctx, Str), (Contact.Draft, Str -> Contact.Draft) -> Elem(ctx)
 	where [ctx.store : () -> Signals.Reach(ctx, _)]
-edit_field = |key, label, value, change, problem|
+edit_field = |key, label, value, change|
 	Ui.form_row([
 		Ui.text(Signals.const(label), { style: Caption1, color: SecondaryLabel }),
-		Ui.tooltip(problem, Ui.text_field(value, { label: Signals.const(label), placeholder: Signals.const(label), bezel: Rounded, focus_name: Named(key.map(|card| field_name(card, label))), on_input: edit_value(key, change), width: Fill })),
+		Ui.text_field(value, { label: Signals.const(label), placeholder: Signals.const(label), bezel: Rounded, focus_name: Named(key.map(|card| field_name(card, label))), on_input: edit_value(key, change), width: Fill }),
 	])
 
 # end::contact-field[]

@@ -283,7 +283,7 @@ apply_loaded_cmd = |model, answer| match answer.map_ok(|found| Todos.all_from_ce
 		}
 		($cur, Tea.batch($cmds))
 	}
-	Ok(Err(NotATask)) => ({ ..model, loading: Failed("This version of To-Do can't read one of the tasks, so it changes none. Open them with the version that saved them.") }, Tea.none())
+	Ok(Err(NotATask)) => ({ ..model, loading: Failed("This version of To-Do can’t read one of the tasks, so it changes none. Open them with the version that saved them.") }, Tea.none())
 	Err(problem) => ({ ..model, loading: Failed(explain(problem)) }, Tea.none())
 }
 
@@ -403,7 +403,7 @@ presses_in = |links| links.count_if(
 explain : Worker.Error(Str) -> Str
 explain = |problem| match problem {
 	Failed(why) => why
-	_ => "The tasks can't be read or written."
+	_ => "The tasks can’t be read or written."
 }
 
 calendar_reading : App.Boot -> CalendarClock

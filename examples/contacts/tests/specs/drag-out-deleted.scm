@@ -15,6 +15,7 @@
     (click (within (alert "Delete “Ben Hart”?") (button "Delete")))
     (drag-out (list-row "Ada Bell"))
     (click (within (window "Ada Bell") (button "Delete")))
+    (click (within (alert "Delete “Ada Bell”?") (button "Delete")))
     (await-work)
     (expect-visible (text "The selected contacts are no longer in the address book, so nothing was exported."))
     (expect-no-saved-file "Contacts.vcf")

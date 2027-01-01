@@ -3,7 +3,7 @@
   (steps
     (click (button "New"))
     (fill (text-field "Preset name") "Aurora")
-    (click (button "Save As"))
+    (click (button "Save As…"))
     (expect-visible (text "Saved Aurora."))
     (fill (text-field "Preset name") "Unfinished")
     (click (button "Delete…"))

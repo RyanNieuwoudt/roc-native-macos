@@ -417,6 +417,32 @@ view = |model| {
 	Ui.vstack(
 		{ spacing: 12, padding: All(16), align: Fill, width: AtLeast(730) },
 		[
+			Ui.menu_bar(
+				{
+					file: [
+						Ui.menu_action({
+							title: "Open on GitHub",
+							key: Key(Ui.command_key("o")),
+							enabled: match picked {
+								Ok(item) => !item.page.is_empty()
+								Err(_) => Bool.False
+							},
+							on_run: match picked {
+								Ok(item) => OpenUrl(item.page)
+								Err(_) => OpenUrl("")
+							},
+						}),
+					],
+					view: [
+						Ui.menu_action({
+							title: "Reload",
+							key: Key(Ui.command_key("r")),
+							on_run: Submit,
+						}),
+					],
+				},
+				[],
+			),
 			Ui.hstack(
 				{ align: Center, spacing: 8 },
 				[
@@ -464,58 +490,70 @@ view = |model| {
 					if (idle) Ui.empty() else Ui.text(model.message, message_style),
 				],
 			),
-			Ui.hstack(
-				{ align: Fill, width: Fill, height: Fill, spacing: 12 },
-				[
-					Ui.box(
-						{ radius: 10, fill: ControlBackground, width: Fixed(224), height: Fill },
-						Ui.scroll(
-							{ opening_height: 370, padding: All(10), spacing: 9 },
-							if model.items.is_empty() {
-								Ui.text("Releases will appear here.", { color: SecondaryLabel, width: Fill, overflow: Wrap })
-							} else {
-								Ui.vstack(
-									{ align: Fill, width: Fill, spacing: 9 },
-									model.items.map(
-										|item| {
-											active = item.id == model.selected
-											Ui.vstack(
-												{ align: Fill, width: Fill, spacing: 4, key: Key(item.id.to_str()) },
-												[
-													Ui.button(
-														item.name,
-														{
-															on_press: SelectRelease(item.id),
-															width: Fill,
-														},
-													),
-													Ui.hstack(
-														{ align: Center },
-														[
-															Ui.text(published(item.published_at, |ms| model.place.zone.offset_at(ms) ?? 0, model.place.region), { style: Caption1, color: SecondaryLabel }),
-															Ui.spacer(),
-															Ui.text(if (active) "Selected" else "", { style: Caption1, weight: Medium, color: Accent }),
-														],
-													),
-												],
-											)
-										},
-									),
-								)
-							},
+			Ui.split(
+				{
+					label: "Releases and details",
+					opening_primary: 224,
+					min_primary: 180,
+					min_secondary: 320,
+					remember: Remember("release-explorer"),
+				},
+				{
+					primary:
+						if model.items.is_empty() {
+							Ui.box(
+								{ radius: 10, fill: ControlBackground, width: Fill, height: Fill },
+								Ui.scroll(
+									{ opening_height: 370, padding: All(10) },
+									Ui.text("Releases will appear here.", { color: SecondaryLabel, width: Fill, overflow: Wrap }),
+								),
+							)
+						} else {
+							Ui.list(
+								{
+									label: "Releases",
+									style: SourceList,
+									min_row_height: 42,
+									opening_height: 370,
+									width: Fill,
+									height: Fill,
+								},
+								model.items.map(
+									|item| {
+										active = item.id == model.selected
+										Ui.row(
+											{
+												selected: if (active) Selected else Unselected,
+												on_select: Handled(SelectRelease(item.id)),
+												padding: Axes({ horizontal: 4, vertical: 4 }),
+												key: Key(item.id.to_str()),
+											},
+											[
+												Ui.vstack(
+													{ align: Leading, spacing: 2, width: Fill },
+													[
+														Ui.text(item.name, { weight: Medium, overflow: TruncateTail, squeeze: Yield, width: Fill }),
+														Ui.text(published(item.published_at, |ms| model.place.zone.offset_at(ms) ?? 0, model.place.region), { style: Caption1, color: SecondaryLabel }),
+													],
+												),
+											],
+										)
+									},
+								),
+							)
+						},
+					secondary:
+						Ui.box(
+							{ radius: 10, border: Line({ color: Separator, width: 1 }), fill: TextBackground, width: Fill, height: Fill },
+							Ui.scroll(
+								{ opening_height: 370, padding: All(16) },
+								match picked {
+									Err(_) => Ui.text("Choose a release to read its notes and see the available files.", { color: SecondaryLabel, overflow: Wrap, width: Fill })
+									Ok(item) => details(model.place, model.unopened, item)
+								},
+							),
 						),
-					),
-					Ui.box(
-						{ radius: 10, border: Line({ color: Separator, width: 1 }), fill: TextBackground, width: Fill, height: Fill },
-						Ui.scroll(
-							{ opening_height: 370, padding: All(16) },
-							match picked {
-								Err(_) => Ui.text("Choose a release to read its notes and see the available files.", { color: SecondaryLabel, overflow: Wrap, width: Fill })
-								Ok(item) => details(model.place, model.unopened, item)
-							},
-						),
-					),
-				],
+				},
 			),
 			# tag::release-dock[]
 			# Only the network transfer needs a Dock bar. Decoding, error

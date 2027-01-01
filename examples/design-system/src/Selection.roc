@@ -57,7 +57,7 @@ Selection := [].{
 						part("Rulers", sample.rulers, |held, rulers| { ..held, rulers }),
 					],
 				),
-				Ui.hstack({ align: FirstBaseline }, [Samples.control_label(theme, enabled, "Snap to the grid"), Ui.toggle_switch("Snap to the grid", { size: theme.control.size, checked: sample.snaps, on_change: |snaps| SelectionChanged({ ..sample, snaps }), enabled })]),
+				Ui.toggle_switch("Snap to the grid", { label_placement: Leading, size: theme.control.size, checked: sample.snaps, on_change: |snaps| SelectionChanged({ ..sample, snaps }), enabled }),
 			],
 		)
 	}

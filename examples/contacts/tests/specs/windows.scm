@@ -29,6 +29,7 @@
     (await-work)
     (expect-text (within (window "Zoe Young") (text-field "Company")) "")
     (click (within (window "Zoe Young") (button "Delete")))
+    (click (within (alert "Delete “Zoe Young”?") (button "Delete")))
     (await-work)
     (expect-absent (window "Zoe Young"))
     (expect-absent (within (window "Contacts") (list-row "Zoe Young")))

@@ -33,6 +33,8 @@ Player := [].{
 		} else {
 			Ui.window(
 				{
+					frame: Remember("main"),
+					min_size: Constrained({ width: Points(720), height: Points(500) }),
 					edited: unsaved,
 					on_state_change: Handle(|state_now| WindowStateChanged(state_now)),
 					close: Handle(|_| CloseRequested),
@@ -226,7 +228,7 @@ Player := [].{
 							Ui.text(Player.lyrics_problem(queue), { style: Caption1, color: Red, squeeze: Yield, overflow: TruncateTail }),
 							# tag::lyrics-button[]
 							# "txt" takes other text files too, so the job still says what is wrong with one.
-							Ui.file_button("Add lyrics…", { on_files: |received| LyricsAdded(received.files), filters: ["lrc", "txt"], size: Small }),
+							Ui.file_button("Add Lyrics…", { on_files: |received| LyricsAdded(received.files), filters: ["lrc", "txt"], size: Small }),
 							# end::lyrics-button[]
 						],
 					)
@@ -330,7 +332,7 @@ Player := [].{
 				),
 				if model.picture.facts.motion == Reduced {
 					Ui.button(
-						if (model.picture.show_motion) "Hide motion" else "Show motion",
+						if (model.picture.show_motion) "Hide Motion" else "Show Motion",
 						{ on_press: MotionToggled, size: Small },
 					)
 				} else {
@@ -433,14 +435,11 @@ Player := [].{
 		"${(seconds // 60).to_str()}:${if (s < 10) "0" else ""}${s.to_str()}"
 	}
 
-	## Command-T starts the picture sync test.
 	## Space plays or pauses when the focused control leaves it available.
 	## Left and Right skip five seconds or move a focused slider or caret.
-	## These keys have no menu item, so the player uses shortcuts.
-	## Put a menu command's key equivalent on the menu item itself.
+	## These contextual keys stay out of the menu bar so focused controls keep them.
 	shortcuts : () -> List(Ui.View(Store.Msg))
 	shortcuts = || [
-		Ui.lazy("shortcut-sync", || Ui.shortcut_key([Ui.command_key("t")], { on_key: |key| SyncTestKey(key) })),
 		Ui.lazy("shortcut-play", || Ui.shortcut_key([Ui.plain_key(" "), Ui.plain_key("ArrowLeft"), Ui.plain_key("ArrowRight")], { on_key: |key| PlaybackKey(key) })),
 	]
 

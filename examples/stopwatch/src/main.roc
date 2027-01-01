@@ -12,6 +12,7 @@ import pf.Clock as HostClock
 import pf.Grants
 import pf.Layout
 import pf.Notifications
+import pf.SystemFacts
 import pf.Tea
 import pf.TeaUi as Ui
 import Backdrop
@@ -28,7 +29,10 @@ grants = Grants.use([Grants.notifications])
 ## Keep state and subscriptions in the root model and subscriptions function
 ## so clocks keep running when switching tabs or closing the window.
 main : Tea.Program(Model, Msg)
-main = Tea.program_with({ init, update, view, subscriptions })
+main = Tea.program_boot(
+	{ media: SystemFacts.queries },
+	{ init, update, view, subscriptions },
+)
 
 WatchState : [Stopped, Running]
 
@@ -48,6 +52,7 @@ Model : {
 	timer : TimerReading,
 	flow : F64,
 	visibility : Ui.WindowVisibility,
+	facts : SystemFacts,
 	last_refusal : Str,
 	announce_seq : U64,
 	chart_size : Layout.Size,
@@ -72,6 +77,7 @@ Msg : [
 	ShowWindow,
 	QuitApp,
 	AppEvent(Try(App.Event, [Refused])),
+	SystemFactChanged(SystemFacts.Change),
 	ChartResized(Layout.Size),
 	ChartHovered(Ui.SurfaceHover),
 	Ignored,
@@ -92,14 +98,18 @@ initial_model = {
 	timer: initial_timer,
 	flow: 0,
 	visibility: Visible,
+	facts: SystemFacts.usual,
 	last_refusal: "",
 	announce_seq: 0,
 	chart_size: { width: 0, height: 0 },
 	chart_hover: Outside,
 }
 
-init : () -> (Model, Tea.Cmd(Msg))
-init = || (initial_model, Tea.focus("start-stop"))
+init : App.Boot -> (Model, Tea.Cmd(Msg))
+init = |boot| (
+	{ ..initial_model, facts: SystemFacts.at_boot(boot) ?? SystemFacts.usual },
+	Tea.focus("start-stop"),
+)
 
 # tag::clock-effects[]
 ## Keep both clock intervals in the root subscriptions so changing tabs leaves
@@ -116,11 +126,23 @@ subscriptions = |model| {
 	} else {
 		Tea.no_sub()
 	}
-	Tea.sub_many([
-		Tea.sub("app-events", App.events(), |r| AppEvent(r)),
-		watch_sub,
-		timer_sub,
-	])
+	facts_subs = SystemFacts.changes().map_with_index(
+		|ask, index| Tea.sub(
+			"system-fact-${index.to_str()}",
+			ask,
+			|result| match result {
+				Ok(change) => SystemFactChanged(change)
+				Err(Refused) => Ignored
+			},
+		),
+	)
+	Tea.sub_many(
+		[
+			Tea.sub("app-events", App.events(), |r| AppEvent(r)),
+			watch_sub,
+			timer_sub,
+		].concat(facts_subs),
+	)
 }
 
 # end::clock-effects[]
@@ -146,7 +168,7 @@ sync_notification = |before, after, cmd|
 		cmd
 	} else {
 		changes = match after {
-			Ended(length) => [Put(Notifications.Post.{ tag: "timer", title: "Time's up", body: "The timer of ${length} has ended." })]
+			Ended(length) => [Put(Notifications.Post.{ tag: "timer", title: "Time’s up", body: "The timer of ${length} has ended." })]
 			NotEnded => [Remove("timer")]
 		}
 		Tea.batch([cmd, Tea.send(Notifications.change(changes), |_| Ignored)])
@@ -188,7 +210,7 @@ step = |model, msg| match msg {
 	TimerKey(key) =>
 		if key.heard == Ui.plain_key(" ") {
 			toggle_timer(model)
-		} else if model.timer.clock.phase() != Running {
+		} else if key.heard == Ui.plain_key("Escape") and (model.timer.clock.phase() == Idle or model.timer.clock.phase() == Finished) {
 			(reset_timer(model), Tea.cancel("timer-start"))
 		} else {
 			(model, Tea.none())
@@ -201,6 +223,7 @@ step = |model, msg| match msg {
 		Ok(NotificationClicked(_)) => show_window({ ..model, tab: Timer })
 		_ => (model, Tea.none())
 	}
+	SystemFactChanged(change) => ({ ..model, facts: model.facts.apply(change) }, Tea.none())
 	ChartResized(chart_size) => ({ ..model, chart_size }, Tea.none())
 	ChartHovered(chart_hover) => ({ ..model, chart_hover }, Tea.none())
 	Ignored => (model, Tea.none())
@@ -316,6 +339,7 @@ view = |model| {
 		Ui.vstack(
 			{ align: Fill, width: AtLeast(430) },
 			[
+				menu_bar(model),
 				Ui.tabs(
 					selected,
 					{
@@ -338,6 +362,8 @@ view = |model| {
 clocks_window : Model, Ui.View(Msg) -> Ui.View(Msg)
 clocks_window = |model, page| Ui.window(
 	{
+		frame: Remember("main"),
+		min_size: Constrained({ width: Points(430), height: Points(292) }),
 		visibility: model.visibility,
 		focus_name: Named("clocks"),
 		close: Handle(|_| CloseWindow),
@@ -345,6 +371,39 @@ clocks_window = |model, page| Ui.window(
 	},
 	page,
 )
+
+menu_bar : Model -> Ui.View(Msg)
+menu_bar = |model| {
+	running = model.watch_state == Running
+	timer_phase = model.timer.clock.phase()
+	timer_title = match timer_phase {
+		Idle => "Start Timer"
+		Running => "Pause Timer"
+		Paused => "Resume Timer"
+		Finished => "Repeat Timer"
+	}
+	Ui.menu_bar(
+		{
+			view: [
+				Ui.menu_action({ title: "Stopwatch", on_run: SelectTab(Stopwatch), key: Key(Ui.command_key("1")) }),
+				Ui.menu_action({ title: "Timer", on_run: SelectTab(Timer), key: Key(Ui.command_key("2")) }),
+			],
+		},
+		[
+			Ui.menu(
+				"Controls",
+				[
+					Ui.menu_action({ title: "${start_or_stop(running)} Stopwatch", on_run: ToggleWatch }),
+					Ui.menu_action({ title: "Lap", on_run: RecordLap, enabled: running }),
+					Ui.menu_action({ title: "Reset Stopwatch", on_run: ResetWatch }),
+					Ui.menu_separator(),
+					Ui.menu_action({ title: timer_title, on_run: ToggleTimer, enabled: timer_phase != Idle or Clock.parse_duration(model.timer.duration).is_ok() }),
+					Ui.menu_action({ title: "Reset Timer", on_run: ResetTimer }),
+				],
+			),
+		],
+	)
+}
 
 ## The app has no Dock icon, because `macos.json` has `"dock_icon": false`. When the person
 ## opens it again from Finder while the window is hidden, that arrives as `Reopened`. A click
@@ -388,7 +447,7 @@ clock_title : { elapsed_ms : U64, on : Bool }, Countdown -> Str
 clock_title = |stopwatch, countdown| match countdown.phase() {
 	_ if stopwatch.on => Clock.short(stopwatch.elapsed_ms)
 	Running => Clock.short(countdown.remaining_ms())
-	Finished => "Time's up"
+	Finished => "Time’s up"
 	_ if stopwatch.elapsed_ms > 0 => Clock.short(stopwatch.elapsed_ms)
 	Paused => Clock.short(countdown.remaining_ms())
 	Idle => ""
@@ -411,20 +470,21 @@ readout = |value| Ui.text(value, { size: Fixed(64), font: clock_font, color: Bac
 watch_page : Model -> Ui.View(Msg)
 watch_page = |model| {
 	running = model.watch_state == Running
+	card_secondary = Backdrop.secondary_for(model.facts)
 	laps_content = if model.laps.is_empty() {
-		[Ui.text("Press Lap while the watch runs.", { color: Backdrop.secondary })]
+		[Ui.text("Press Lap while the watch runs.", { color: card_secondary })]
 	} else {
 		[
 			Ui.hstack(
 				{},
 				[
-					Ui.text("Lap", { style: Caption1, color: Backdrop.secondary, width: Fixed(64) }),
-					Ui.text("Split", { style: Caption1, color: Backdrop.secondary }),
+					Ui.text("Lap", { style: Caption1, color: card_secondary, width: Fixed(64) }),
+					Ui.text("Split", { style: Caption1, color: card_secondary }),
 					Ui.spacer(),
-					Ui.text("Total", { style: Caption1, color: Backdrop.secondary }),
+					Ui.text("Total", { style: Caption1, color: card_secondary }),
 				],
 			),
-		].concat(Laps.splits(model.laps).map(lap_row))
+		].concat(Laps.splits(model.laps).map(|item| lap_row(model.facts, item)))
 	}
 	header = [
 		readout(Clock.format(model.elapsed.elapsed_ms)),
@@ -447,7 +507,7 @@ watch_page = |model| {
 	]
 	chart = if (model.laps.len() > 1) [splits_chart(model)] else []
 	footer = [
-		Backdrop.card(Ui.vstack({ spacing: 6, align: Fill }, laps_content)),
+		Backdrop.card(model.facts, Ui.vstack({ spacing: 6, align: Fill }, laps_content)),
 		Ui.shortcut_key([Ui.plain_key(" "), Ui.plain_key("l"), Ui.plain_key("Escape")], { on_key: |k| WatchKey(k) }),
 	]
 	Ui.vstack({ spacing: 14, align: Fill }, header.concat(chart).concat(footer))
@@ -502,23 +562,23 @@ latest_laps = |times| {
 # end::laps-chart[]
 
 ## A lap keeps its capture number even when the newest row moves ahead of it.
-lap_row : Laps.Lap -> Ui.View(Msg)
-lap_row = |item|
+lap_row : SystemFacts, Laps.Lap -> Ui.View(Msg)
+lap_row = |facts, item|
 	Ui.hstack(
 		{ key: Key(item.number.to_str()) },
 		[
-			Ui.text("Lap ${item.number.to_str()}", { color: Backdrop.secondary, width: Fixed(64) }),
-			Ui.text(Clock.format(item.split_ms), { font: clock_font, color: Backdrop.label }),
+			Ui.text("Lap ${item.number.to_str()}", { color: Backdrop.secondary_for(facts), width: Fixed(64) }),
+			Ui.text(Clock.format(item.split_ms), { font: clock_font, color: Backdrop.label_for(facts) }),
 			Ui.text(
 				match item.mark {
 					Fastest => "Fastest"
 					Slowest => "Slowest"
 					Ordinary => ""
 				},
-				{ style: Caption1, color: Backdrop.secondary },
+				{ style: Caption1, color: Backdrop.secondary_for(facts) },
 			),
 			Ui.spacer(),
-			Ui.text(Clock.format(item.at_ms), { font: clock_font, color: Backdrop.secondary }),
+			Ui.text(Clock.format(item.at_ms), { font: clock_font, color: Backdrop.secondary_for(facts) }),
 		],
 	)
 
@@ -531,7 +591,7 @@ timer_page = |model| {
 	editable = phase == Idle or phase == Finished
 	completed = if (phase == Idle) 0 else (clock.target_ms() - clock.remaining_ms()) * 100 // clock.target_ms()
 	display = match phase {
-		Finished => "Time's up"
+		Finished => "Time’s up"
 		Idle => Clock.format(parsed ?? 0)
 		_ => Clock.format(clock.remaining_ms())
 	}

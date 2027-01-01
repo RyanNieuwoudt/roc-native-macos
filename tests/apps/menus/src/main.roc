@@ -529,7 +529,7 @@ primary_bar : () -> Signals.Elem(Signals.StoreRoot(_))
 primary_bar = ||
 	Ui.menu_bar(
 		{
-			application: [action("Preferences", "Preferences")],
+			application: [Ui.menu_action({ title: "Settings…", key: Key(Ui.command_key(",")), enabled: Signals.const(Bool.True), on_run: Signals.handle(|_| [cells.last.set("Settings")]) })],
 			file: [
 				Ui.menu(
 					"Open Recent",

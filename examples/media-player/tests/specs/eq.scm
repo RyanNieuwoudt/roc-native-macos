@@ -47,7 +47,7 @@
                             (scroll-area
                               (static-text :value "Music")
                               (static-text :value "tones-44100")
-                              (button "Add lyrics…")
+                              (button "Add Lyrics…")
                               (check-box "Lyrics" :value 0)
                               (image "Visualizer, Orb Garden" :help "Playing tones-44100")
                               (static-text :value "Presets")
@@ -150,7 +150,7 @@
                               (static-text :value "Added 1 song."))))
     (expect-dump (window :width 760 :height 840 :title _
                    (vstack :views 1
-                     (vstack :views 8
+                     (vstack :views 7
                        (hstack :views 6
                          (asset-image icon.png :pixels 1024x1024 :width 30 :height 30)
                          (text "Music" :text-style title2 :weight bold)
@@ -158,7 +158,7 @@
                          (spacer)
                          (hstack :views 2
                            (text "" :color red :text-style caption1)
-                           (file-button "Add lyrics…"))
+                           (file-button "Add Lyrics…"))
                          (checkbox "Lyrics" :checked #f))
                        (hstack :views 2
                          (drop-zone
@@ -266,5 +266,4 @@
                                      (slider :value 0.0))
                                    (text "0 ms" :design monospaced-digits :text-style caption1)))))))
                        (status-text "Added 1 song." :color secondary-label :text-style callout)
-                       (shortcut)
                        (shortcut)))))))

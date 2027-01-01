@@ -12,4 +12,4 @@
     (press "ArrowDown") (wait 450)
     (press "-") (wait 900)
     (press "ArrowUp") (wait 450)
-    (press "cmd+0") (wait 1500)))
+    (press "shift+cmd+r") (wait 1500)))

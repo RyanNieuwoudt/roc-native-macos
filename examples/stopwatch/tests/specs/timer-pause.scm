@@ -11,6 +11,8 @@
     (expect-text (progress) "25/100")
     (click (button "Pause"))
     (expect-interval 47 0)
+    (press "Escape" :heard true)
+    (expect-visible (text "0:45.00"))
     (advance-time 90000)
     (expect-visible (text "0:45.00"))
     (click (button "Resume"))
