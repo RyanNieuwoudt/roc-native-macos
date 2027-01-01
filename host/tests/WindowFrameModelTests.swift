@@ -1348,6 +1348,9 @@ enum WindowFrameModelTests {
                     }
                     try check(surface.metal?.awaiting == 2 && layer.waitedOnMain == 0, "Size \(step) has \(surface.metal?.awaiting ?? 0) frames on their way, not 2.")
                 }
+                // Wait for the GPU work while both drawables are still held so a display-link tick
+                // cannot grab an unreleased drawable between releasing the second frame and settling.
+                try MainLoop.wait { surface.metal?.inFlight == 0 }
                 // The later frame says that the display is done with the earlier one too.
                 try require(layer.held.last, "The new size used no drawable.").release()
                 try MainLoop.wait { surface.metal?.isSettled == true }

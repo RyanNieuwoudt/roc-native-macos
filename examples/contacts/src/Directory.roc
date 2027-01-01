@@ -204,7 +204,7 @@ people_list = |page| Ui.paged_list(
 			{ key: "name", heading: "Name", width: Points(140), sort: Sortable },
 			{ key: "company", heading: "Company", width: Points(115), sort: Sortable },
 			{ key: "city", heading: "City", width: Points(75), sort: Sortable },
-			{ key: "email", heading: "Email", width: Fill, min_width: 140 },
+			{ key: "email", heading: "Email", width: Fill, min_width: 145 },
 		]),
 		column_order: Reorderable,
 		# Save the user's column widths and order across launches.

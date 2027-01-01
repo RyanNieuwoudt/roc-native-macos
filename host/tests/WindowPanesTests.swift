@@ -118,6 +118,7 @@ enum WindowPanesTests {
                 owner.window.setFrameOrigin(NSPoint(x: area.minX, y: owner.window.frame.minY))
             }
             MainLoop.turn()
+            try MainLoop.wait { host.pending.posted == 0 && MainActorFIFO.shared.isIdle }
             owner.window.syncWindowServerFrame()
             let panes = try require(owner.panes, "The window has no panes.")
             move(panes, for: moving)

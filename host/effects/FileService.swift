@@ -658,7 +658,6 @@ package final class FileService: ServiceHandler {
                 guard let path = taken.file.path else { throw .system(ENOENT) }
                 try FileWriter.write(path, in: AT_FDCWD, mode: 0o644, made.entry, made.start, made.length, job)
             } catch { failure = error }
-            taken.finish(failure)
             let measured = timing?.finish(failure == nil ? .ok : .failed), status = failure?.saveStatus
             MainActorFIFO.shared.post {
                 work?.count(.mainWake)
@@ -672,6 +671,7 @@ package final class FileService: ServiceHandler {
                 if let measured { observation?.accept(measured) }
                 self.complete(request, (status.map { FileOutcome.failed($0) } ?? .bytes([29])).answer)
             }
+            taken.finish(failure)
         }
     }
 

@@ -70,5 +70,5 @@
     (expect-visible (list-row "Ada A. Liskov"))
     (expect-tree (list "Contacts")
       (list :rows 1 :with-views 1 :selected-count 1 :height _ :visible-from 0 :visible-to 0
-        :columns (name email company city) :headings ("Name" "Email" "Company" "City") :widths (156 140 115 75) :fill ("Email")
+        :columns (name email company city) :headings ("Name" "Email" "Company" "City") :widths (156 145 115 75) :fill ("Email")
         _))))

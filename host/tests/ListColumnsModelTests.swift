@@ -735,6 +735,8 @@ enum ListColumnsModelTests {
                 let window = host.primaryWindow.window
                 window.makeKeyAndOrderFront(nil)
                 defer { window.orderOut(nil) }
+                MainLoop.turn()
+                window.syncWindowServerFrame()
                 table.moveColumn(2, toColumn: 0)
                 window.contentView?.layoutSubtreeIfNeeded()
                 let header = try require(table.headerView, "The native list has no header.")

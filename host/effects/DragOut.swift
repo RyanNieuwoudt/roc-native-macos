@@ -48,8 +48,8 @@ final class DropPlace: ExclusiveResource, Sendable {
             defer { state = nil }
             return state
         }
-        waiting?.answer.completed(FileWriter.Failure.cancelled)
         waiting?.claim.end(.notMade)
+        waiting?.answer.completed(FileWriter.Failure.cancelled)
     }
 
     deinit { close() }
