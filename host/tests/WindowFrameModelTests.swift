@@ -1705,17 +1705,17 @@ enum WindowFrameModelTests {
             try check(separator.boxType == .separator && line == NSRect(x: 0, y: 0, width: bar.bounds.width, height: 1),
                       "The native separator must draw its line in the bar's first point. Saw \(line).")
             let labelFrame = bar.convert(label.alignmentRect(forFrame: label.frame), from: label.superview)
-            try check(labelFrame.minX == 8 && bar.bounds.maxX - labelFrame.maxX == 8
+            try check(labelFrame.minX == 16 && bar.bounds.maxX - labelFrame.maxX == 16
                       && labelFrame.minY == 5 && bar.bounds.maxY - labelFrame.maxY == 4,
                       "Inset the label inside the native bar.")
-            try check(window.contentMinSize.width == 426,
+            try check(window.contentMinSize.width == 442,
                       "Include the bar's natural minimum width. Saw \(window.contentMinSize).")
             try check(window.contentMinSize.height == owner.page.fit().height + 33,
                       "Add the bar's height to the document's fit. Saw \(window.contentMinSize).")
 
             host.apply([0] + attr("max-size", "unconstrained,300", 1))
             owner.resizeForSpec(NSSize(width: 370, height: 200))
-            try check(content.frame.width == 426 && content.frame.height == 300,
+            try check(content.frame.width == 442 && content.frame.height == 300,
                       "A resize must clamp to limits that include the bar. Saw \(content.frame).")
             try check(bar.frame.minY == content.bounds.minY && owner.page.frame.minY == bar.frame.maxY
                       && owner.page.frame.maxY == content.bounds.maxY && bar.frame.width == content.bounds.width,

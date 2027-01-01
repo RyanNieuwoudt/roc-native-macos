@@ -370,17 +370,21 @@ go through the trail's transform; its sampler clamps to transparent. The
 scene is drawn on the GPU by stencil, then cover:
 
 * A fill's path is flattened on the CPU (curves to segments within a
-  quarter pixel) and fanned into triangles, which add their winding to the
-  stencil: front faces increment and back faces decrement.
-* A stroke becomes a quad per segment and a disk per point (the round joins
-  and caps), which set the stencil.
+  quarter pixel) and fanned into triangles into the stencil: `Fill`
+  increments front faces and decrements back faces (nonzero rule), while
+  `FillEvenOdd` toggles the stencil's low bit (even-odd rule).
+* A stroke is expanded on the CPU with its `join`, `cap`, `dash` and
+  `scaling` into stencil-setting quads and join/cap geometry. `Clip(area)`
+  sets a scissor rectangle for axis-aligned clips and falls back to the
+  stencil when rotated.
 * One quad over the figure's bounds then paints its colour where the
-  stencil is not zero, and clears the stencil for the next figure.
+  stencil passes, and clears the stencil for the next figure.
 
-This gives the nonzero rule for any path, and a stroke whose pieces overlap
-is painted once, so its opacity is right. Transforms and opacity are
-applied on the CPU as the vertices are made. Sources are still read once per
-frame, on the main thread, and a frame never calls the engine.
+This gives exact nonzero and even-odd fills, dashes, joins, caps, clips and
+marker `Symbol`s, and a stroke whose pieces overlap is painted once, so its
+opacity is right. Transforms and opacity are applied on the CPU as the
+vertices are made. Sources are still read once per frame, on the main thread,
+and a frame never calls the engine.
 
 A spec's `expect-probe` reads the Metal texture back at the backing scale
 (`pixel`), and Core Graphics draws at 2 pixels a point. Away from the edges
@@ -410,7 +414,6 @@ Deferred:
 
 * A Metal path for a scene of many separate figures, which now costs two
   draws each.
-* Dashes and line-join choices.
 * GPU-side transforms of a series that changes every frame.
 * Suspending on window occlusion; a surface suspends only when it is
   hidden or removed.

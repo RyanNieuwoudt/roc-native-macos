@@ -127,7 +127,7 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         let customizable = next.attrs["customizable"] == "true"
         let existingToolbar = window.toolbar
         let wasVisible = existingToolbar?.isVisible ?? true
-        let identifierChanged = existingToolbar != nil && (declaredID != nil ? existingToolbar?.identifier.rawValue != declaredID : (node != nil && hasDeclaredID))
+        let identifierChanged = existingToolbar != nil && (declaredID != nil ? existingToolbar?.identifier != declaredID : (node != nil && hasDeclaredID))
         let replaced = node !== next || existingToolbar == nil || identifierChanged
         let previousSize = owner.usableContentSize
         if replaced { detachNative() }

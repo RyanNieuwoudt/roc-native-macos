@@ -1,3 +1,4 @@
+import pf.Tea
 import pf.TeaUi as Ui
 import Samples
 import State
@@ -93,7 +94,7 @@ Appearance := [].{
 	## They change while the app runs. AppKit's own controls follow them by themselves.
 	facts : Theme, State.Model -> Ui.View(State.Msg)
 	facts = |theme, model| {
-		{ scheme, contrast, motion, transparency, colors } = model.facts
+		{ scheme, contrast, motion, transparency, colors, differentiate } = model.facts
 		line = |title, says| Ui.form_row([Samples.label(theme, title), Ui.text(says, theme.type.quiet)])
 		Ui.form_grid(
 			{ row_spacing: theme.space.details },
@@ -103,6 +104,7 @@ Appearance := [].{
 				line("Motion", if (motion == Reduced) "Reduced" else "Full"),
 				line("Transparency", if (transparency == Reduced) "Reduced" else "Full"),
 				line("Colours", if (colors == Inverted) "Inverted" else "Normal"),
+				line("Differentiate Without Color", if (differentiate == Differentiate) "On" else "Off"),
 			],
 		)
 	}
@@ -118,24 +120,26 @@ Appearance := [].{
 			FullScreen => "Full screen. ${size}"
 			_ => size
 		}
-		Ui.window(
-			{
-				title: Title("Preview"),
-				startup: { size: Size({ width: 560, height: 420 }) },
-				appearance: Ui.WindowAppearance.{ scheme: model.scheme, background, title_bar },
-				min_size: bounds(limits).min,
-				max_size: bounds(limits).max,
-				on_state_change: Handle(|presented| PreviewStateChanged(presented)),
-				close: Handle(|_| PreviewOpen(Bool.False)),
-				key: Key("preview"),
-			},
-			Ui.vstack(
-				{ padding: All(40), align: Leading, width: Fill, height: Fill },
-				[
-					Samples.text(model, "Harbour", |theme| { ..theme.type.title, color: theme.type.name.color }),
-					Samples.text(model, "The background and the title bar are the ones that you choose in the gallery.", |theme| { ..theme.type.body, overflow: Wrap, width: Fill }),
-					Samples.text(model, subtitle, |theme| theme.type.quiet),
-				],
+		Tea.keyed(
+			"preview",
+			Ui.window(
+				{
+					title: Title("Preview"),
+					startup: { size: Size({ width: 560, height: 420 }) },
+					appearance: Ui.WindowAppearance.{ scheme: model.scheme, background, title_bar },
+					min_size: bounds(limits).min,
+					max_size: bounds(limits).max,
+					on_state_change: Handle(|presented| PreviewStateChanged(presented)),
+					close: Handle(|_| PreviewOpen(Bool.False)),
+				},
+				Ui.vstack(
+					{ padding: All(40), align: Leading, width: Fill, height: Fill },
+					[
+						Samples.text(model, "Harbour", |theme| { ..theme.type.title, color: theme.type.name.color }),
+						Samples.text(model, "The background and the title bar are the ones that you choose in the gallery.", |theme| { ..theme.type.body, overflow: Wrap, width: Fill }),
+						Samples.text(model, subtitle, |theme| theme.type.quiet),
+					],
+				),
 			),
 		)
 	}

@@ -4,8 +4,8 @@ import HostCore
 /// A window's bottom bar: one child in insets under a native separator.
 @MainActor
 final class StatusBarView: NSView, LayoutRegion {
-    /// Horizontal and bottom clearance keeps text out of macOS 26 rounded window corners.
-    static let insets = LayoutInsets(top: 5, leading: 16, bottom: 6, trailing: 16)
+    /// Horizontal clearance keeps text out of macOS 26 rounded window corners.
+    static let insets = LayoutInsets(top: 5, leading: 16, bottom: 4, trailing: 16)
     private let separator = NSBox()
     private var child: NSView?
     private weak var item: LayoutItem?

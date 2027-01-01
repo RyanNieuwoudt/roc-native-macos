@@ -54,18 +54,13 @@ final class FontScope {
         Self.styled(usual, size: usual.pointSize, design: design)
     }
 
-    /// Derives a font in `design` at `size` while preserving AppKit's text-style
-    /// weight, symbolic traits, and optical size where supported.
+    /// Derives a font in `design` at `size` while preserving bold and italic traits.
     static func styled(_ usual: NSFont, size: CGFloat, design: String) -> NSFont {
         let base = size == usual.pointSize ? usual : (NSFont(descriptor: usual.fontDescriptor, size: size) ?? usual)
         switch design {
         case "proportional":
             return base
-        case "rounded":
-            return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
-        case "serif":
-            return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base
-        case "monospaced", "monospaced-digits", "rounded-monospaced-digits", "serif-monospaced-digits":
+        case "rounded", "serif", "monospaced", "monospaced-digits", "rounded-monospaced-digits", "serif-monospaced-digits":
             let traits = base.fontDescriptor.symbolicTraits
             let weight = traits.contains(.bold) ? "bold" : "regular"
             let derived = FontWords.font(size: size, weight: weight, design: design)

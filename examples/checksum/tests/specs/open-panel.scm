@@ -3,7 +3,7 @@
   (setup (worker-pool 1))
   (steps
     (menu "File" "Open…")
-    (expect-menu-bar :contains (menu-bar (menu "File" (item "Open…" :key "cmd+o" :enabled #f) (item "Open Folder…" :key "shift+cmd+o" :enabled #f) (separator) (item "Save Report…" :key "cmd+s" :enabled #f) (item "Close Window" :key "cmd+w"))))
+    (expect-menu-bar :contains (menu-bar (menu "File" (item "Open…" :key "cmd+o" :enabled #f) (item "Open Folder…" :key "shift+cmd+o" :enabled #f) (separator) (item "Save Report…" :key "cmd+s" :enabled #f) (separator) (item "Close Window" :key "cmd+w"))))
     (cancel-files)
     (expect-visible (text "No files to show. Choose files or a folder to see their SHA-256 digests."))
     ; Cancel, and then two presses before the panel is there, which open one.

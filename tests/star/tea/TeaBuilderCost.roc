@@ -33,6 +33,8 @@ TeaBuilderCost := [].{
 		case("window frame", (7, 5542, 529), || Ui.window({ frame: Remember("a") }, Ui.empty())),
 		case("window commands", (22, 6255, 578), || Ui.window({ commands: [Shortcut([Ui.command_key("k")], { on_key: Noop })] }, Ui.empty())),
 		case("windows", (4, 1086, 33), || Ui.windows([])),
+		case("windows_with", (4, 1086, 33), || Ui.windows_with({}, [])),
+		case("windows_with quit_on_last_close", (5, 1359, 75), || Ui.windows_with({ quit_on_last_close: Bool.False }, [])),
 		case("vstack", (4, 1086, 32), || Ui.vstack({}, [])),
 		case("vstack spacing", (5, 1359, 60), || Ui.vstack({ spacing: 12 }, [])),
 		case("hstack", (4, 1086, 32), || Ui.hstack({}, [])),

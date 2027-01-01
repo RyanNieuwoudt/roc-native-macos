@@ -18,20 +18,22 @@ target = Star.suite([
 	}),
 ])
 
-## Alternate all five settings. Construct the input outside the measured run.
+## Alternate all six settings. Construct the input outside the measured run.
 sequence : U64 -> List(SystemFacts.Change)
 sequence = |count|
 	List.repeat({}, count).map_with_index(
-		|_, i| match i % 10 {
+		|_, i| match i % 12 {
 			0 => Scheme(Dark)
 			1 => Contrast(Increased)
 			2 => Motion(Reduced)
 			3 => Transparency(Reduced)
 			4 => Colors(Inverted)
-			5 => Scheme(Light)
-			6 => Contrast(Standard)
-			7 => Motion(Full)
-			8 => Transparency(Full)
-			_ => Colors(Normal)
+			5 => Differentiate(Differentiate)
+			6 => Scheme(Light)
+			7 => Contrast(Standard)
+			8 => Motion(Full)
+			9 => Transparency(Full)
+			10 => Colors(Normal)
+			_ => Differentiate(Standard)
 		},
 	)

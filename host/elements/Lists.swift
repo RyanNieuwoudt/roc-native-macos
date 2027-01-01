@@ -2281,7 +2281,7 @@ final class ListBox: Box, RowContainer, RowPresenter, NSTableViewDataSource, NST
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let gesture: RowSelectionGesture = modifiers.contains(.command) ? .command
             : modifiers.contains(.shift) && allowsMultipleSelection ? .shift : .plain
-        if gesture == .command, !allowsMultipleSelection, !table.allowsEmptySelection, selectedRows == IndexSet(integer: index) {
+        if gesture == .command, !allowsMultipleSelection, !table.allowsEmptySelection, selectedRows.count == 1 && selectedRows.contains(index) {
             return true
         }
         let opens = event.clickCount == 2 && modifiers.isEmpty

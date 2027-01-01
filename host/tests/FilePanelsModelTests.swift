@@ -260,7 +260,7 @@ enum FilePanelsModelTests {
                     throw CheckFailure(message: "Expected an open panel.", file: #filePath, line: #line)
                 }
                 try check(choice.prompt == "Choose" && choice.message == "Pick CSV"
-                          && choice.directory == URL(fileURLWithPath: "/tmp"),
+                          && choice.directory?.path == "/tmp",
                           "Optional pick metadata was lost on the wire.")
             }
         },

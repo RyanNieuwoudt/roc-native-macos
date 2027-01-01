@@ -20,7 +20,7 @@ Where a plan names a chapter of the manual and [the manual's map](../docs/conven
 
 ## The order
 
-51 plans: 15 small, 20 medium, 16 large. A plan appears after everything it depends on. Within a milestone, plans are listed in the order their dependencies allow, and the ones that unblock the most come first.
+44 plans: 11 small, 18 medium, 15 large. A plan appears after everything it depends on. Within a milestone, plans are listed in the order their dependencies allow, and the ones that unblock the most come first.
 
 The order is a gate. Finish what is at the front end to end, and delete its plan, before you open anything further down. Keep few branches open at a time, and remove a worktree as soon as its work has landed or is dropped.
 
@@ -53,7 +53,7 @@ says how to add one. A plan that adds a service or a view adds these:
 | 6. Windows from a list | 0 | 0 | 0 | 0 |
 | 7. A first chart | 0 | 0 | 0 | 0 |
 | 8. Before a release | 0 | 0 | 0 | 0 |
-| 9. If the user wants them | 46 | 11 | 19 | 16 |
+| 9. If the user wants them | 39 | 7 | 17 | 15 |
 
 ### 1. Ground: toolchain, gate, tests, manual
 
@@ -118,8 +118,6 @@ Nothing here starts without the user's yes. Nothing before this milestone waits 
 
 | # | Plan | Area | Size | Unblocks |
 |---|---|---|---|---|
-| 216 | [Port Radix, Evidence, Reports, MarkIds and Geometry](pure-roc/01-pure-data-modules.md) | pure-roc | M | 2 |
-| 219 | [Add dashes, joins, caps, even-odd fills and clips to surface marks](pure-roc/05-surface-stroke-fill-clip.md) | pure-roc | M | 2 |
 | 227 | [Compose a surface from layers that each have a view transform](pure-roc/07-surface-layers.md) | pure-roc | L | 4 |
 | 226 | [Reach a surface's pickable marks from the keyboard and VoiceOver](pure-roc/08-surface-marks-keyboard-voiceover.md) | pure-roc | M | 3 |
 | 262 | [Build a large drawing in a worker job](pure-roc/23-drawings-from-a-job.md) | pure-roc | L | 1 |
@@ -166,12 +164,7 @@ Nothing here starts without the user's yes. Nothing before this milestone waits 
 
 | # | Plan | Area | Size | Unblocks |
 |---|---|---|---|---|
-| 220 | [Port the pure half of Forms: checks, masks, date ranges and undo](pure-roc/19-forms-logic.md) | pure-roc | L | 4 |
-| 266 | [Add a masked text field to Forms](pure-roc/27-forms-masked-text-field.md) | pure-roc | S |  |
-| 267 | [Add date range and date and time fields to Forms](pure-roc/28-forms-date-fields.md) | pure-roc | S |  |
 | 268 | [Offer matches as a person types with Forms.suggestions](pure-roc/29-forms-suggestions.md) | pure-roc | M |  |
-| 269 | [Add a token field to Forms](pure-roc/30-forms-token-field.md) | pure-roc | S |  |
-| 270 | [Lead a person through steps with Forms.wizard](pure-roc/31-forms-wizard.md) | pure-roc | S |  |
 
 **Documents and the App Store.** A person could go back to a folder after a relaunch, find an opened file in the system's recent documents, save into the file that they opened, and get the app from the App Store. An editor for documents would need them, and an app for the store.
 

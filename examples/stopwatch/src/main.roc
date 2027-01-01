@@ -49,6 +49,7 @@ Model : {
 	watch_state : WatchState,
 	tab : ActiveTab,
 	laps : List(U64),
+	laps_rev : U64,
 	timer : TimerReading,
 	flow : F64,
 	visibility : Ui.WindowVisibility,
@@ -95,6 +96,7 @@ initial_model = {
 	watch_state: Stopped,
 	tab: Stopwatch,
 	laps: [],
+	laps_rev: 0,
 	timer: initial_timer,
 	flow: 0,
 	visibility: Visible,
@@ -111,6 +113,21 @@ init = |boot| (
 	Tea.focus("start-stop"),
 )
 
+static_subs : Tea.Sub(Msg)
+static_subs = {
+	facts_subs = SystemFacts.changes().map_with_index(
+		|ask, index| Tea.sub(
+			"system-fact-${index.to_str()}",
+			ask,
+			|result| match result {
+				Ok(change) => SystemFactChanged(change)
+				Err(Refused) => Ignored
+			},
+		),
+	)
+	Tea.sub_many([Tea.sub("app-events", App.events(), |r| AppEvent(r))].concat(facts_subs))
+}
+
 # tag::clock-effects[]
 ## Keep both clock intervals in the root subscriptions so changing tabs leaves
 ## both clocks running. Each interval stops as soon as its clock stops.
@@ -126,23 +143,7 @@ subscriptions = |model| {
 	} else {
 		Tea.no_sub()
 	}
-	facts_subs = SystemFacts.changes().map_with_index(
-		|ask, index| Tea.sub(
-			"system-fact-${index.to_str()}",
-			ask,
-			|result| match result {
-				Ok(change) => SystemFactChanged(change)
-				Err(Refused) => Ignored
-			},
-		),
-	)
-	Tea.sub_many(
-		[
-			Tea.sub("app-events", App.events(), |r| AppEvent(r)),
-			watch_sub,
-			timer_sub,
-		].concat(facts_subs),
-	)
+	Tea.sub_many([static_subs, watch_sub, timer_sub])
 }
 
 # end::clock-effects[]
@@ -153,8 +154,9 @@ subscriptions = |model| {
 ## and the menu bar still say it.
 update : Model, Msg -> (Model, Tea.Cmd(Msg))
 update = |model, msg| {
+	was_ended = ended(model.timer)
 	(next, cmd) = step(model, msg)
-	(next, sync_notification(ended(model.timer), ended(next.timer), cmd))
+	(next, sync_notification(was_ended, ended(next.timer), cmd))
 }
 
 EndedState : [Ended(Str), NotEnded]
@@ -181,12 +183,12 @@ step = |model, msg| match msg {
 	SelectTab(tab) => ({ ..model, tab }, Tea.none())
 	ToggleWatch => toggle_watch(model)
 	ResetWatch => (
-		{ ..model, watch_state: Stopped, elapsed: zero, laps: [] },
+		{ ..model, watch_state: Stopped, elapsed: zero, laps: [], laps_rev: model.laps_rev + 1 },
 		Tea.cancel("watch-start"),
 	)
 	RecordLap =>
 		if model.watch_state == Running {
-			({ ..model, laps: model.laps.append(model.elapsed.elapsed_ms) }, Tea.none())
+			({ ..model, laps: model.laps.append(model.elapsed.elapsed_ms), laps_rev: model.laps_rev + 1 }, Tea.none())
 		} else {
 			(model, Tea.none())
 		}
@@ -195,9 +197,9 @@ step = |model, msg| match msg {
 		if key.heard == Ui.plain_key(" ") {
 			toggle_watch(model)
 		} else if key.heard == Ui.plain_key("l") and model.watch_state == Running {
-			({ ..model, laps: model.laps.append(model.elapsed.elapsed_ms) }, Tea.none())
+			({ ..model, laps: model.laps.append(model.elapsed.elapsed_ms), laps_rev: model.laps_rev + 1 }, Tea.none())
 		} else if key.heard == Ui.plain_key("Escape") and model.watch_state != Running {
-			({ ..model, watch_state: Stopped, elapsed: zero, laps: [] }, Tea.cancel("watch-start"))
+			({ ..model, watch_state: Stopped, elapsed: zero, laps: [], laps_rev: model.laps_rev + 1 }, Tea.cancel("watch-start"))
 		} else {
 			(model, Tea.none())
 		}
@@ -328,6 +330,9 @@ timer_tick = |model, result|
 		}
 	}
 
+tab_choices : List(Ui.Choice)
+tab_choices = Ui.choices(["Stopwatch", "Timer"])
+
 view : Model -> Ui.View(Msg)
 view = |model| {
 	selected = match model.tab {
@@ -344,7 +349,7 @@ view = |model| {
 					selected,
 					{
 						label: "Clock mode",
-						choices: Ui.choices(["Stopwatch", "Timer"]),
+						choices: tab_choices,
 						on_change: |key| SelectTab(if (key == "Timer") Timer else Stopwatch),
 						page: |key| if (key == "Timer") timer_page(model) else watch_page(model),
 					},
@@ -376,32 +381,46 @@ menu_bar : Model -> Ui.View(Msg)
 menu_bar = |model| {
 	running = model.watch_state == Running
 	timer_phase = model.timer.clock.phase()
-	timer_title = match timer_phase {
-		Idle => "Start Timer"
-		Running => "Pause Timer"
-		Paused => "Resume Timer"
-		Finished => "Repeat Timer"
+	timer_enabled = timer_phase != Idle or model.last_refusal.is_empty()
+	phase_code = match timer_phase {
+		Idle => 0.U64
+		Running => 1
+		Paused => 2
+		Finished => 3
 	}
-	Ui.menu_bar(
-		{
-			view: [
-				Ui.menu_action({ title: "Stopwatch", on_run: SelectTab(Stopwatch), key: Key(Ui.command_key("1")) }),
-				Ui.menu_action({ title: "Timer", on_run: SelectTab(Timer), key: Key(Ui.command_key("2")) }),
-			],
-		},
-		[
-			Ui.menu(
-				"Controls",
+	rev = (if (running) 1.U64 else 0) + phase_code * 2 + (if (timer_enabled) 8 else 0)
+	Tea.memo(
+		1,
+		rev,
+		|| {
+			timer_title = match timer_phase {
+				Idle => "Start Timer"
+				Running => "Pause Timer"
+				Paused => "Resume Timer"
+				Finished => "Repeat Timer"
+			}
+			Ui.menu_bar(
+				{
+					view: [
+						Ui.menu_action({ title: "Stopwatch", on_run: SelectTab(Stopwatch), key: Key(Ui.command_key("1")) }),
+						Ui.menu_action({ title: "Timer", on_run: SelectTab(Timer), key: Key(Ui.command_key("2")) }),
+					],
+				},
 				[
-					Ui.menu_action({ title: "${start_or_stop(running)} Stopwatch", on_run: ToggleWatch }),
-					Ui.menu_action({ title: "Lap", on_run: RecordLap, enabled: running }),
-					Ui.menu_action({ title: "Reset Stopwatch", on_run: ResetWatch }),
-					Ui.menu_separator(),
-					Ui.menu_action({ title: timer_title, on_run: ToggleTimer, enabled: timer_phase != Idle or Clock.parse_duration(model.timer.duration).is_ok() }),
-					Ui.menu_action({ title: "Reset Timer", on_run: ResetTimer }),
+					Ui.menu(
+						"Controls",
+						[
+							Ui.menu_action({ title: "${start_or_stop(running)} Stopwatch", on_run: ToggleWatch }),
+							Ui.menu_action({ title: "Lap", on_run: RecordLap, enabled: running }),
+							Ui.menu_action({ title: "Reset Stopwatch", on_run: ResetWatch }),
+							Ui.menu_separator(),
+							Ui.menu_action({ title: timer_title, on_run: ToggleTimer, enabled: timer_enabled }),
+							Ui.menu_action({ title: "Reset Timer", on_run: ResetTimer }),
+						],
+					),
 				],
-			),
-		],
+			)
+		},
 	)
 }
 
@@ -425,21 +444,34 @@ show_window = |model| ({ ..model, visibility: Visible }, Tea.focus("clocks"))
 clock_item : Model -> Ui.View(Msg)
 clock_item = |model| {
 	running = model.watch_state == Running
-	Ui.status_item(
-		"Stopwatch",
-		{
-			icon: Symbol("stopwatch"),
-			title: clock_title({ elapsed_ms: model.elapsed.elapsed_ms, on: running }, model.timer.clock),
-		},
-		Menu([
-			Ui.menu_action({ title: start_or_stop(running), on_run: ToggleWatch }),
-			Ui.menu_action({ title: "Lap", on_run: RecordLap, enabled: running }),
-			Ui.menu_separator(),
-			Ui.menu_action({ title: "Reset", on_run: ResetWatch }),
-			Ui.menu_separator(),
-			Ui.menu_action({ title: "Show Stopwatch", on_run: ShowWindow }),
-			Ui.menu_action({ title: "Quit Stopwatch", on_run: QuitApp }),
-		]),
+	(kind, secs) = match model.timer.clock.phase() {
+		_ if running => (1.U64, model.elapsed.elapsed_ms // 1000)
+		Running => (2, model.timer.clock.remaining_ms() // 1000)
+		Finished => (3, 0)
+		_ if model.elapsed.elapsed_ms > 0 => (4, model.elapsed.elapsed_ms // 1000)
+		Paused => (5, model.timer.clock.remaining_ms() // 1000)
+		Idle => (6, 0)
+	}
+	memo_id = 10 + kind * 2 + (if (running) 1 else 0)
+	Tea.memo(
+		memo_id,
+		secs,
+		|| Ui.status_item(
+			"Stopwatch",
+			{
+				icon: Symbol("stopwatch"),
+				title: clock_title({ elapsed_ms: model.elapsed.elapsed_ms, on: running }, model.timer.clock),
+			},
+			Menu([
+				Ui.menu_action({ title: start_or_stop(running), on_run: ToggleWatch }),
+				Ui.menu_action({ title: "Lap", on_run: RecordLap, enabled: running }),
+				Ui.menu_separator(),
+				Ui.menu_action({ title: "Reset", on_run: ResetWatch }),
+				Ui.menu_separator(),
+				Ui.menu_action({ title: "Show Stopwatch", on_run: ShowWindow }),
+				Ui.menu_action({ title: "Quit Stopwatch", on_run: QuitApp }),
+			]),
+		),
 	)
 }
 
@@ -470,22 +502,30 @@ readout = |value| Ui.text(value, { size: Fixed(64), font: clock_font, color: Bac
 watch_page : Model -> Ui.View(Msg)
 watch_page = |model| {
 	running = model.watch_state == Running
-	card_secondary = Backdrop.secondary_for(model.facts)
-	laps_content = if model.laps.is_empty() {
-		[Ui.text("Press Lap while the watch runs.", { color: card_secondary })]
-	} else {
-		[
-			Ui.hstack(
-				{},
+	solid_bit = if (Backdrop.solid(model.facts)) 1.U64 else 0
+	laps_card = Tea.memo(
+		2,
+		model.laps_rev * 2 + solid_bit,
+		|| {
+			card_secondary = Backdrop.secondary_for(model.facts)
+			laps_content = if model.laps.is_empty() {
+				[Ui.text("Press Lap while the watch runs.", { color: card_secondary })]
+			} else {
 				[
-					Ui.text("Lap", { style: Caption1, color: card_secondary, width: Fixed(64) }),
-					Ui.text("Split", { style: Caption1, color: card_secondary }),
-					Ui.spacer(),
-					Ui.text("Total", { style: Caption1, color: card_secondary }),
-				],
-			),
-		].concat(Laps.splits(model.laps).map(|item| lap_row(model.facts, item)))
-	}
+					Ui.hstack(
+						{},
+						[
+							Ui.text("Lap", { style: Caption1, color: card_secondary, width: Fixed(64) }),
+							Ui.text("Split", { style: Caption1, color: card_secondary }),
+							Ui.spacer(),
+							Ui.text("Total", { style: Caption1, color: card_secondary }),
+						],
+					),
+				].concat(Laps.splits(model.laps).map(|item| lap_row(model.facts, item)))
+			}
+			Backdrop.card(model.facts, Ui.vstack({ spacing: 6, align: Fill }, laps_content))
+		},
+	)
 	header = [
 		readout(Clock.format(model.elapsed.elapsed_ms)),
 		Ui.hstack(
@@ -507,7 +547,7 @@ watch_page = |model| {
 	]
 	chart = if (model.laps.len() > 1) [splits_chart(model)] else []
 	footer = [
-		Backdrop.card(model.facts, Ui.vstack({ spacing: 6, align: Fill }, laps_content)),
+		laps_card,
 		Ui.shortcut_key([Ui.plain_key(" "), Ui.plain_key("l"), Ui.plain_key("Escape")], { on_key: |k| WatchKey(k) }),
 	]
 	Ui.vstack({ spacing: 14, align: Fill }, header.concat(chart).concat(footer))
@@ -564,22 +604,25 @@ latest_laps = |times| {
 ## A lap keeps its capture number even when the newest row moves ahead of it.
 lap_row : SystemFacts, Laps.Lap -> Ui.View(Msg)
 lap_row = |facts, item|
-	Ui.hstack(
-		{ key: Key(item.number.to_str()) },
-		[
-			Ui.text("Lap ${item.number.to_str()}", { color: Backdrop.secondary_for(facts), width: Fixed(64) }),
-			Ui.text(Clock.format(item.split_ms), { font: clock_font, color: Backdrop.label_for(facts) }),
-			Ui.text(
-				match item.mark {
-					Fastest => "Fastest"
-					Slowest => "Slowest"
-					Ordinary => ""
-				},
-				{ style: Caption1, color: Backdrop.secondary_for(facts) },
-			),
-			Ui.spacer(),
-			Ui.text(Clock.format(item.at_ms), { font: clock_font, color: Backdrop.secondary_for(facts) }),
-		],
+	Tea.keyed(
+		item.number.to_str(),
+		Ui.hstack(
+			{},
+			[
+				Ui.text("Lap ${item.number.to_str()}", { color: Backdrop.secondary_for(facts), width: Fixed(64) }),
+				Ui.text(Clock.format(item.split_ms), { font: clock_font, color: Backdrop.label_for(facts) }),
+				Ui.text(
+					match item.mark {
+						Fastest => "Fastest"
+						Slowest => "Slowest"
+						Ordinary => ""
+					},
+					{ style: Caption1, color: Backdrop.secondary_for(facts) },
+				),
+				Ui.spacer(),
+				Ui.text(Clock.format(item.at_ms), { font: clock_font, color: Backdrop.secondary_for(facts) }),
+			],
+		),
 	)
 
 timer_page : Model -> Ui.View(Msg)

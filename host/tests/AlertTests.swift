@@ -131,7 +131,7 @@ enum AlertTests {
         }
     }
 
-    static let cases: [Case] = [
+    private static let baseCases: [Case] = [
         Case("AlertTests.specUsesViewlessTreeAndBlocksOutsideActions") {
             try withHost { host in
                 let outside = elem("ui-button", 90, in: 0) + text("Outside", 91, in: 90)
@@ -383,6 +383,11 @@ enum AlertTests {
                           "The owner's native focus did not move to the next control after the final sheet closed.")
             }
         },
+    ]
+
+    static let cases: [Case] = baseCases + extraCases
+
+    private static let extraCases: [Case] = [
         Case("AlertTests.safeReturnBindingAndDefaultRole") {
             try withSheets { host, owner, sheets in
                 // Destructive index 0 must not receive Return.
@@ -390,14 +395,16 @@ enum AlertTests {
                 // Normal index 0 still receives Return when no default button is declared.
                 batch += alert("Save?", id: 20, firstRole: "normal")
                 // Explicit default role receives Return independently of index.
-                batch += elem("ui-alert", 30, in: 0) + text("Replace?", 31, in: 30)
-                    + button("Delete", "destructive", 32, in: 30)
-                    + button("Keep Both", "default", 34, in: 30)
-                    + button("Cancel", "cancel", 36, in: 30)
+                batch += elem("ui-alert", 30, in: 0)
+                batch += text("Replace?", 31, in: 30)
+                batch += button("Delete", "destructive", 32, in: 30)
+                batch += button("Keep Both", "default", 34, in: 30)
+                batch += button("Cancel", "cancel", 36, in: 30)
                 // Cancel at index 0 with explicit default at index 1 must give Return to index 1.
-                batch += elem("ui-alert", 40, in: 0) + text("Proceed?", 41, in: 40)
-                    + button("Cancel", "cancel", 42, in: 40)
-                    + button("Proceed", "default", 44, in: 40)
+                batch += elem("ui-alert", 40, in: 0)
+                batch += text("Proceed?", 41, in: 40)
+                batch += button("Cancel", "cancel", 42, in: 40)
+                batch += button("Proceed", "default", 44, in: 40)
                 host.apply(batch)
                 try check(sheets.alerts.count == 4, "Expected all four alerts to submit.")
                 try check(sheets.alerts[0].buttons.map(\.keyEquivalent) == ["", "\u{1b}"],
@@ -438,12 +445,13 @@ enum AlertTests {
                 listenSuppress.append(5)
                 Wire.putU32(&listenSuppress, 0)
 
-                let batch = [0] + alert("Delete?", id: 10, firstRole: "normal")
-                    + attr("suppression", "Don’t ask again", at: 10)
-                    + listenSuppress
-                    + alert("Default label?", id: 20, firstRole: "normal")
-                    + attr("suppression", "true", at: 20)
-                    + attr("suppressed", "true", at: 20)
+                var batch: [UInt8] = [0]
+                batch += alert("Delete?", id: 10, firstRole: "normal")
+                batch += attr("suppression", "Don’t ask again", at: 10)
+                batch += listenSuppress
+                batch += alert("Default label?", id: 20, firstRole: "normal")
+                batch += attr("suppression", "true", at: 20)
+                batch += attr("suppressed", "true", at: 20)
                 host.apply(batch)
 
                 let custom = sheets.alerts[0]

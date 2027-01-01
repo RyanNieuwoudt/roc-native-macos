@@ -616,8 +616,8 @@ UiWords :: [].{
 	## Alert styles choose the native icon and emphasis.
 	AlertStyle : [Informational, Warning, Critical]
 
-	## Cancel is the Escape action. Destructive adds AppKit's destructive emphasis.
-	AlertButtonRole : [Normal, Cancel, Destructive]
+	## Default is the Return action. Cancel is the Escape action. Destructive adds AppKit's destructive emphasis.
+	AlertButtonRole : [Normal, Default, Cancel, Destructive]
 
 	## The style attribute on a mounted alert.
 	alert_style_word : AlertStyle -> Str
@@ -640,6 +640,7 @@ UiWords :: [].{
 	alert_role_word : AlertButtonRole -> Str
 	alert_role_word = |role| match role {
 		Normal => "normal"
+		Default => "default"
 		Cancel => "cancel"
 		Destructive => "destructive"
 	}
@@ -648,13 +649,14 @@ UiWords :: [].{
 	alert_role : Str -> Try(AlertButtonRole, [UnknownAlertRole(Str)])
 	alert_role = |word| match word {
 		"normal" => Ok(Normal)
+		"default" => Ok(Default)
 		"cancel" => Ok(Cancel)
 		"destructive" => Ok(Destructive)
 		_ => Err(UnknownAlertRole(word))
 	}
 
-	## An alert must have an answer, and at most one Escape action.
-	validate_alert_roles : List(AlertButtonRole) -> Try({}, [EmptyButtons, TooManyButtons(U64), MultipleCancelButtons])
+	## An alert must have an answer, at most one Escape action, and at most one Return action.
+	validate_alert_roles : List(AlertButtonRole) -> Try({}, [EmptyButtons, TooManyButtons(U64), MultipleCancelButtons, MultipleDefaultButtons])
 	validate_alert_roles = |roles| {
 		if roles.is_empty() {
 			return Err(EmptyButtons)
@@ -664,6 +666,9 @@ UiWords :: [].{
 		}
 		if roles.keep_if(|role| role == Cancel).len() > 1 {
 			return Err(MultipleCancelButtons)
+		}
+		if roles.keep_if(|role| role == Default).len() > 1 {
+			return Err(MultipleDefaultButtons)
 		}
 		Ok({})
 	}
@@ -884,15 +889,17 @@ expect UiWords.lines(["North\nBeach", "City\r\nCentre", "東京", "東京", " "]
 expect [Informational, Warning, Critical].all(|style| UiWords.alert_style(UiWords.alert_style_word(style)) == Ok(style))
 	and UiWords.alert_style("Warning") == Err(UnknownAlertStyle("Warning"))
 
-## Only a button with role Cancel answers Escape.
-expect [Normal, Cancel, Destructive].all(|role| UiWords.alert_role(UiWords.alert_role_word(role)) == Ok(role))
-	and UiWords.alert_role("default") == Err(UnknownAlertRole("default"))
+## Only a button with role Cancel answers Escape and at most one has role Default.
+expect [Normal, Default, Cancel, Destructive].all(|role| UiWords.alert_role(UiWords.alert_role_word(role)) == Ok(role))
+	and UiWords.alert_role("primary") == Err(UnknownAlertRole("primary"))
 
-## Invalid counts take precedence over duplicate cancellation roles.
+## Invalid counts take precedence over duplicate cancellation or default roles.
 expect UiWords.validate_alert_roles([Normal]) == Ok({})
+	and UiWords.validate_alert_roles([Default, Cancel]) == Ok({})
 	and UiWords.validate_alert_roles([]) == Err(EmptyButtons)
 	and UiWords.validate_alert_roles([Normal, Cancel, Destructive, Cancel]) == Err(TooManyButtons(4))
 	and UiWords.validate_alert_roles([Cancel, Cancel]) == Err(MultipleCancelButtons)
+	and UiWords.validate_alert_roles([Default, Default]) == Err(MultipleDefaultButtons)
 
 ## Parse black, white and mixed-case sRGB colours, and write only the low 24 bits.
 expect UiWords.parse_hex6("000000") == Ok(0)

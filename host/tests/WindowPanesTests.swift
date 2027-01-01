@@ -114,6 +114,7 @@ enum WindowPanesTests {
                 [sideField, contentField].contains(event.node) ? [0] + AlertTests.attr("value", String(decoding: event.payload, as: UTF8.self), at: event.node) : []
             }
             owner.window.orderFrontRegardless()
+            owner.window.syncWindowServerFrame()
             let panes = try require(owner.panes, "The window has no panes.")
             move(panes, for: moving)
             try body(host, owner, panes)

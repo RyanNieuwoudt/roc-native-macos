@@ -1,4 +1,5 @@
 import logic.Tokens as TokenRows
+import pf.Tea
 import pf.TeaUi as Ui
 import Samples
 import State
@@ -123,24 +124,29 @@ Tokens := [].{
 	## first, because it spans them all.
 	token_row : Theme, U64, U64, State.Token, Bool -> Ui.View(State.Msg)
 	token_row = |theme, key, idx, row, is_selected| match row {
-		Heading(section) => Ui.row(
-			{ key: Key("h-${idx.to_str()}"), kind: SectionHeader, selected: Unselected },
-			[Ui.text(TokenRows.title(section), theme.rows.type.heading)],
+		Heading(section) => Tea.keyed(
+			"h-${idx.to_str()}",
+			Ui.row(
+				{ kind: SectionHeader, selected: Unselected },
+				[Ui.text(TokenRows.title(section), theme.rows.type.heading)],
+			),
 		)
-		Item(token) => Ui.row(
-			{
-				key: Key("t-${idx.to_str()}"),
-				selected: if (is_selected) Selected else Unselected,
-				on_select: Handled(TokenSelected(One(key))),
-			},
-			[
-				Ui.text(token.name, {}),
-				match token.look {
-					Fill(fill) => Samples.swatch(theme, fill, { width: 64, height: 16 })
-					Style(chosen) => Ui.text("Harbour", { style: chosen })
+		Item(token) => Tea.keyed(
+			"t-${idx.to_str()}",
+			Ui.row(
+				{
+					selected: if (is_selected) Selected else Unselected,
+					on_select: Handled(TokenSelected(One(key))),
 				},
-				Ui.text(token.use, theme.rows.type.quiet),
-			],
+				[
+					Ui.text(token.name, {}),
+					match token.look {
+						Fill(fill) => Samples.swatch(theme, fill, { width: 64, height: 16 })
+						Style(chosen) => Ui.text("Harbour", { style: chosen })
+					},
+					Ui.text(token.use, theme.rows.type.quiet),
+				],
+			),
 		)
 	}
 

@@ -189,7 +189,7 @@ final class WindowHost {
         self.probes = probes
         chosenWidth = window.contentLayoutRect.width
         window.isRestorable = false
-        window.autorecalculatesKeyViewLoop = true
+        window.autorecalculatesKeyViewLoop = false
     }
 
     /// A reload uses the same window, with the new host's root and views.
@@ -279,7 +279,9 @@ final class WindowHost {
         declaration = next
         if window.title != next.title { window.title = next.title }
         if window.subtitle != next.subtitle { window.subtitle = next.subtitle }
-        if window.representedURL != next.representedURL { window.representedURL = next.representedURL }
+        if (window.representedURL as NSURL?)?.absoluteString != next.representedURL?.absoluteString {
+            window.representedURL = next.representedURL as URL?
+        }
         if previous?.resizable != next.resizable {
             if next.resizable { window.styleMask.insert(.resizable) }
             else { window.styleMask.remove(.resizable) }
@@ -1139,6 +1141,7 @@ final class WindowHost {
 
     func miniaturizationChanged(_ minimized: Bool) {
         guard !simulatesPresentation else { return }
+        if minimized { pointerLeft() }
         let couldFit = presentation.canFit
         presentation.minimized = minimized
         updateSurfaceTicking()

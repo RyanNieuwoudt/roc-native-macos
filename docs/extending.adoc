@@ -65,11 +65,14 @@ The slider can receive its range and value in any order and sends an
 input event when the user moves it.
 
 . In `platform/Look.roc`, define any shared look types, defaults and pure
-  wire encoders with `expect` tests. Add the props and builder to both
-  `platform/TeaUi.roc` and `platform/SignalsUi.roc` (or add a
-  `ControlSpec` to `scripts/src/UiCatalog.roc` for mechanical controls),
-  using the same wire name. Run `roc run scripts/ui_gen.roc -- --check`
-  to confirm declaration parity between `SignalsUi` and `TeaUi`.
+  wire encoders with `expect` tests. Put shared wire-attribute assembly,
+  default-elision, validation and payload decoding in `platform/UiAttrs.roc`.
+  Add the props and builder to both `platform/TeaUi.roc` and
+  `platform/SignalsUi.roc` using the same wire name. Run
+  `roc run scripts/ui_gen.roc -- --check` to confirm declaration parity
+  between `SignalsUi` and `TeaUi`, and add default and customized cases to
+  the Protocol 28 differential mount-parity oracle in
+  `tests/star/tea/UiParity.roc`.
 . Add `host/elements/<Name>Kind.swift`. Pick a basename unique across
   the host. Declare a final `@MainActor` class inheriting `ElementHandler`
   and conforming to `ElementKind`. List its wire names in `names`.

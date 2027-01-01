@@ -832,13 +832,13 @@ final class DropZoneView: Surface {
     private func contains(sourceOf info: NSDraggingInfo) -> Bool { (info.draggingSource as? NSView)?.isDescendant(of: self) == true }
 
     private func accepts(_ info: NSDraggingInfo) -> Bool {
-        guard info.draggingSourceOperationMask.contains(.copy), !contains(sourceOf: info) else { return false }
+        guard info.draggingSourceOperationMask.contains(.copy), !contains(sourceOf: info),
+              let attrs = host?.byView[ObjectIdentifier(self)]?.attrs else { return false }
         let board = info.draggingPasteboard
         let hasPromises = board.hasPromises
         guard board.hasFiles || hasPromises else { return false }
-        let attrs = host?.byView[ObjectIdentifier(self)]?.attrs
-        let acceptsFolders = attrs?["folders"] == "take"
-        let filters = attrs?["filters"] ?? ""
+        let acceptsFolders = attrs["folders"] == "take"
+        let filters = attrs["filters"] ?? ""
         let sequence = info.draggingSequenceNumber
         if let lastDrag, lastDrag.sequence == sequence, lastDrag.acceptsFolders == acceptsFolders, lastDrag.filters == filters {
             return lastDrag.allowed
@@ -850,7 +850,7 @@ final class DropZoneView: Surface {
 
     private static func canAccept(_ board: NSPasteboard, acceptsFolders: Bool, filters: String) -> Bool {
         let types = filters.isEmpty ? [] : FileChoice(filters: filters).types
-        guard !acceptsFolders || !types.isEmpty else { return true }
+        guard !types.isEmpty else { return true }
         guard let items = board.pasteboardItems, !items.isEmpty else { return true }
         for item in items {
             if item.types.contains(.fileURL) {

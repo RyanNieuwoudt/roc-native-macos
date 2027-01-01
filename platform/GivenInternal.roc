@@ -86,18 +86,41 @@ GivenInternal := [].{
 	}
 }
 
-## `multiple:u8 filters:str folders:u8`, as a file button's attributes.
+## `multiple:u8 filters:str folders:u8`, optionally followed by `prompt`, `message`,
+## and `directory` presence fields (`0` or `1 + str`).
 pick_payload : FileInternal.PickFilesProps -> List(U8)
-pick_payload = |FileInternal.PickFilesProps.({ selection, filters, folders })| {
+pick_payload = |FileInternal.PickFilesProps.({ selection, filters, folders, prompt, message, directory })| {
 	several = match selection {
 		SingleFile => 0
 		MultipleFiles => 1
 	}
-	ServiceWire.put_str([several], FileInternal.filter_words(filters)).append(if (folders == Take) 1 else 0)
+	base = ServiceWire.put_str([several], FileInternal.filter_words(filters)).append(if (folders == Take) 1 else 0)
+	if prompt.is_empty() and message.is_empty() and directory.is_empty() {
+		base
+	} else {
+		base
+			|> put_presence(prompt)
+			|> put_presence(message)
+			|> put_presence(directory)
+	}
 }
 
+put_presence : List(U8), Str -> List(U8)
+put_presence = |bytes, text|
+	if (text.is_empty()) bytes.append(0) else ServiceWire.put_str(bytes.append(1), text)
+
+## Default pick payload omits optional prompt, message, and directory fields.
 expect pick_payload({}) == [0, 0, 0, 0, 0, 0]
+
+## Multiple selection with filters and folders appends the folders flag.
 expect pick_payload({ selection: MultipleFiles, filters: ["csv", Audio], folders: Take }) == ServiceWire.put_str([1], ".csv\naudio").append(1)
+
+## Presence-encoded prompt, message, and directory follow the base payload when any is set.
+expect pick_payload({ prompt: "Choose", directory: "/tmp" })
+	== ServiceWire.put_str([0], "").append(0)
+		|> put_presence("Choose")
+		|> put_presence("")
+		|> put_presence("/tmp")
 
 pick_outcome : EngineHost.ServiceOutcome -> Try(GivenInternal.PickFilesResult, GivenInternal.PickFilesError)
 pick_outcome = |outcome| match outcome {

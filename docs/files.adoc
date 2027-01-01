@@ -477,11 +477,19 @@ any file, as Checksum does. A user can still choose a file with the right ending
 contents, so handle that too. Add `selection: MultipleFiles` if the app
 can use several files at once.
 Add `folders: Take` to either picker to let the user choose files and folders
-together. File packages such as `.app` bundles are treated as directories in this panel.
+together. File packages such as `.app` bundles are treated as directories in this
+panel (and kept as packages when `folders` is not `Take`, as well as in
+folder-only and save panels).
 The filter applies only to files. The `Received` value separates
 file and folder handles and counts items that could not be opened in `refused`;
 tell the user when that count is nonzero. A single selection may be either kind.
 See xref:services.adoc#effects[Effects] for the rules of a file filter.
+
+The host also supports `uti:<identifier>` filters in addition to endings and
+`Audio`/`Image`/`Video`, plus optional `prompt`, `message` and `directory`
+fields on open panels (via attributes on `ui-file-button` or optional trailing
+fields on the pick-files request). These are not yet exposed on the Roc
+`Files.FileFilter`, `Ui.FileButtonProps` or `Files.pick_files` APIs.
 
 [#save-a-report]
 === Save a report
@@ -505,7 +513,9 @@ include::../examples/checksum/src/main.roc[tag=report-saved]
 ----
 
 A failed save leaves the file that was there before, unless only the last step
-failed, which makes the change last through a power failure. If the user quits
+failed, which makes the change last through a power failure. The save panel
+respects Finder's filename-extension visibility setting instead of forcing
+extensions visible. If the user quits
 during a save, the app stays open until the file is written. After two seconds, or
 if the save fails, an alert asks whether to quit anyway. See
 xref:files.adoc#export-csv[Export a table as CSV] for the encoding step.

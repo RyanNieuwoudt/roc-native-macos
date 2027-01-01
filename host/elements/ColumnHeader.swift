@@ -35,7 +35,7 @@ final class ColumnHeader: NSTableHeaderView {
         defer { context.restoreGraphicsState() }
 
         table.backgroundColor.setFill()
-        dirtyRect.fill(using: .sourceOver)
+        context.cgContext.fill(dirtyRect)
 
         let sortedKey = table.sortDescriptors.first?.key
         let sortedAscending = table.sortDescriptors.first?.ascending ?? true
@@ -47,16 +47,16 @@ final class ColumnHeader: NSTableHeaderView {
             var rect = headerRect(ofColumn: index)
             guard rect.width > 0 else { continue }
             if index == draggedColumn { rect = rect.offsetBy(dx: draggedDistance, dy: 0) }
-            if rect.intersects(dirtyRect) {
+            if rect.maxX > dirtyRect.minX && rect.minX < dirtyRect.maxX && rect.maxY > dirtyRect.minY && rect.minY < dirtyRect.maxY {
                 if drewPrevious {
                     let x = isRTL ? rect.maxX - 1 : rect.minX
                     let inset: CGFloat = 4
                     let divider = NSRect(x: x, y: bounds.minY + inset, width: 1, height: max(0, bounds.height - inset * 2))
                     dividerColor.withAlphaComponent(dividerColor.alphaComponent * (increaseContrast ? 1 : 0.7)).setFill()
-                    divider.fill(using: .sourceOver)
+                    context.cgContext.fill(divider)
                 }
                 context.saveGraphicsState()
-                rect.clip()
+                context.cgContext.clip(to: rect)
                 if isInactive {
                     context.cgContext.setAlpha(0.85)
                     context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
@@ -75,6 +75,6 @@ final class ColumnHeader: NSTableHeaderView {
         let bottomY = isFlipped ? bounds.maxY - 1 : bounds.minY
         let bottomLine = NSRect(x: dirtyRect.minX, y: bottomY, width: dirtyRect.width, height: 1)
         dividerColor.setFill()
-        bottomLine.fill(using: .sourceOver)
+        context.cgContext.fill(bottomLine)
     }
 }

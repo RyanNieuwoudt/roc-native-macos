@@ -224,7 +224,7 @@ backdrop_window = |beside_panes| {
 				Ui.vstack({}, List.repeat({}, 30).map(|_| Ui.text("A line of the page", {})).append(Ui.text("The end", {}))),
 				Ui.sheet(
 					{ presentation: cells.adding.signal(), label: "Sheet", on_cancel: Signals.handle(|_| [cells.adding.set(Dismissed)]) },
-					Ui.vstack({ padding: All(20) }, [Ui.text("In front of the backdrop", {}), Ui.button("Done", { on_press: Signals.handle(|_| [cells.adding.set(Dismissed)]) })]),
+					Ui.vstack({}, [Ui.text("In front of the backdrop", {}), Ui.button("Done", { on_press: Signals.handle(|_| [cells.adding.set(Dismissed)]) })]),
 				),
 			],
 		),

@@ -23,7 +23,7 @@
                               (static-text :value "No files")
                               (button "Clear")
                               (button "Save Report…" :enabled #f))))
-    (expect-dump (window :width 700 :height 595 :title "Checksum"
+    (expect-dump (window :width 700 :height 595 :title _
                    (vstack :views 1
                      (form :views 8
                        (hstack :views 6

@@ -191,11 +191,11 @@ enum RegionTests {
         batch += AlertTests.attr("text", "Open report", at: 2)
         host.apply(batch)
         let view = try surface(host)
-        try check(view.toolTip == "Open report" && view.accessibilityHelp() == "Total 10",
-                  "The wrapper should preserve the surface's explicit description.")
+        try check(view.toolTip == "Open report" && view.accessibilityHelp() == "Total 10. Open report",
+                  "The wrapper should combine the surface's description with the tooltip help.")
         host.apply([0] + AlertTests.attr("text", "See the report", at: 2))
-        try check(view.toolTip == "See the report" && view.accessibilityHelp() == "Total 10",
-                  "Updating the tooltip should leave the description in the tree.")
+        try check(view.toolTip == "See the report" && view.accessibilityHelp() == "Total 10. See the report",
+                  "Updating the tooltip should preserve the combined description and tooltip help.")
         host.apply([0] + attr("details", ""))
         try check(view.accessibilityHelp() == "See the report", "Removing details should restore the tooltip's accessibility text.")
     }

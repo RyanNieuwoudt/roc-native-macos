@@ -42,7 +42,7 @@ Editor := [].{
 			label: "New Contact",
 		},
 		Ui.vstack(
-			{ padding: All(20), width: Fixed(440) },
+			{ width: Fixed(440) },
 			[
 				Ui.paste_files({ on_files: take_photo(Signals.const(Blank)), pictures: Take }),
 				form(Signals.const(Blank), State.cells.drafts.signal().map(|drafts| drafts.get(Cards.name(Blank)) ?? State.blank_form)),

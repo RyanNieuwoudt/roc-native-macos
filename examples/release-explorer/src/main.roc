@@ -499,34 +499,34 @@ view = |model| {
 					remember: Remember("release-explorer"),
 				},
 				{
-					primary:
-						if model.items.is_empty() {
-							Ui.box(
-								{ radius: 10, fill: ControlBackground, width: Fill, height: Fill },
-								Ui.scroll(
-									{ opening_height: 370, padding: All(10) },
-									Ui.text("Releases will appear here.", { color: SecondaryLabel, width: Fill, overflow: Wrap }),
-								),
-							)
-						} else {
-							Ui.list(
-								{
-									label: "Releases",
-									style: SourceList,
-									min_row_height: 42,
-									opening_height: 370,
-									width: Fill,
-									height: Fill,
-								},
-								model.items.map(
-									|item| {
-										active = item.id == model.selected
+					primary: if model.items.is_empty() {
+						Ui.box(
+							{ radius: 10, fill: ControlBackground, width: Fill, height: Fill },
+							Ui.scroll(
+								{ opening_height: 370, padding: All(10) },
+								Ui.text("Releases will appear here.", { color: SecondaryLabel, width: Fill, overflow: Wrap }),
+							),
+						)
+					} else {
+						Ui.list(
+							{
+								label: "Releases",
+								style: SourceList,
+								min_row_height: 42,
+								opening_height: 370,
+								width: Fill,
+								height: Fill,
+							},
+							model.items.map(
+								|item| {
+									active = item.id == model.selected
+									Tea.keyed(
+										item.id.to_str(),
 										Ui.row(
 											{
 												selected: if (active) Selected else Unselected,
 												on_select: Handled(SelectRelease(item.id)),
 												padding: Axes({ horizontal: 4, vertical: 4 }),
-												key: Key(item.id.to_str()),
 											},
 											[
 												Ui.vstack(
@@ -537,22 +537,22 @@ view = |model| {
 													],
 												),
 											],
-										)
-									},
-								),
-							)
-						},
-					secondary:
-						Ui.box(
-							{ radius: 10, border: Line({ color: Separator, width: 1 }), fill: TextBackground, width: Fill, height: Fill },
-							Ui.scroll(
-								{ opening_height: 370, padding: All(16) },
-								match picked {
-									Err(_) => Ui.text("Choose a release to read its notes and see the available files.", { color: SecondaryLabel, overflow: Wrap, width: Fill })
-									Ok(item) => details(model.place, model.unopened, item)
+										),
+									)
 								},
 							),
+						)
+					},
+					secondary: Ui.box(
+						{ radius: 10, border: Line({ color: Separator, width: 1 }), fill: TextBackground, width: Fill, height: Fill },
+						Ui.scroll(
+							{ opening_height: 370, padding: All(16) },
+							match picked {
+								Err(_) => Ui.text("Choose a release to read its notes and see the available files.", { color: SecondaryLabel, overflow: Wrap, width: Fill })
+								Ok(item) => details(model.place, model.unopened, item)
+							},
 						),
+					),
 				},
 			),
 			# tag::release-dock[]
@@ -590,13 +590,16 @@ details = |place, unopened, item| {
 				Ui.vstack(
 					{ align: Fill, width: Fill, spacing: 8 },
 					item.assets.map_with_index(
-						|file, index| Ui.hstack(
-							{ align: Center, spacing: 6, width: Fill, key: Key("${index.to_str()}/${file.name}") },
-							[
-								Ui.image("doc.zipper", { color: SecondaryLabel }),
-								Ui.text(file.name, { width: Fill, overflow: Wrap }),
-								Ui.text(Format.bytes(file.size_bytes, place.region), { color: SecondaryLabel, digits: Monospaced, style: Caption1 }),
-							],
+						|file, index| Tea.keyed(
+							"${index.to_str()}/${file.name}",
+							Ui.hstack(
+								{ align: Center, spacing: 6, width: Fill },
+								[
+									Ui.image("doc.zipper", { color: SecondaryLabel }),
+									Ui.text(file.name, { width: Fill, overflow: Wrap }),
+									Ui.text(Format.bytes(file.size_bytes, place.region), { color: SecondaryLabel, digits: Monospaced, style: Caption1 }),
+								],
+							),
 						),
 					),
 				)

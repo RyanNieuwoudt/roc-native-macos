@@ -308,7 +308,7 @@ enum OutlineRowsModelTests {
                 let list = try require(host.node(20).view as? ListBox, "Missing native list.")
 
                 try check(host.primaryWindow.setFocus(run.box.table), "The outline did not take the focus.")
-                guard case .failed("Edit > Select All is dimmed, because the focus is not in a list with multiple selection", _) = host.perform(.init(k: 1, verb: "select-all", fields: [])) else {
+                guard case .failed("Edit > Select All is dimmed, because the focus is not in a list or outline with multiple selection", _) = host.perform(.init(k: 1, verb: "select-all", fields: [])) else {
                     throw ItfProblem("Select All reached a list that did not have the focus.")
                 }
                 try check(host.primaryWindow.setFocus(list.table), "The list did not take the focus.")

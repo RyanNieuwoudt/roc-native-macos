@@ -88,10 +88,10 @@ enum FileChoiceTests {
             let plain = NativeFilePanels.openPanel(for: FileChoice())
             try check(!plain.treatsFilePackagesAsDirectories && !plain.canChooseDirectories && plain.canChooseFiles,
                       "The open panel did not keep system package defaults.")
-            let dir = URL(fileURLWithPath: "/tmp")
+            let dir = NSURL(fileURLWithPath: "/tmp")
             let custom = NativeFilePanels.openPanel(for: FileChoice(prompt: "Import", message: "Choose a file", directory: dir))
             try check(!custom.treatsFilePackagesAsDirectories && custom.prompt == "Import"
-                      && custom.message == "Choose a file" && custom.directoryURL == dir,
+                      && custom.message == "Choose a file" && custom.directoryURL == (dir as URL),
                       "The open panel did not apply optional prompt, message and directory.")
             try check(FileChoice.directoryURL(for: "") == nil && FileChoice.directoryURL(for: "relative/dir") == nil,
                       "Relative or empty directory paths should be ignored.")

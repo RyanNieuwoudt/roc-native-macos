@@ -13,35 +13,33 @@ private final class LiftedRow: NSObject, NSPasteboardWriting {
     func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? { NSNumber(value: 0) }
 }
 
-/// A promised file drag that also advertises the local row token when the list supports reordering.
-private final class RowFilePromise: NSFilePromiseProvider {
-    override func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
-        super.writableTypes(for: pasteboard) + [LiftedRow.type]
-    }
-
-    override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
-        type == LiftedRow.type ? NSNumber(value: 0) : super.pasteboardPropertyList(forType: type)
-    }
-}
-
 extension ListBox {
     /// The table whose rows this list moves. Lists with the same one take each other's rows.
     private var movedTable: String? { selectionOwner?.attrs["moves"] }
 
-    private func updateDraggingSourceMasks(moves: Bool) {
+    static func draggingSourceMasks(moves: Bool, exportsFile: Bool) -> (local: NSDragOperation, external: NSDragOperation) {
         var local: NSDragOperation = []
         var external: NSDragOperation = []
         if moves { local.insert(.move) }
-        if fileName != nil {
+        if exportsFile {
             local.insert(.copy)
             external.insert(.copy)
         }
-        table.setDraggingSourceOperationMask(local, forLocal: true)
-        table.setDraggingSourceOperationMask(external, forLocal: false)
+        return (local, external)
+    }
+
+    var draggingSourceMasks: (local: NSDragOperation, external: NSDragOperation) {
+        Self.draggingSourceMasks(moves: movedTable != nil, exportsFile: fileName != nil)
+    }
+
+    private func updateDraggingSourceMasks(moves: Bool) {
+        let masks = Self.draggingSourceMasks(moves: moves, exportsFile: fileName != nil)
+        table.setDraggingSourceOperationMask(masks.local, forLocal: true)
+        table.setDraggingSourceOperationMask(masks.external, forLocal: false)
     }
 
     func takesDrags(_ on: Bool) {
-        if on { table.registerForDraggedTypes([LiftedRow.type]) } else { table.unregisterDraggedTypes() }
+        if on { table.registerForDraggedTypes([LiftedRow.type] + IncomingPromise.types) } else { table.unregisterDraggedTypes() }
         updateDraggingSourceMasks(moves: on)
     }
 
@@ -55,15 +53,9 @@ extension ListBox {
     func canLift(_ row: Int) -> Bool { (movedTable != nil || fileName != nil) && acceptsSelection && canSelect(row) }
 
     /// The file of the drag that begins next.
-    private func promise(_ name: String, localMove: Bool) -> NSFilePromiseProvider {
+    private func promise(_ name: String) -> NSFilePromiseProvider {
         let drag = drags + 1
-        return FilePromise.provider(
-            name,
-            make: { fileType, delegate in
-                localMove ? RowFilePromise(fileType: fileType, delegate: delegate)
-                          : NSFilePromiseProvider(fileType: fileType, delegate: delegate)
-            }
-        ) { [weak self] place in
+        return FilePromise.provider(name) { [weak self] place in
             guard let self, let host else { return place.close() }
             host.askForFile(place, from: self) { [weak self] in
                 guard let self, let owner = selectionOwner else { return nil }
@@ -100,7 +92,7 @@ extension ListBox {
         guard let index = place.index(in: rowModel), canLift(index) else { return nil }
         if liftedRow == nil { liftedRow = place }
         if let fileName {
-            return promise(fileName, localMove: movedTable != nil)
+            return promise(fileName)
         }
         return LiftedRow()
     }

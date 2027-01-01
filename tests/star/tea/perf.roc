@@ -113,7 +113,42 @@ target = Star.suite([
 		},
 		max_growth: Linear,
 	}),
+	Bench.in_place({
+		name: "tea-update-in-place-constant",
+		cases: [1_000, 10_000, 40_000],
+		setup: |size| {
+			prog = in_place_update_program(List.repeat(0.I64, size))
+			d = Program.driver(prog)
+			(s0, _b0, w0) = (d.init)([])
+			{ state: s0, work: w0 }
+		},
+		update: |{ state, work }| {
+			d = Program.driver(in_place_update_program([]))
+			(s1, _b1, w1) = (d.event)(state, [], work, 1, 1, "close".to_utf8())
+			{ state: s1, work: w1 }
+		},
+		max_growth: Constant,
+	}),
 ])
+
+in_place_update_program : List(I64) -> Tea.Program({ data : List(I64), seq : I64 }, [SetFirst])
+in_place_update_program = |initial|
+	Tea.program({
+		init: || ({ data: initial, seq: 1 }, Tea.none()),
+		update: |model, SetFirst| {
+			val = model.seq
+			next_data = match model.data.set(0, val) {
+				Ok(next) => next
+				Err(_) => []
+			}
+			({ ..model, data: next_data, seq: val + 1 }, Tea.none())
+		},
+		view: |model|
+			TeaUi.window(
+				{ close: Handle(|_| SetFirst) },
+				TeaUi.text(model.seq.to_str(), {}),
+			),
+	})
 
 row_keys : U64 -> List(Str)
 row_keys = |size| (0.U64).until(size).map(|i| "r${i.to_str()}").collect()

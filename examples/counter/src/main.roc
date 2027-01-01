@@ -64,13 +64,17 @@ view = |count|
 			# tag::counter-keys[]
 			Ui.shortcut([Ui.plain_key("ArrowUp"), Ui.plain_key("=")], { on_key: Increment }),
 			Ui.shortcut([Ui.plain_key("ArrowDown"), Ui.plain_key("-")], { on_key: Decrement }),
-			Ui.menu_bar(
-				{
-					edit: [
-						Ui.menu_action({ title: "Reset", on_run: Reset, key: Key(Ui.command_key("r").with_shift()) }),
-					],
-				},
-				[],
+			Tea.memo(
+				1,
+				0,
+				|| Ui.menu_bar(
+					{
+						edit: [
+							Ui.menu_action({ title: "Reset", on_run: Reset, key: Key(Ui.command_key("r").with_shift()) }),
+						],
+					},
+					[],
+				),
 			),
 			# end::counter-keys[]
 		],

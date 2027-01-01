@@ -539,9 +539,10 @@ package final class Host: NSObject {
     @objc private func sheetEnded(_ notification: Notification) {
         guard let owner = window(for: notification.object as? NSWindow) else { return }
         // AppKit posts this before exposing the next queued sheet.
-        post { [weak owner] in
+        post { [weak self, weak owner] in
             owner?.restoreAlertKeys()
             owner?.restoreAlertFocus()
+            self?.statusItems.refreshAvailability()
         }
     }
 
@@ -1672,6 +1673,7 @@ package final class Host: NSObject {
         }
         if !lostEdits.isEmpty { openLostEdits() }
         syncWindows()
+        statusItems.refreshAvailability()
         seeText()
         if !lostEdits.isEmpty { focusLostEdits() }
         if presentingWindows { presentDocuments() }
@@ -2024,6 +2026,7 @@ package final class Host: NSObject {
         }
         if let presenter, !sheets.isEmpty {
             unmountSheets(sheets, from: presenter) { forgetNode(n, in: rootWindow) }
+            statusItems.refreshAvailability()
         } else {
             forgetNode(n, in: rootWindow)
         }

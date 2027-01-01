@@ -386,27 +386,29 @@ apply_palette_history = |model, way| {
 view : State.Model -> Tea.View(State.Msg)
 view = |model| {
 	theme = Theme.named(model.theme)
-	main_window = Ui.window(
-		{
-			key: Key("gallery"),
-			title: AppTitle,
-			subtitle: Catalog.about(model.category).title,
-			startup: { size: Size({ width: 1180, height: 760 }) },
-			frame: Remember("gallery"),
-			min_size: Constrained({ width: Points(900), height: Points(600) }),
-			appearance: Ui.WindowAppearance.{ scheme: model.scheme, background: theme.window },
-			status_bar: StatusBar(in_design(model, status_bar(model, theme))),
-			close: Handle(|_| Quit),
-		},
-		in_design(
-			model,
-			Ui.panes(
-				{
-					sidebar: Pane({ width: Between({ min: 190, max: 300 }), background: theme.sidebar }, sidebar(model, theme)),
-					inspector: Pane({ width: Between({ min: 220, max: 340 }) }, inspector(model, theme)),
-					remember: Remember("gallery"),
-				},
-				content(model, theme),
+	main_window = Tea.keyed(
+		"gallery",
+		Ui.window(
+			{
+				title: AppTitle,
+				subtitle: Catalog.about(model.category).title,
+				startup: { size: Size({ width: 1180, height: 760 }) },
+				frame: Remember("gallery"),
+				min_size: Constrained({ width: Points(900), height: Points(600) }),
+				appearance: Ui.WindowAppearance.{ scheme: model.scheme, background: theme.window },
+				status_bar: StatusBar(in_design(model, status_bar(model, theme))),
+				close: Handle(|_| Quit),
+			},
+			in_design(
+				model,
+				Ui.panes(
+					{
+						sidebar: Pane({ width: Between({ min: 190, max: 300 }), background: theme.sidebar }, sidebar(model, theme)),
+						inspector: Pane({ width: Between({ min: 220, max: 340 }) }, inspector(model, theme)),
+						remember: Remember("gallery"),
+					},
+					content(model, theme),
+				),
 			),
 		),
 	)
@@ -432,17 +434,19 @@ sidebar = |model, theme| {
 		Ui.list(
 			{ label: "Categories", style: SourceList, tint: theme.rows.tint, selection_shape: theme.rows.selection, min_row_height: theme.rows.least_height, focus_name: Named("categories"), width: Fill, height: Fill },
 			found.map(
-				|{ entry, matching }| Ui.row(
-					{
-						key: Key(entry.title),
-						selected: if (entry.category == model.category) Selected else Unselected,
-						on_select: Handled(ShowCategory(entry.category)),
-					},
-					[
-						Ui.image(Catalog.about(entry.category).symbol, { color: theme.at(Catalog.place(entry.category)).palette.symbol }),
-						Ui.text(entry.title, {}),
-						Ui.text(Str.join_with(matching, ", "), { ..theme.rows.type.quiet, style: Caption1 }),
-					],
+				|{ entry, matching }| Tea.keyed(
+					entry.title,
+					Ui.row(
+						{
+							selected: if (entry.category == model.category) Selected else Unselected,
+							on_select: Handled(ShowCategory(entry.category)),
+						},
+						[
+							Ui.image(Catalog.about(entry.category).symbol, { color: theme.at(Catalog.place(entry.category)).palette.symbol }),
+							Ui.text(entry.title, {}),
+							Ui.text(Str.join_with(matching, ", "), { ..theme.rows.type.quiet, style: Caption1 }),
+						],
+					),
 				),
 			),
 		)
@@ -540,13 +544,16 @@ inspector = |model, theme| Ui.vstack(
 			Ui.vstack(
 				{ align: Fill, width: Fill, spacing: 14 },
 				Catalog.about(model.category).controls.map(
-					|{ name, builder, use }| Ui.vstack(
-						{ key: Key(builder), align: Fill, width: Fill, spacing: 2 },
-						[
-							Ui.text(name, theme.type.name),
-							Ui.text("Ui.${builder}", theme.type.code),
-							Ui.text(use, { ..theme.type.body, overflow: Wrap, width: Fill }),
-						],
+					|{ name, builder, use }| Tea.keyed(
+						builder,
+						Ui.vstack(
+							{ align: Fill, width: Fill, spacing: 2 },
+							[
+								Ui.text(name, theme.type.name),
+								Ui.text("Ui.${builder}", theme.type.code),
+								Ui.text(use, { ..theme.type.body, overflow: Wrap, width: Fill }),
+							],
+						),
 					),
 				),
 			),

@@ -119,7 +119,7 @@ struct WindowDeclaration {
 
     let title: String
     let subtitle: String
-    let representedURL: URL?
+    let representedURL: NSURL?
     let minimum: NSSize
     let maximum: NSSize
     let position: Position
@@ -144,8 +144,8 @@ struct WindowDeclaration {
         subtitle = attrs["subtitle"] ?? ""
         if let word = attrs["represented-url"], !word.isEmpty {
             if word.hasPrefix("/") {
-                representedURL = URL(fileURLWithPath: word)
-            } else if let url = URL(string: word), url.isFileURL || url.scheme != nil {
+                representedURL = NSURL(fileURLWithPath: word)
+            } else if let url = NSURL(string: word), url.scheme != nil {
                 representedURL = url
             } else {
                 fatal("ui-window: invalid represented-url \(Host.quote(word))")

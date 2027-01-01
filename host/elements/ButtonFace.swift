@@ -257,12 +257,12 @@ struct ButtonFace {
         let imageID: ObjectIdentifier
         let width: CGFloat
         let height: CGFloat
-        let rgba: UInt32
+        let rgba: Int
     }
 
     private struct TintedImageEntry {
         weak var source: NSImage?
-        let color: CGColor
+        let r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat
         let image: NSImage
     }
 
@@ -270,10 +270,11 @@ struct ButtonFace {
     @MainActor private static var tintedImages: [TintedImageKey: TintedImageEntry] = [:]
     @MainActor private static var tintedImageOrder: [TintedImageKey] = []
 
-    private static func cacheRGBA(_ color: NSColor) -> UInt32? {
+    private static func cacheRGBA(_ color: NSColor) -> (Int, CGFloat, CGFloat, CGFloat, CGFloat)? {
         guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
-        func byte(_ v: CGFloat) -> UInt32 { UInt32(max(0, min(255, (v * 255).rounded()))) }
-        return (byte(rgb.redComponent) << 24) | (byte(rgb.greenComponent) << 16) | (byte(rgb.blueComponent) << 8) | byte(rgb.alphaComponent)
+        func byte(_ v: CGFloat) -> Int { Int(max(0, min(255, (v * 255).rounded()))) }
+        let code = (byte(rgb.redComponent) << 24) | (byte(rgb.greenComponent) << 16) | (byte(rgb.blueComponent) << 8) | byte(rgb.alphaComponent)
+        return (code, rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent)
     }
 
     /// A template has only a shape, which takes the colour.
@@ -281,11 +282,12 @@ struct ButtonFace {
     static func image(_ image: NSImage, _ color: NSColor) -> NSImage {
         guard image.isTemplate else { return image }
         let cgColor = color.cgColor
-        let key = cacheRGBA(color).map {
-            TintedImageKey(imageID: ObjectIdentifier(image), width: image.size.width, height: image.size.height, rgba: $0)
+        let rgba = cacheRGBA(color)
+        let key = rgba.map {
+            TintedImageKey(imageID: ObjectIdentifier(image), width: image.size.width, height: image.size.height, rgba: $0.0)
         }
-        if let key, let cached = tintedImages[key] {
-            if cached.source === image && cached.color == cgColor { return cached.image }
+        if let key, let rgba, let cached = tintedImages[key] {
+            if cached.source === image && cached.r == rgba.1 && cached.g == rgba.2 && cached.b == rgba.3 && cached.a == rgba.4 { return cached.image }
             tintedImages.removeValue(forKey: key)
             tintedImageOrder.removeAll { $0 == key }
         }
@@ -297,12 +299,12 @@ struct ButtonFace {
             context.fill(rect)
             return true
         }
-        if let key {
+        if let key, let rgba {
             if tintedImages.count >= maxCachedImages, let oldest = tintedImageOrder.first {
                 tintedImageOrder.removeFirst()
                 tintedImages.removeValue(forKey: oldest)
             }
-            tintedImages[key] = TintedImageEntry(source: image, color: cgColor, image: tinted)
+            tintedImages[key] = TintedImageEntry(source: image, r: rgba.1, g: rgba.2, b: rgba.3, a: rgba.4, image: tinted)
             tintedImageOrder.append(key)
         }
         return tinted

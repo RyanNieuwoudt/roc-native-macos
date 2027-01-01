@@ -22,6 +22,7 @@ document	guides	The examples	../examples.html	examples.adoc
 document	guides	The app tool	../tool.html	tool.adoc
 document	guides	The Ui reference	../ui.html	ui.adoc
 document	guides	The effects and services reference	../services.html	services.adoc
+document	guides	The data, chart and form modules	../data.html	data.adoc
 document	guides	The spec reference	../specs.html	specs.adoc
 document	guides	The capture reference	../captures.html	captures.adoc
 document	guides	Contributing	../contributing.html	contributing.adoc
@@ -371,3 +372,12 @@ term	api	print a table	Print/#Print.rows	Print.rows
 term	api	print a document	Print/#Print.of	Print.of
 term	api	print a long list	Print/#Print.build!	Print.build!
 term	api	permission to print	Grants/#Grants.print	Grants.print
+term	api	stable radix sort	Radix/#Radix.order	Radix
+term	api	validate measurements	Evidence/#Evidence.evaluate	Evidence
+term	api	exact decimal report snapshot	Reports/#Reports.freeze	Reports
+term	api	stable drawing mark ids	MarkIds/#MarkIds.assign	MarkIds
+term	api	validated vector geometry	Geometry/#Geometry.build	Geometry
+term	api	form validation masks date ranges wizards	Forms/#Forms.Check	Forms
+term	api	versioned memo value	Versioned/#Versioned.take	Versioned
+term	api	dashed stroke line join cap	Look/#Look.Pen	Look.Pen
+term	api	even-odd fill clip marker symbol	Look/#Look.Mark	Look.Mark

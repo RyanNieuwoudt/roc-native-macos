@@ -44,7 +44,8 @@ start : App.Boot -> Signals.Store(_, _)
 start = |boot| State.store.with_initial(State.cells.book, U64.from_str(App.boot_storage(boot, "book") ?? "") ?? 1).sending(senders(boot.region))
 
 view : Format.Region -> Elem(Signals.StoreRoot(_))
-view = |region| Ui.windows(
+view = |region| Ui.windows_with(
+	{},
 	[
 		# The directory has the whole menu bar. Without it, an open card can still be printed.
 		Signals.when(State.cells.directory_open.signal(), || directory_window(region), || Ui.menu_bar({ file: [print_item()] }, [])),

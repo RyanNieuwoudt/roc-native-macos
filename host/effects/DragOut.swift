@@ -201,6 +201,32 @@ final class DragSourceView: NSView, NSDraggingSource {
     /// A window without a title bar to see would move with the press.
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// Route presses on plain content (labels, stacks, images) to this drag source so
+    /// AppKit delivers `mouseDown`, `mouseDragged`, and `mouseUp` here together, while
+    /// interactive controls and clickable views keep their own presses.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return Self.takesOwnPress(hit, within: self) ? hit : self
+    }
+
+    private static func takesOwnPress(_ hit: NSView, within source: DragSourceView) -> Bool {
+        var cursor: NSView? = hit
+        while let view = cursor, view !== source {
+            if view is NSTextView || view is NSTableView
+                || view is NSCollectionView || view is NSSplitView || view is DragSourceView {
+                return true
+            }
+            if let field = view as? NSTextField {
+                if field is EditableLabel || field.isEditable || field.isSelectable || field.action != nil { return true }
+            } else if view is NSControl {
+                return true
+            }
+            if let node = source.host?.byView[ObjectIdentifier(view)], node.listeners["click"] != nil { return true }
+            cursor = view.superview
+        }
+        return false
+    }
+
     override func mouseDown(with event: NSEvent) {
         // AppKit shows the context menu for a click with Control.
         guard !event.modifierFlags.contains(.control), event.clickCount < 2,

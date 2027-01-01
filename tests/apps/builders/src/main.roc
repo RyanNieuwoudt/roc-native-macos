@@ -32,7 +32,7 @@ start = |boot| match gallery_page(boot) {
 ## Command-K from any tab.
 main : App.Program(_)
 main = Signals.program_store(
-	{ media: queries, storage_keys: ["gallery-page"], env_vars: ["MACOS_GALLERY_PAGE"] },
+	{ media: declared_media, storage_keys: ["gallery-page"], env_vars: ["MACOS_GALLERY_PAGE"] },
 	|boot| start(boot).sending([focus_sender]),
 	|boot| match gallery_page(boot) {
 		"system-facts" => facts_gallery(boot)
@@ -694,6 +694,9 @@ page = |name, boot|
 		_ => shortcuts()
 	}
 
+declared_media : List(Str)
+declared_media = queries.append("(prefers-differentiate-without-color: differentiate)")
+
 queries : List(Str)
 queries = [
 	"(prefers-color-scheme: dark)",
@@ -734,7 +737,7 @@ facts_gallery = |boot|
 	)
 
 facts_summary : SystemFacts -> Str
-facts_summary = |f| Str.join_with([Str.inspect(f.scheme), Str.inspect(f.contrast), Str.inspect(f.motion), Str.inspect(f.transparency), Str.inspect(f.colors)], " / ")
+facts_summary = |f| Str.join_with([Str.inspect(f.scheme), Str.inspect(f.contrast), Str.inspect(f.motion), Str.inspect(f.transparency), Str.inspect(f.colors), Str.inspect(f.differentiate)], " / ")
 
 media : App.Boot -> Elem(Signals.StoreRoot(_))
 media = |boot| {

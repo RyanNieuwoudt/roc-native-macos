@@ -567,7 +567,7 @@ enum ToolbarItemsModelTests {
                       "customizable without id should allow customization without autosave.")
             run.host.apply([0] + AlertTests.attr("id", "Roc.test.custom.toolbar", at: toolbarID))
             let identified = try require(window.toolbar, "Missing identified toolbar.")
-            try check(identified.identifier.rawValue == "Roc.test.custom.toolbar"
+            try check(identified.identifier == "Roc.test.custom.toolbar"
                       && identified.allowsUserCustomization && identified.autosavesConfiguration,
                       "id + customizable=\"true\" should set identifier, customization, and autosave.")
             run.host.apply([0] + AlertTests.attr("customizable", "false", at: toolbarID))
@@ -576,7 +576,7 @@ enum ToolbarItemsModelTests {
             run.toggleToolbarShown()
             run.host.apply([0] + AlertTests.attr("id", "Roc.test.custom.toolbar2", at: toolbarID))
             let renamed = try require(window.toolbar, "Missing renamed toolbar.")
-            try check(renamed.identifier.rawValue == "Roc.test.custom.toolbar2" && !renamed.isVisible,
+            try check(renamed.identifier == "Roc.test.custom.toolbar2" && !renamed.isVisible,
                       "Changing toolbar id while hidden should preserve visibility.")
         }
     }

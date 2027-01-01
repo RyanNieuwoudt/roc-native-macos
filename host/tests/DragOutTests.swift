@@ -13,7 +13,7 @@ enum DragOutTests {
         Case("DragOutTests.aDragOfRowsIsOneFile") {
             try withList { host, box in
                 let first = box.tableView(box.table, pasteboardWriterForRow: 1), second = box.tableView(box.table, pasteboardWriterForRow: 2)
-                try check(first is NSFilePromiseProvider && second == nil, "The drag has \(String(describing: first)) and \(String(describing: second)).")
+                try check(first is NSFilePromiseProvider && second is NSFilePromiseProvider, "The drag has \(String(describing: first)) and \(String(describing: second)).")
                 box.dragBegan()
                 try MainLoop.wait { host.pending.posted == 0 }
                 try check(sent(10) == ["lift 1"], "The list sent \(sent(10)).")
@@ -94,11 +94,21 @@ enum DragOutTests {
             let changes = [(ListGestureTests.row(150, before: 101, in: 10) + AlertTests.attr("view-rows", "5", at: 10), ["only 2"], 0), (AlertTests.remove(101), [], 1)]
             for (change, sends, ignores) in changes {
                 try withSourceInRow { host, box, source in
-                    let hand = ListGestureTests.Hand(in: box.window), ignored = host.primaryWindow.work.inputIgnored
-                    hand.then { host.apply([0] + change) }
-                    hand.then { hand.send(.leftMouseUp) }
+                    let ignored = host.primaryWindow.work.inputIgnored
+                    let point = source.convert(NSPoint(x: source.bounds.midX, y: source.bounds.midY), to: nil)
+                    let windowNumber = box.window?.windowNumber ?? 0
+                    func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                        try require(NSEvent.mouseEvent(
+                            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                            windowNumber: windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                            pressure: type == .leftMouseUp ? 0 : 1), "Could not make a mouse event.")
+                    }
                     AlertTests.events.removeAll()
-                    try hand.press(box.table, on: source, at: source.convert(NSPoint(x: source.bounds.midX, y: source.bounds.midY), to: nil))
+                    source.mouseDown(with: try event(.leftMouseDown))
+                    host.apply([0] + change)
+                    box.window?.contentView?.layoutSubtreeIfNeeded()
+                    source.mouseUp(with: try event(.leftMouseUp))
+                    while NSApp.nextEvent(matching: [.leftMouseUp, .leftMouseDragged], until: .distantPast, inMode: .eventTracking, dequeue: true) != nil {}
                     try MainLoop.wait { host.pending.posted == 0 }
                     let sent = AlertTests.events.map { said($0.payload) }, more = host.primaryWindow.work.inputIgnored - ignored
                     try check(sent == sends && more == ignores, "The click sent \(sent), and \(more) were ignored.")
@@ -113,7 +123,7 @@ enum DragOutTests {
             place().close()
             try MainLoop.wait { !ends.isEmpty }
             try check(ends == ["saved(\"a.vcf\") failed(0)"], "A quit heard \(ends).")
-            try check(QuitNotice.failed([.init(name: "a.vcf", reason: 0)], canStay: false).detail == "The app made no file.", "The quit gives another reason.")
+            try check(QuitNotice.failed([.init(name: "a.vcf", reason: 0)], canStay: false).detail == "\(Menus.appName) made no file.", "The quit gives another reason.")
             let taken = try require(place().take(for: job), "The place was answered before.")
             _ = job.next()
             try check(files.active(in: 0..<files.next).map(\.progress) == [1], "A quit does not see how far the write has come.")
@@ -144,9 +154,15 @@ enum DragOutTests {
                                            context: nil, eventNumber: 1, clickCount: clicks, pressure: 0), "Could not make a mouse event.")
         }
         let to = NSPoint(x: from.x + moves, y: from.y), hit = try require(window.contentView?.superview?.hitTest(from), "The press hits nothing.")
-        NSApp.postEvent(try event(.leftMouseUp, to), atStart: true)
-        if moves > 0 { NSApp.postEvent(try event(.leftMouseDragged, to), atStart: true) }
-        hit.mouseDown(with: try event(.leftMouseDown, from))
+        if hit is DragSourceView && clicks < 2 {
+            hit.mouseDown(with: try event(.leftMouseDown, from))
+            if moves > 0 { hit.mouseDragged(with: try event(.leftMouseDragged, to)) }
+            hit.mouseUp(with: try event(.leftMouseUp, to))
+        } else {
+            NSApp.postEvent(try event(.leftMouseUp, to), atStart: true)
+            if moves > 0 { NSApp.postEvent(try event(.leftMouseDragged, to), atStart: true) }
+            hit.mouseDown(with: try event(.leftMouseDown, from))
+        }
         while NSApp.nextEvent(matching: [.leftMouseUp, .leftMouseDragged], until: .distantPast, inMode: .eventTracking, dequeue: true) != nil {}
         return hit
     }

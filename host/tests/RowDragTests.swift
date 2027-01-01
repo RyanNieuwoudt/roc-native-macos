@@ -295,16 +295,27 @@ enum RowDragTests {
             let second = try require(box.tableView(box.table, pasteboardWriterForRow: 1) as? NSFilePromiseProvider, "Second row gave no file promise.")
             let board = Clipboard.ownBoard()
             defer { board.releaseGlobally() }
+            try check(board.writeObjects([first, second]), "Could not write multiple row file promises.")
+            let masks = box.draggingSourceMasks
+            try check(masks.local == [.move, .copy] && masks.external == .copy,
+                      "Combined moves + drag-out must advertise local move+copy and external copy masks (got \(masks)).")
             let rowType = NSPasteboard.PasteboardType("roc-native-macos.row")
-            try check(first.writableTypes(for: board).contains(rowType) && second.writableTypes(for: board).contains(rowType),
-                      "Combined moves + drag-out promises must advertise the local row type.")
+            let registered = box.table.registeredDraggedTypes
+            try check(registered.contains(rowType) && IncomingPromise.types.allSatisfy { registered.contains($0) },
+                      "Combined moves + drag-out must register the local row type and promised drag types.")
             box.dragBegan()
             try MainLoop.wait { host.pending.posted == 0 }
 
-            let info = DragInfo(from: box.table)
+            let info = DragInfo(from: box.table, with: board, operation: [.move, .copy])
             try check(box.tableView(box.table, validateDrop: info, proposedRow: 3, proposedDropOperation: .above) == .move,
                       "Adding drag-out must not disable local row reordering.")
+            let external = DragInfo(from: nil, with: board, operation: .copy)
+            try check(box.tableView(box.table, validateDrop: external, proposedRow: 3, proposedDropOperation: .above) == [],
+                      "A moving list must reject external file promises.")
             host.setAttr(host.node(10), "drag-out", nil)
+            let clearedMasks = box.draggingSourceMasks
+            try check(clearedMasks.local == .move && clearedMasks.external == [],
+                      "Clearing drag-out must leave local move-only masks (got \(clearedMasks)).")
             try check(box.tableView(box.table, validateDrop: info, proposedRow: 3, proposedDropOperation: .above) == .move,
                       "Clearing drag-out must leave local row reordering enabled.")
         }

@@ -260,21 +260,24 @@ buttons_ok = |bytes| {
 	buttons : List(Ui.AlertButton(Signals.Root))
 	buttons = bytes.map(
 		|byte| {
-			role = match byte % 3 {
+			role = match byte % 4 {
 				0 => Normal
 				1 => Cancel
-				_ => Destructive
+				2 => Destructive
+				_ => Default
 			}
 			Ui.AlertButton.{ title: byte.to_str(), role, on_press: Signals.handle(|_| []) }
 		},
 	)
-	cancels = bytes.keep_if(|byte| byte % 3 == 1).len()
+	cancels = bytes.keep_if(|byte| byte % 4 == 1).len()
+	defaults = bytes.keep_if(|byte| byte % 4 == 3).len()
 	n = bytes.len()
 	match Ui.validate_alert_buttons(buttons) {
-		Ok(valid) => n >= 1 and n <= 3 and cancels <= 1 and valid.len() == n
+		Ok(valid) => n >= 1 and n <= 3 and cancels <= 1 and defaults <= 1 and valid.len() == n
 		Err(EmptyButtons) => n == 0
 		Err(TooManyButtons(actual)) => actual == n and n > 3
 		Err(MultipleCancelButtons) => n <= 3 and cancels > 1
+		Err(MultipleDefaultButtons) => n <= 3 and cancels <= 1 and defaults > 1
 	}
 }
 
@@ -290,11 +293,12 @@ words_ok = |word| {
 		"normal" => Ok(Normal)
 		"cancel" => Ok(Cancel)
 		"destructive" => Ok(Destructive)
+		"default" => Ok(Default)
 		_ => Err(UnknownAlertRole(word))
 	}
 	UiWords.alert_style(word) == style and UiWords.alert_role(word) == role
 		and [Informational, Warning, Critical].all(|s| UiWords.alert_style(UiWords.alert_style_word(s)) == Ok(s))
-		and [Normal, Cancel, Destructive].all(|r| UiWords.alert_role(UiWords.alert_role_word(r)) == Ok(r))
+		and [Normal, Cancel, Destructive, Default].all(|r| UiWords.alert_role(UiWords.alert_role_word(r)) == Ok(r))
 }
 
 ## Every valid value is distinct from the busy and idle states after encoding.

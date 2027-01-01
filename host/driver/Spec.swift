@@ -925,10 +925,13 @@ extension Host {
                 return .failed("(\(line.verb)) goes to the list that has the focus, and none has it; press into the list first with (focus (list 1))", nil)
             }
             if line.verb == "deselect" { box.deselectAll(); return .next }
-            guard let list = box as? ListBox, list.handlesSelectAll else {
-                return .failed("Edit > Select All is dimmed, because the focus is not in a list with multiple selection", nil)
+            if let list = box as? ListBox, list.handlesSelectAll {
+                list.requestSelectAll()
+            } else if let outline = box as? OutlineBox, outline.handlesSelectAll {
+                outline.requestSelectAll()
+            } else {
+                return .failed("Edit > Select All is dimmed, because the focus is not in a list or outline with multiple selection", nil)
             }
-            list.requestSelectAll()
         case "move-column", "move-column-at", "press-column", "press-column-at", "list-sort", "list-sort-at":
             let located = line.verb.hasSuffix("-at")
             let base = located ? String(line.verb.dropLast(3)) : line.verb

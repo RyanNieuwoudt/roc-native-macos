@@ -128,7 +128,7 @@ view = |model| Ui.vstack(
 				label: "Sheet",
 			},
 			Ui.vstack(
-				{ padding: All(20) },
+				{},
 				[
 					Ui.button("Preview from the Sheet", { on_press: TogglePreview }),
 					Ui.button("Done", { on_press: CloseSheet }),
@@ -142,13 +142,15 @@ file_list : Model -> Tea.View(Msg)
 file_list = |model| Ui.list(
 	{ label: "Files", opening_height: 120 },
 	model.files.map_with_index(
-		|file, index| Ui.row(
-			{
-				key: Key(index.to_str()),
-				selected: if (index == model.chosen) Selected else Unselected,
-				on_select: Handled(Select(index)),
-			},
-			[Ui.text(file.name(), {})],
+		|file, index| Tea.keyed(
+			index.to_str(),
+			Ui.row(
+				{
+					selected: if (index == model.chosen) Selected else Unselected,
+					on_select: Handled(Select(index)),
+				},
+				[Ui.text(file.name(), {})],
+			),
 		),
 	),
 )

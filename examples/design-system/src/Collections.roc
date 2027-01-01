@@ -1,5 +1,6 @@
 import logic.Catalog
 import logic.Palette
+import pf.Tea
 import pf.TeaUi as Ui
 import Samples
 import State
@@ -114,18 +115,20 @@ Collections := [].{
 			}),
 		},
 		model.colors.map(
-			|{ key, row: color }| Ui.row(
-				{
-					key: Key(key.to_str()),
-					focus_name: Named("palette-row-${key.to_str()}"),
-					selected: if (model.selected_color == One(key)) Selected else Unselected,
-					padding: theme.rows.padding,
-				},
-				[
-					swatch(theme, color.rgb, 18),
-					Ui.editable_text(color.name, { on_commit: |name| PaletteRename(One(key), name), squeeze: Yield }),
-					Ui.text(Palette.web(color.rgb), theme.rows.type.code),
-				],
+			|{ key, row: color }| Tea.keyed(
+				key.to_str(),
+				Ui.row(
+					{
+						focus_name: Named("palette-row-${key.to_str()}"),
+						selected: if (model.selected_color == One(key)) Selected else Unselected,
+						padding: theme.rows.padding,
+					},
+					[
+						swatch(theme, color.rgb, 18),
+						Ui.editable_text(color.name, { on_commit: |name| PaletteRename(One(key), name), squeeze: Yield }),
+						Ui.text(Palette.web(color.rgb), theme.rows.type.code),
+					],
+				),
 			),
 		),
 	)
@@ -135,25 +138,27 @@ Collections := [].{
 	tiles = |model, theme| Ui.tiles(
 		{ label: "Palette", selection_shape: theme.rows.selection, border: theme.rows.border, background: theme.rows.background, tint: theme.control.tint, tile_size: { width: 96, height: 80 }, padding: All(8), width: Fill, height: Fill, on_deselect: Handled(PaletteSelect(NotOne)) },
 		model.colors.map(
-			|{ key, row: color }| Ui.tile(
-				{
-					key: Key(key.to_str()),
-					focus_name: Named("palette-tile-${key.to_str()}"),
-					selected: if (model.selected_color == One(key)) Selected else Unselected,
-					on_select: Handled(PaletteSelect(One(key))),
-				},
-				[
-					Ui.context_menu(
-						Collections.commands(model, One(key)),
-						Ui.vstack(
-							{ align: Center, width: Fill, height: Fill, padding: All(8), spacing: 6 },
-							[
-								swatch(theme, color.rgb, 40),
-								Ui.text(color.name, theme.rows.type.caption),
-							],
+			|{ key, row: color }| Tea.keyed(
+				key.to_str(),
+				Ui.tile(
+					{
+						focus_name: Named("palette-tile-${key.to_str()}"),
+						selected: if (model.selected_color == One(key)) Selected else Unselected,
+						on_select: Handled(PaletteSelect(One(key))),
+					},
+					[
+						Ui.context_menu(
+							Collections.commands(model, One(key)),
+							Ui.vstack(
+								{ align: Center, width: Fill, height: Fill, padding: All(8), spacing: 6 },
+								[
+									swatch(theme, color.rgb, 40),
+									Ui.text(color.name, theme.rows.type.caption),
+								],
+							),
 						),
-					),
-				],
+					],
+				),
 			),
 		),
 	)
@@ -230,21 +235,23 @@ Collections := [].{
 							height: Fill,
 						},
 						branches(tree.closed).map(
-							|line| Ui.outline_row(
-								{
-									key: Key(line.id),
-									depth: line.depth,
-									disclosure: line.disclosure,
-									on_disclose: |asked| ControlsTreeChanged({ ..tree, closed: if (asked == Collapse) tree.closed.append(line.category) else tree.closed.drop_if(|other| other == line.category) }),
-									selected: if (tree.chosen == line.id) Selected else Unselected,
-									on_select: Handled(ControlsTreeChanged({ ..tree, chosen: line.id })),
-									on_activate: Handled(ControlsActivate(line.category)),
-								},
-								[
-									Ui.text(line.name, {}),
-									Ui.text(line.builder, theme.rows.type.code),
-									Ui.text(line.use, theme.rows.type.quiet),
-								],
+							|line| Tea.keyed(
+								line.id,
+								Ui.outline_row(
+									{
+										depth: line.depth,
+										disclosure: line.disclosure,
+										on_disclose: |asked| ControlsTreeChanged({ ..tree, closed: if (asked == Collapse) tree.closed.append(line.category) else tree.closed.drop_if(|other| other == line.category) }),
+										selected: if (tree.chosen == line.id) Selected else Unselected,
+										on_select: Handled(ControlsTreeChanged({ ..tree, chosen: line.id })),
+										on_activate: Handled(ControlsActivate(line.category)),
+									},
+									[
+										Ui.text(line.name, {}),
+										Ui.text(line.builder, theme.rows.type.code),
+										Ui.text(line.use, theme.rows.type.quiet),
+									],
+								),
 							),
 						),
 					),

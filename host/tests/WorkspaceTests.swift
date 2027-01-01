@@ -190,7 +190,7 @@ enum WorkspaceTests {
                 host.replyToTermination = { replies.append($0) }
                 host.apply([0] + url(1, "https://example.com/1"), layout: false)
                 try check(host.shouldTerminate(keyWindow: nil) == .terminateLater, "The app quit before the link opened.")
-                try check(host.quitWait.unfinished == "The app is still opening something in another app.", "The person hears \(host.quitWait.unfinished ?? "nothing").")
+                try check(host.quitWait.unfinished == "\(Menus.appName) is still opening something in another app.", "The person hears \(host.quitWait.unfinished ?? "nothing").")
                 waiting.gate.signal()
                 try MainLoop.wait { !replies.isEmpty }
                 try check(replies == [true] && waiting.opened.withLock { $0 } == ["1"], "The quit went on with \(replies).")

@@ -77,8 +77,9 @@ init = |boot| {
 
 update : Store.Model, Store.Msg -> (Store.Model, Tea.Cmd(Store.Msg))
 update = |model, msg| {
+	before = snapshot_effects(model)
 	step = Store.update(model, msg)
-	cmds = step.out.map(run_out).concat(sync_effects(model, step.model))
+	cmds = step.out.map(run_out).concat(sync_effects(before, step.model))
 	(step.model, Tea.batch(cmds))
 }
 
@@ -142,35 +143,57 @@ run_out = |out| match out {
 	FocusPlay => Tea.focus("play")
 }
 
+EffectsSnapshot : {
+	mine_rev : U64,
+	prefs : Prefs.Choices,
+	queue_rev : U64,
+	playback_wanted : Store.Wanted,
+	lyrics_wanted : Store.Wanted,
+	first_read : [NoRead, NextRead(Store.LyricRead)],
+	importing : Store.Importing,
+	exporting : Store.Exporting,
+	lyrics_on : Bool,
+	boundary_wait : [NoWait, Wait({ ms : U64, until : U64, player : Media.Player })],
+}
+
+snapshot_effects : Store.Model -> EffectsSnapshot
+snapshot_effects = |model| {
+	mine_rev: model.presets.mine.rev(),
+	prefs: Store.prefs(model),
+	queue_rev: model.playback.queue_rev,
+	playback_wanted: model.playback.wanted,
+	lyrics_wanted: model.lyrics.wanted,
+	first_read: match model.lyrics.reads.first() {
+		Ok(read) => NextRead(read)
+		Err(_) => NoRead
+	},
+	importing: model.presets.importing,
+	exporting: model.presets.exporting,
+	lyrics_on: model.lyrics.lyrics_on,
+	boundary_wait: if (model.lyrics.lyrics_on) Store.boundary_wait(model) else NoWait,
+}
+
 ## Persist changed local storage keys and keep keyed workers, remembered files
 ## and the lyric cue timer synchronized with the model.
-sync_effects : Store.Model, Store.Model -> List(Tea.Cmd(Store.Msg))
+sync_effects : EffectsSnapshot, Store.Model -> List(Tea.Cmd(Store.Msg))
 sync_effects = |before, after| {
 	var $cmds = []
-	if before.presets.mine != after.presets.mine {
-		$cmds = $cmds.append(Tea.exec(Storage.local_set({ key: Store.presets_key, value: Library.to_storage(after.presets.mine) })))
+	if before.mine_rev != after.presets.mine.rev() {
+		$cmds = $cmds.append(Tea.exec(Storage.local_set({ key: Store.presets_key, value: Library.to_storage(after.presets.mine.value()) })))
 	}
-	before_prefs = Store.prefs(before)
 	after_prefs = Store.prefs(after)
-	if before_prefs != after_prefs {
+	if before.prefs != after_prefs {
 		$cmds = $cmds.append(Tea.exec(Storage.local_set({ key: Store.prefs_key, value: Prefs.encode(after_prefs) })))
 	}
-	if before.playback.queue != after.playback.queue {
-		before_songs = Store.saved_songs(before.playback.queue)
-		after_songs = Store.saved_songs(after.playback.queue)
-		if before_songs != after_songs {
-			$cmds = $cmds.append(Tea.exec(Storage.local_set({ key: Store.songs_key, value: SavedQueue.encode(after_songs) })))
-		}
-		before_current = Store.saved_current(before.playback.queue)
-		after_current = Store.saved_current(after.playback.queue)
-		if before_current != after_current {
-			$cmds = $cmds.append(Tea.exec(Storage.local_set({ key: Store.current_key, value: after_current })))
-		}
+	if before.queue_rev != after.playback.queue_rev {
+		$cmds = $cmds
+			.append(Tea.exec(Storage.local_set({ key: Store.songs_key, value: SavedQueue.encode(Store.saved_songs(after.playback.queue)) })))
+			.append(Tea.exec(Storage.local_set({ key: Store.current_key, value: Store.saved_current(after.playback.queue) })))
 	}
-	if before.playback.wanted != after.playback.wanted {
+	if before.playback_wanted != after.playback.wanted {
 		$cmds = $cmds.append(Player.remembered_song_cmd(after.playback.wanted))
 	}
-	if before.lyrics.wanted != after.lyrics.wanted {
+	if before.lyrics_wanted != after.lyrics.wanted {
 		$cmds = $cmds.append(
 			match after.lyrics.wanted {
 				Wanted({ id, .. }) => Tea.latest("remembered-lyrics", Files.remembered(SavedQueue.lyrics_key(id)), |res| LyricsOpened(after.lyrics.wanted, res))
@@ -178,15 +201,19 @@ sync_effects = |before, after| {
 			},
 		)
 	}
-	if before.lyrics.reads.first() != after.lyrics.reads.first() {
+	after_read = match after.lyrics.reads.first() {
+		Ok(read) => NextRead(read)
+		Err(_) => NoRead
+	}
+	if before.first_read != after_read {
 		$cmds = $cmds.append(
-			match after.lyrics.reads.first() {
-				Ok(next) => Tea.latest("read-lyrics", Words.read.ask(next.file), |res| LyricsRead(next, res))
-				Err(_) => Tea.cancel("read-lyrics")
+			match after_read {
+				NextRead(next) => Tea.latest("read-lyrics", Words.read.ask(next.file), |res| LyricsRead(next, res))
+				NoRead => Tea.cancel("read-lyrics")
 			},
 		)
 	}
-	if before.presets.importing != after.presets.importing {
+	if before.importing != after.presets.importing {
 		$cmds = $cmds.append(
 			match after.presets.importing {
 				ImportReading(file) => Tea.latest("import-preset", Editor.load.ask(file), |res| PresetImported(file.name(), res))
@@ -194,7 +221,7 @@ sync_effects = |before, after| {
 			},
 		)
 	}
-	if before.presets.exporting != after.presets.exporting {
+	if before.exporting != after.presets.exporting {
 		$cmds = $cmds.append(
 			match after.presets.exporting {
 				Building({ name, text, serial: _ }) => Tea.latest("export-preset", Export.task.ask({ name, text }), |res| ExportBuilt(res))
@@ -202,10 +229,9 @@ sync_effects = |before, after| {
 			},
 		)
 	}
-	if before.lyrics.lyrics_on or after.lyrics.lyrics_on {
-		before_wait = Store.boundary_wait(before)
+	if before.lyrics_on or after.lyrics.lyrics_on {
 		after_wait = Store.boundary_wait(after)
-		if before_wait != after_wait {
+		if before.boundary_wait != after_wait {
 			$cmds = $cmds.append(
 				match after_wait {
 					Wait({ ms, until, player }) => Tea.latest("lyric-boundary", Clock.timer(ms.to_u32_wrap()), |_| BoundaryFired({ until, generation: player.generation }))

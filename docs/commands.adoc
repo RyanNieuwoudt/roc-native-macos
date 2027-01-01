@@ -42,6 +42,12 @@ the App menu's name to follow the project the user created.
 
 See xref:ui.adoc#menus[Menus] for slot placement and key equivalents, and
 xref:specs.adoc#menu-bar-dumps[Menu bars] for the specification grammar.
+The host automatically inserts boundary separators around non-empty standard
+menu slots (collapsing consecutive, leading and trailing separators inside the
+app's items) so custom commands stay visually separated from system items.
+It also provides a `settings` slot in `Ui.menu_bar` props, placed in the
+application menu directly after About (before the `application` slot and
+Services). The host does not insert a default `Settings…` `⌘,` item.
 
 [specs="tests/apps/menus/tests/specs/toolbar.scm"]
 [#share-a-command]
@@ -77,6 +83,14 @@ In a spec, enable the command, then use
 `(click (toolbar-item "New Note"))`. Pin the note and choose
 `(menu "File" "New Pinned Note")` to check the same command by its new
 title. See xref:ui.adoc#toolbars[Toolbars] for pull-down menus and gaps.
+The host preserves toolbar visibility when a toolbar declaration is replaced.
+Set `id` and `customizable: Bool.True` on `Ui.toolbar` props to enable user
+customization (and autosave when both are set).
+
+On status item menus, the host keeps the menu clickable under a sheet or alert
+so menu actions and toggles with `always_enabled: Bool.True` stay reachable
+(normal items still dim when blocked). Set `enabled` on `Ui.status_item` props
+to enable or disable the status item itself.
 
 [specs="tests/apps/menus/tests/specs/edit-commands.scm, tests/apps/menus/tests/specs/delete-shortcut.scm, examples/todos/tests/specs/undo.scm"]
 [#answer-edit-commands]

@@ -120,8 +120,7 @@ Player := [].{
 		shader = if (model.picture.shader_status == Fallback) "f" else "o"
 		motion = if (model.picture.facts.motion == Reduced) "r" else "m"
 		show_m = if (model.picture.show_motion) "1" else "0"
-		mine_str = if (model.presets.mine.is_empty()) "" else Str.join_with(model.presets.mine.map(|p| "${p.id}=${p.name}"), ",")
-		"${model.presets.chosen}|${saved}${shader}${motion}${show_m}|${mine_str}"
+		"${model.presets.chosen}|${saved}${shader}${motion}${show_m}|${model.presets.mine.rev().to_str()}"
 	}
 
 	transport_key : Store.Model -> Str
@@ -284,7 +283,7 @@ Player := [].{
 	presets : Store.Model -> Ui.View(Store.Msg)
 	presets = |model| {
 		chosen = model.presets.chosen
-		mine = model.presets.mine
+		mine = model.presets.mine.value()
 		# A new preset has no row yet, so none is selected.
 		selected = match model.presets.editor.saved {
 			Err(NewPreset) => ""
@@ -316,9 +315,12 @@ Player := [].{
 				Ui.list(
 					{ label: "Presets", style: Plain, opening_height: 190, height: Fixed(190), width: Fill },
 					items.map(
-						|p| Ui.row(
-							{ selected: if (p.id == selected) Selected else Unselected, on_select: Handled(ReplaceAsked(Preset(p.id))), key: Key(p.id) },
-							[Ui.text(p.name, { overflow: TruncateTail, squeeze: Yield, width: Fill })],
+						|p| Tea.keyed(
+							p.id,
+							Ui.row(
+								{ selected: if (p.id == selected) Selected else Unselected, on_select: Handled(ReplaceAsked(Preset(p.id))) },
+								[Ui.text(p.name, { overflow: TruncateTail, squeeze: Yield, width: Fill })],
+							),
 						),
 					),
 				),

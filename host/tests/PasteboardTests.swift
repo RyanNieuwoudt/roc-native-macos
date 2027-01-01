@@ -277,7 +277,7 @@ enum PasteboardTests {
                 try whileReadsWait(host) {
                     host.apply([0] + picture(1, file), layout: false)
                     try check(host.shouldTerminate(keyWindow: nil) == .terminateLater, "The app quit before its copy.")
-                    try check(host.quitWait.unfinished == "The app is still copying.", "The person hears \(host.quitWait.unfinished ?? "nothing").")
+                    try check(host.quitWait.unfinished == "\(Menus.appName) is still copying.", "The person hears \(host.quitWait.unfinished ?? "nothing").")
                 }
                 try MainLoop.wait { !replies.isEmpty }
                 try check(replies.map(\.allowed) == [true] && replies[0].answers == 1 && replies[0].copied, "The quit went on with \(replies).")

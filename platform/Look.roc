@@ -676,14 +676,17 @@ Look := [].{
 	## How prominently the window presents an alert.
 	AlertStyle : UiWords.AlertStyle
 
-	## The Cancel button answers Escape. A Destructive button warns of a change that cannot be undone.
+	## Default answers Return. Cancel answers Escape. Destructive warns of a change that cannot be undone.
 	AlertButtonRole : UiWords.AlertButtonRole
+
+	## Whether an alert shows AppKit's suppression checkbox and its label.
+	AlertSuppression : [NoSuppression, DefaultLabel, Label(Str)]
 
 	## The app controls whether its window is asking the question.
 	AlertPresentation : [Presented, Dismissed]
 
 	## Check a list of alert buttons before passing it to `alert`.
-	validate_alert_buttons : List({ role : AlertButtonRole, ..others }) -> Try(List({ role : AlertButtonRole, ..others }), [EmptyButtons, TooManyButtons(U64), MultipleCancelButtons])
+	validate_alert_buttons : List({ role : AlertButtonRole, ..others }) -> Try(List({ role : AlertButtonRole, ..others }), [EmptyButtons, TooManyButtons(U64), MultipleCancelButtons, MultipleDefaultButtons])
 	validate_alert_buttons = |buttons| {
 		UiWords.validate_alert_roles(buttons.map(|answer| answer.role))?
 		Ok(buttons)
@@ -872,10 +875,12 @@ Look := [].{
 	## Parse the display or return the unrecognized word.
 	decode_toolbar_display = UiWords.decode_toolbar_display
 
-	## The window toolbar's placement and item display.
+	## The window toolbar's placement, item display, optional identifier, and user customization.
 	ToolbarProps := {
 		style : ToolbarStyle ?? Automatic,
 		display : ToolbarDisplay ?? Standard,
+		id : Str ?? "",
+		customizable : Bool ?? Bool.False,
 	}
 
 	## A stable, nonempty key unique among buttons and menus in this toolbar.
@@ -892,6 +897,12 @@ Look := [].{
 
 	## Whether to present the popover beside its anchor.
 	PopoverPresentation : [Presented, Dismissed]
+
+	## How AppKit dismisses a popover automatically (`NSPopover.Behavior`).
+	PopoverBehavior : [Transient, Semitransient, ApplicationDefined]
+
+	## Whether an outline accepts no selection, one selected row, or multiple selected rows.
+	OutlineSelection : [Unselectable, SelectOne, SelectMany]
 
 	# --- Drawing ---
 
@@ -943,10 +954,173 @@ Look := [].{
 		Lissajous({ across : Str, down : Str, area : Area, low : F64, high : F64 }),
 	]
 
-	## How a shape's outline is drawn: its colour and its line width, in the
-	## scene's units, with round joins and caps. The width is a `Number`, so
-	## a source can drive it; a width below 0 draws as 0, so nothing.
-	Pen : { color : Color, width : Number }
+	## How two segments of an outline meet, and how its ends are finished.
+	Join : [RoundJoin, MiterJoin, BevelJoin]
+
+	## How the ends of an open outline are finished.
+	Cap : [RoundCap, ButtCap, SquareCap]
+
+	## Whether lengths and sizes follow the scene's transform or stay points on screen.
+	Scaling : [Constant, WithScene]
+
+	## A solid line, or one drawn in runs of `on`, `off`, `on`, … lengths, in
+	## the pen's units, starting `phase` along the pattern.
+	Dash : [Solid, Dashed({ lengths : List(F64), phase : F64 })]
+
+	## How a shape's outline is drawn. `scaling` says whether `width` and the
+	## dash lengths follow the scene's transform or stay points on screen.
+	## A width below 0 draws as 0, so nothing.
+	Pen := {
+		color : Color,
+		width : Number,
+		join : Join ?? RoundJoin,
+		cap : Cap ?? RoundCap,
+		dash : Dash ?? Solid,
+		scaling : Scaling ?? WithScene,
+	}.{
+		is_eq : _
+	}
+
+	## A small fixed marker figure drawn at one point.
+	SymbolKind : [Circle, Square, Diamond, TriangleUp, TriangleDown, Cross, Plus]
+
+	## `at` moves with the transform. `size` is the figure's width: points on
+	## screen with `Constant`, scene units with `WithScene`.
+	SymbolProps := {
+		at : Point,
+		size : F64 ?? 6,
+		kind : SymbolKind ?? Circle,
+		fill : [NoFill, Fill(Color)] ?? Fill(Label),
+		stroke : [NoStroke, Stroke(Pen)] ?? NoStroke,
+		scaling : Scaling ?? Constant,
+	}.{
+		is_eq : _
+	}
+
+	## What `validate_dash` reports for an invalid dash pattern.
+	DashError : [EmptyDash, TooManyDashLengths, NegativeDashLength, NonFiniteDash, ZeroDashSum]
+
+	## What `validate_scene` reports for a scene that breaks host bounds.
+	SceneError : [
+		InvalidDash(DashError),
+		NegativeClipSize,
+		NonFiniteClip,
+		NegativeSymbolSize,
+		NonFiniteSymbol,
+		SaveDepthExceeded,
+		UnmatchedRestore,
+		UnclosedSaveWithClip,
+		ClipAfterNonAxisAlignedTransform,
+	]
+
+	## Check dash invariants: 1..16 finite non-negative lengths, positive finite
+	## sum, and finite phase.
+	validate_dash : Dash -> Try({}, DashError)
+	validate_dash = |dash| match dash {
+		Solid => Ok({})
+		Dashed({ lengths, phase }) => {
+			if lengths.is_empty() {
+				return Err(EmptyDash)
+			}
+			if lengths.len() > 16 {
+				return Err(TooManyDashLengths)
+			}
+			if !phase.is_finite() {
+				return Err(NonFiniteDash)
+			}
+			var $sum = 0.0
+			for length in lengths {
+				if !length.is_finite() {
+					return Err(NonFiniteDash)
+				}
+				if length < 0 {
+					return Err(NegativeDashLength)
+				}
+				$sum = $sum + length
+			}
+			if !$sum.is_finite() {
+				return Err(NonFiniteDash)
+			}
+			if $sum <= 0 {
+				return Err(ZeroDashSum)
+			}
+			Ok({})
+		}
+	}
+
+	## Check scene invariants: dash bounds, balanced `Save`/`Restore` (depth <= 64),
+	## non-negative clip and symbol dimensions, and no `Clip` after `Rotate` or
+	## non-axis-aligned `Matrix` in the same `Save` frame.
+	validate_scene : List(Mark) -> Try({}, SceneError)
+	validate_scene = |marks| {
+		var $non_axis = [Bool.False]
+		var $clip_in_frame = [Bool.False]
+		for mark in marks {
+			match mark {
+				Stroke(_, pen) => validate_dash(pen.dash) ? |err| InvalidDash(err)
+				Symbol(props) => {
+					if !props.at.x.is_finite() or !props.at.y.is_finite() or !props.size.is_finite() {
+						return Err(NonFiniteSymbol)
+					}
+					if props.size < 0 {
+						return Err(NegativeSymbolSize)
+					}
+					match props.stroke {
+						NoStroke => {}
+						Stroke(pen) => validate_dash(pen.dash) ? |err| InvalidDash(err)
+					}
+				}
+				Clip({ x, y, width, height }) => {
+					if !x.is_finite() or !y.is_finite() or !width.is_finite() or !height.is_finite() {
+						return Err(NonFiniteClip)
+					}
+					if width < 0 or height < 0 {
+						return Err(NegativeClipSize)
+					}
+					current_non_axis = match $non_axis.last() {
+						Ok(flag) => flag
+						Err(_) => crash "Look.validate_scene: frame stack unexpectedly empty"
+					}
+					if current_non_axis {
+						return Err(ClipAfterNonAxisAlignedTransform)
+					}
+					$clip_in_frame = $clip_in_frame.drop_last(1).append(Bool.True)
+				}
+				Save => {
+					depth = $non_axis.len()
+					if depth > 64 {
+						return Err(SaveDepthExceeded)
+					}
+					current_non_axis = match $non_axis.last() {
+						Ok(flag) => flag
+						Err(_) => crash "Look.validate_scene: frame stack unexpectedly empty"
+					}
+					$non_axis = $non_axis.append(current_non_axis)
+					$clip_in_frame = $clip_in_frame.append(Bool.False)
+				}
+				Restore => {
+					if $non_axis.len() <= 1 {
+						return Err(UnmatchedRestore)
+					}
+					$non_axis = $non_axis.drop_last(1)
+					$clip_in_frame = $clip_in_frame.drop_last(1)
+				}
+				Rotate(_) => {
+					$non_axis = $non_axis.drop_last(1).append(Bool.True)
+				}
+				Matrix({ b, c, .. }) => {
+					if b != 0 or c != 0 {
+						$non_axis = $non_axis.drop_last(1).append(Bool.True)
+					}
+				}
+				Fill(_, _) | FillEvenOdd(_, _) | Text(_) | Translate(_, _) | Scale(_, _) | Opacity(_) => {}
+			}
+		}
+		if $non_axis.len() > 1 and $clip_in_frame.drop_first(1).any(|active| active) {
+			return Err(UnclosedSaveWithClip)
+		}
+		Ok({})
+	}
 
 	## The part of a text's box that is at its place. A scene is never
 	## mirrored, so these are the sides that a person sees.
@@ -975,14 +1149,19 @@ Look := [].{
 	}
 
 	## One step of a surface's scene, drawn in order, as a canvas draws.
-	## `Fill` and `Stroke` draw a shape, and `Text` a line of text; `Translate`, `Rotate` (radians,
-	## clockwise), `Scale` and `Matrix` (`x' = a x + c y + tx`, `y' = b x + d y
+	## `Fill`, `FillEvenOdd`, and `Stroke` draw a shape, `Symbol` a fixed marker
+	## figure, and `Text` a line of text; `Clip` restricts drawing to an
+	## axis-aligned rectangle until the matching `Restore`; `Translate`, `Rotate`
+	## (radians, clockwise), `Scale` and `Matrix` (`x' = a x + c y + tx`, `y' = b x + d y
 	## + ty`) move what is drawn after them, and `Opacity` multiplies its
-	## opacity; `Save` keeps the current transform and opacity, and the
+	## opacity; `Save` keeps the current transform, clip and opacity, and the
 	## matching `Restore` returns to them.
 	Mark : [
 		Fill(Shape, Color),
+		FillEvenOdd(Shape, Color),
 		Stroke(Shape, Pen),
+		Clip(Area),
+		Symbol(SymbolProps),
 		Text(SceneText),
 		Save,
 		Restore,
@@ -1321,9 +1500,19 @@ Look := [].{
 		direction: "vertical",
 		toolbar_style: "automatic",
 		toolbar_display: "standard",
+		toolbar_id: "",
+		toolbar_customizable: "false",
+		always_enabled: "false",
+		represented_url: "",
 		alert_style: "informational",
+		suppression: "false",
+		suppressed: "false",
+		sheet_resizable: "false",
+		allows_empty_selection: "true",
+		outline_selection: "one",
 		detail: "",
 		popover_edge: "below",
+		popover_behavior: "transient",
 		regions: "",
 		space: "points",
 		background: "clear",
@@ -1834,7 +2023,38 @@ Look := [].{
 	mark_line = |mark|
 		match mark {
 			Fill(shape, color) => "fill ${color_word(color)} ${shape_words(shape)}"
-			Stroke(shape, { color, width }) => "stroke ${color_word(color)} ${number_word(width)} ${shape_words(shape)}"
+			FillEvenOdd(shape, color) => "fill-evenodd ${color_word(color)} ${shape_words(shape)}"
+			Stroke(shape, pen) => {
+				mods = pen_modifier_words(pen)
+				if mods.is_empty() {
+					"stroke ${color_word(pen.color)} ${number_word(pen.width)} ${shape_words(shape)}"
+				} else {
+					"stroke ${color_word(pen.color)} ${number_word(pen.width)} ${mods} ${shape_words(shape)}"
+				}
+			}
+			Clip(area) => "clip ${area_words(area)}"
+			Symbol(props) => {
+				symbol_fill_word = match props.fill {
+					NoFill => "none"
+					Fill(color) => color_word(color)
+				}
+				symbol_scaling_word = match props.scaling {
+					Constant => ""
+					WithScene => " scaling=with-scene"
+				}
+				symbol_stroke_word = match props.stroke {
+					NoStroke => "none"
+					Stroke(pen) => {
+						mods = pen_modifier_words(pen)
+						if mods.is_empty() {
+							"stroke ${color_word(pen.color)} ${number_word(pen.width)}"
+						} else {
+							"stroke ${color_word(pen.color)} ${number_word(pen.width)} ${mods}"
+						}
+					}
+				}
+				"symbol ${symbol_kind_word(props.kind)} ${point_words(props.at)} ${num(props.size)} ${symbol_fill_word}${symbol_scaling_word} ${symbol_stroke_word}"
+			}
 			Text(text) => text_line(text)
 			Save => "save"
 			Restore => "restore"
@@ -1844,6 +2064,53 @@ Look := [].{
 			Matrix({ a, b, c, d, tx, ty }) => "matrix ${nums([a, b, c, d, tx, ty])}"
 			Opacity(amount) => "opacity ${number_word(amount)}"
 		}
+
+	pen_modifier_words : Pen -> Str
+	pen_modifier_words = |pen| {
+		var $parts = []
+		match pen.join {
+			RoundJoin => {}
+			MiterJoin => {
+				$parts = $parts.append("join=miter")
+			}
+			BevelJoin => {
+				$parts = $parts.append("join=bevel")
+			}
+		}
+		match pen.cap {
+			RoundCap => {}
+			ButtCap => {
+				$parts = $parts.append("cap=butt")
+			}
+			SquareCap => {
+				$parts = $parts.append("cap=square")
+			}
+		}
+		match pen.dash {
+			Solid => {}
+			Dashed({ lengths, phase }) => {
+				$parts = $parts.append("dash=${num(phase)}:${Str.join_with(lengths.map(num), ",")}")
+			}
+		}
+		match pen.scaling {
+			WithScene => {}
+			Constant => {
+				$parts = $parts.append("scaling=constant")
+			}
+		}
+		Str.join_with($parts, " ")
+	}
+
+	symbol_kind_word : SymbolKind -> Str
+	symbol_kind_word = |kind| match kind {
+		Circle => "circle"
+		Square => "square"
+		Diamond => "diamond"
+		TriangleUp => "triangle-up"
+		TriangleDown => "triangle-down"
+		Cross => "cross"
+		Plus => "plus"
+	}
 
 	scene_design_word : SceneDesign, Digits -> Str
 	scene_design_word = |design, digits|
@@ -1950,6 +2217,27 @@ Look := [].{
 		Trailing => "trailing"
 	}
 
+	popover_behavior_word : PopoverBehavior -> Str
+	popover_behavior_word = |behavior| match behavior {
+		Transient => "transient"
+		Semitransient => "semitransient"
+		ApplicationDefined => "application-defined"
+	}
+
+	alert_suppression_word : AlertSuppression -> Str
+	alert_suppression_word = |suppression| match suppression {
+		NoSuppression => "false"
+		DefaultLabel => "true"
+		Label(text) => text
+	}
+
+	outline_selection_word : OutlineSelection -> Str
+	outline_selection_word = |selection| match selection {
+		Unselectable => "none"
+		SelectOne => "one"
+		SelectMany => "many"
+	}
+
 	edit_command_word : EditCommand -> Str
 	edit_command_word = |command| match command {
 		Undo => "undo"
@@ -2044,15 +2332,25 @@ expect Look.Chord.keymap_word([Look.command_key("l"), Look.control("a"), Look.pl
 expect Look.Chord.keymap_word([Look.plain_key("ArrowUp"), Look.command_key("0")]) == "pa-----7:ArrowUppa----P1:0"
 expect Look.Chord.menu_keymap_word(Look.command_key("n")) == "pa----P1:n"
 
-## Alert button role validation accepts 1-3 buttons with at most one Cancel.
+## Alert button role validation accepts 1-3 buttons with at most one Cancel and one Default.
 expect {
 	check = |roles| Look.validate_alert_buttons(roles.map(|role| { role, title: "Btn" })).map_ok(List.len)
 	check([Normal]) == Ok(1)
-		and check([Destructive, Normal, Cancel]) == Ok(3)
+		and check([Destructive, Default, Cancel]) == Ok(3)
 		and check([]) == Err(EmptyButtons)
 		and check([Normal, Normal, Normal, Normal]) == Err(TooManyButtons(4))
 		and check([Cancel, Destructive, Cancel]) == Err(MultipleCancelButtons)
+		and check([Default, Normal, Default]) == Err(MultipleDefaultButtons)
 }
+
+## Popover behavior variants map to their wire words.
+expect [Transient, Semitransient, ApplicationDefined].map(Look.popover_behavior_word) == ["transient", "semitransient", "application-defined"]
+
+## Alert suppression variants map to their wire words or custom label.
+expect [NoSuppression, DefaultLabel, Label("Don’t ask again")].map(Look.alert_suppression_word) == ["false", "true", "Don’t ask again"]
+
+## Outline selection variants map to their wire words.
+expect [Unselectable, SelectOne, SelectMany].map(Look.outline_selection_word) == ["none", "one", "many"]
 
 ## Announcement wire words.
 expect [Quiet, Polite, Assertive].map(Look.announcement_word) == ["quiet", "polite", "assertive"]
@@ -2216,6 +2514,51 @@ expect {
 		\\stroke blue 1 polygon 0
 		\\stroke green 1 lissajous audio.left audio.right 0 0 200 200 -1 1
 	actual == expected
+}
+
+## Stroke modifiers omit defaults, and fill-evenodd, clip and symbol encode cleanly.
+expect {
+	scene : List(Mark)
+	scene = [
+		Stroke(Polyline([{ x: 0, y: 0 }, { x: 10, y: 0 }]), { color: Blue, width: Value(1.5) }),
+		Stroke(Polyline([{ x: 0, y: 0 }, { x: 10, y: 0 }]), { color: Blue, width: Value(1.5), join: MiterJoin, cap: ButtCap, dash: Dashed({ lengths: [5, 3], phase: 0 }), scaling: Constant }),
+		Stroke(Rect({ x: 0, y: 0, width: 10, height: 10 }), { color: Red, width: Value(2), join: BevelJoin, cap: SquareCap }),
+		FillEvenOdd(Path([MoveTo({ x: 0, y: 0 }), LineTo({ x: 10, y: 0 }), LineTo({ x: 10, y: 10 }), Close]), Green),
+		Save,
+		Clip({ x: 1, y: 2, width: 30, height: 40 }),
+		Symbol({ at: { x: 5, y: 6 } }),
+		Symbol({ at: { x: 5, y: 6 }, size: 10, kind: Diamond, fill: NoFill, stroke: Stroke({ color: Blue, width: Value(1), dash: Dashed({ lengths: [2, 1], phase: 0.5 }) }), scaling: WithScene }),
+		Restore,
+	]
+	actual = Look.scene_text(scene)
+	expected =
+		\\stroke blue 1.5 line 2 0 0 10 0
+		\\stroke blue 1.5 join=miter cap=butt dash=0:5,3 scaling=constant line 2 0 0 10 0
+		\\stroke red 2 join=bevel cap=square rect 0 0 10 10
+		\\fill-evenodd green path 4 M 0 0 L 10 0 L 10 10 Z
+		\\save
+		\\clip 1 2 30 40
+		\\symbol circle 5 6 6 label none
+		\\symbol diamond 5 6 10 none scaling=with-scene stroke blue 1 dash=0.5:2,1
+		\\restore
+	actual == expected
+}
+
+## Dash and scene validation enforce bounds before the host sees a scene.
+expect {
+	Look.validate_dash(Solid) == Ok({})
+		and Look.validate_dash(Dashed({ lengths: [5, 3], phase: 0 })) == Ok({})
+		and Look.validate_dash(Dashed({ lengths: [], phase: 0 })) == Err(EmptyDash)
+		and Look.validate_dash(Dashed({ lengths: List.repeat(1.0, 17), phase: 0 })) == Err(TooManyDashLengths)
+		and Look.validate_dash(Dashed({ lengths: [1, -1], phase: 0 })) == Err(NegativeDashLength)
+		and Look.validate_dash(Dashed({ lengths: [0, 0], phase: 0 })) == Err(ZeroDashSum)
+		and Look.validate_dash(Dashed({ lengths: [1], phase: 0.0 / 0 })) == Err(NonFiniteDash)
+		and Look.validate_scene([Save, Rotate(Value(0.5)), Restore, Clip({ x: 0, y: 0, width: 10, height: 10 })]) == Ok({})
+		and Look.validate_scene([Rotate(Value(0.5)), Clip({ x: 0, y: 0, width: 10, height: 10 })]) == Err(ClipAfterNonAxisAlignedTransform)
+		and Look.validate_scene([Save, Matrix({ a: 1, b: 0.1, c: 0, d: 1, tx: 0, ty: 0 }), Clip({ x: 0, y: 0, width: 10, height: 10 }), Restore]) == Err(ClipAfterNonAxisAlignedTransform)
+		and Look.validate_scene([Save, Clip({ x: 0, y: 0, width: 10, height: 10 })]) == Err(UnclosedSaveWithClip)
+		and Look.validate_scene([Restore]) == Err(UnmatchedRestore)
+		and Look.validate_scene(List.repeat(Save, 65).concat(List.repeat(Restore, 65))) == Err(SaveDepthExceeded)
 }
 
 ## A surface's space, pacing and trail in their grammar.

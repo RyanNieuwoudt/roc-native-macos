@@ -444,7 +444,7 @@ FileInternal := [].{
 	}
 
 	## A kind of file, as `Files.FileFilter` describes it.
-	FileFilter := [Extension(FileExtension), Audio, Image, Video].{
+	FileFilter := [Extension(FileExtension), UTI(Str), Audio, Image, Video].{
 		from_quote : Str -> Try(FileFilter, [BadQuotedBytes(Str)])
 		from_quote = |text| FileExtension.from_quote(text).map_ok(|extension| Extension(extension))
 
@@ -453,13 +453,14 @@ FileInternal := [].{
 	}
 
 	## What the host is told a panel takes: a line for each filter, an ending
-	## with its dot.
+	## with its dot, or a uniform type identifier prefixed with `uti:`.
 	filter_words : List(FileFilter) -> Str
 	filter_words = |filters|
 		Str.join_with(
 			filters.map(
 				|filter| match filter {
 					Extension(extension) => ".${extension.to_str()}"
+					UTI(id) => "uti:${id}"
 					Audio => "audio"
 					Image => "image"
 					Video => "video"
@@ -468,7 +469,14 @@ FileInternal := [].{
 			"\n",
 		)
 
-	PickFilesProps := { selection : [SingleFile, MultipleFiles] ?? SingleFile, filters : List(FileFilter) ?? [], folders : [Refuse, Take] ?? Refuse }
+	PickFilesProps := {
+		selection : [SingleFile, MultipleFiles] ?? SingleFile,
+		filters : List(FileFilter) ?? [],
+		folders : [Refuse, Take] ?? Refuse,
+		prompt : Str ?? "",
+		message : Str ?? "",
+		directory : Str ?? "",
+	}
 	SaveFileProps := { suggested_name : Str }
 	SaveResult : [Saved(File), Canceled]
 	SaveError : [InvalidName, Unreadable, AccessDenied, DiskFull, TooManyHandles, Unavailable, NotGranted, Refused]
@@ -960,7 +968,7 @@ expect {
 }
 
 ## A quoted ending and the kinds go in one list, and each is a line for the host.
-expect FileInternal.filter_words(["csv", Audio, Image, Video]) == ".csv\naudio\nimage\nvideo" and FileInternal.filter_words([]) == ""
+expect FileInternal.filter_words(["csv", UTI("public.json"), Audio, Image, Video]) == ".csv\nuti:public.json\naudio\nimage\nvideo" and FileInternal.filter_words([]) == ""
 
 ## Which names a save sends to the host.
 expect {

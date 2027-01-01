@@ -5,7 +5,7 @@ import HostCore
 /// unregisters its token when released.
 @MainActor
 final class DisplayOptionsObserver {
-    private nonisolated(unsafe) let center: NotificationCenter
+    private let center: NotificationCenter
     private nonisolated(unsafe) var token: NSObjectProtocol?
     private let onChange: @MainActor () -> Void
 

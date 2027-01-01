@@ -76,7 +76,7 @@ struct QuitNotice: Equatable {
         let reason = switch unsaved.last?.reason {
         case nil where changes: "\(app) could not save them."
         case nil: "macOS could not print \(unprinted.count == 1 ? "it" : "them")."
-        case 0: "The app made no file."
+        case 0: "\(app) made no file."
         case 1: "The file that it comes from has changed or can’t be read."
         case 5: "The disk is full."
         case 7: "Too many files are open."
@@ -503,7 +503,8 @@ final class NativeQuitAlert: QuitAlert {
                 // local monitor maps Escape to it too.
                 button.keyEquivalent = "\r"
                 escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak button] event in
-                    guard event.keyCode == 53, let button, event.window === button.window else { return event }
+                    guard event.keyCode == 53, let button, let target = button.window,
+                          event.window === target || (event.window == nil && event.windowNumber == target.windowNumber) else { return event }
                     button.performClick(nil)
                     return nil
                 }
@@ -513,13 +514,20 @@ final class NativeQuitAlert: QuitAlert {
         // A modal loop started inside a turn or a posted callback would hold
         // back the callbacks that end it.
         MainActorHop.post { [self] in
-            defer { if let escape { NSEvent.removeMonitor(escape) } }
+            defer { removeEscapeMonitor() }
             guard !ended else { return answered(nil) }
             running = true
             NSApp.comeForward()
             let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
             running = false
             answered(!ended && notice.buttons.indices.contains(index) ? notice.buttons[index] : nil)
+        }
+    }
+
+    private func removeEscapeMonitor() {
+        if let escape {
+            NSEvent.removeMonitor(escape)
+            self.escape = nil
         }
     }
 
@@ -532,6 +540,7 @@ final class NativeQuitAlert: QuitAlert {
 
     func end() {
         ended = true
+        removeEscapeMonitor()
         guard running else { return }
         NSApp.stopModal()
         // The loop looks whether it was stopped after its next event.

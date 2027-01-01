@@ -13,10 +13,10 @@ struct FileChoice {
     let types: [UTTypeReference]
     let prompt: String?
     let message: String?
-    let directory: URL?
+    let directory: NSURL?
 
     init(several: Bool = false, filters: String = "", folders: Bool = false,
-         prompt: String? = nil, message: String? = nil, directory: URL? = nil) {
+         prompt: String? = nil, message: String? = nil, directory: NSURL? = nil) {
         self.several = several
         self.folders = folders
         self.filters = filters.split(separator: "\n").map(String.init)
@@ -46,18 +46,18 @@ struct FileChoice {
         return trimmed
     }
 
-    static func directoryURL(for path: String) -> URL? {
+    static func directoryURL(for path: String) -> NSURL? {
         guard let trimmed = nonEmpty(path), trimmed.hasPrefix("/") else { return nil }
-        return URL(fileURLWithPath: trimmed)
+        return NSURL(fileURLWithPath: trimmed)
     }
 
     /// macOS makes a type for an ending that it does not know, and only files
     /// with that ending have it.
     private static func type(of filter: String) -> UTTypeReference? {
         switch filter {
-        case "audio": UTTypeReference("public.audio")
-        case "image": UTTypeReference("public.image")
-        case "video": UTTypeReference("public.movie")
+        case "audio": return UTTypeReference("public.audio")
+        case "image": return UTTypeReference("public.image")
+        case "video": return UTTypeReference("public.movie")
         default:
             if filter.hasPrefix(".") {
                 return UTTypeReference(filenameExtension: String(filter.dropFirst()))
@@ -78,7 +78,7 @@ struct FileChoice {
     func apply(to panel: NSSavePanel) {
         if let prompt { panel.prompt = prompt }
         if let message { panel.message = message }
-        if let directory { panel.directoryURL = directory }
+        if let directory { panel.directoryURL = directory as URL }
     }
 
     private func takes(_ name: String) -> Bool {

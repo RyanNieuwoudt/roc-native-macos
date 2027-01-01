@@ -11,17 +11,18 @@ SystemFacts := {
 	motion : [Full, Reduced],
 	transparency : [Full, Reduced],
 	colors : [Normal, Inverted],
+	differentiate : [Standard, Differentiate],
 }.{
 	is_eq : _
 	to_hash : _
 
-	## The five queries to include in the program's `media` list.
+	## The six queries to include in the program's `media` list.
 	queries : List(Str)
 	queries = settings.map(|(name, _)| name)
 
 	## The defaults in a spec without any `initial-media` steps.
 	usual : SystemFacts
-	usual = { scheme: Light, contrast: Standard, motion: Full, transparency: Full, colors: Normal }
+	usual = { scheme: Light, contrast: Standard, motion: Full, transparency: Full, colors: Normal, differentiate: Standard }
 
 	## Read every setting in the launch sample. A missing declaration
 	## names the first query to add to the program.
@@ -48,12 +49,13 @@ SystemFacts := {
 		Motion([Full, Reduced]),
 		Transparency([Full, Reduced]),
 		Colors([Normal, Inverted]),
+		Differentiate([Standard, Differentiate]),
 	].{
 		is_eq : _
 		to_hash : _
 	}
 
-	## Subscribe to the five settings in one effect site. Each subscription
+	## Subscribe to the six settings in one effect site. Each subscription
 	## reports differences from boot, then later changes to its setting.
 	changes : () -> List(Effect.Ask(Change, [Refused]))
 	changes = ||
@@ -67,6 +69,7 @@ SystemFacts := {
 		Motion(motion) => { ..facts, motion }
 		Transparency(transparency) => { ..facts, transparency }
 		Colors(colors) => { ..facts, colors }
+		Differentiate(differentiate) => { ..facts, differentiate }
 	}
 }
 
@@ -78,12 +81,13 @@ settings = [
 	("(prefers-reduced-motion: reduce)", |m| Motion(if (m == Matches) Reduced else Full)),
 	("(prefers-reduced-transparency: reduce)", |m| Transparency(if (m == Matches) Reduced else Full)),
 	("(inverted-colors: inverted)", |m| Colors(if (m == Matches) Inverted else Normal)),
+	("(prefers-differentiate-without-color: differentiate)", |m| Differentiate(if (m == Matches) Differentiate else Standard)),
 ]
 
 match_of : Bool -> [Matches, DoesNotMatch]
 match_of = |flag| if (flag) Matches else DoesNotMatch
 
-## The normal defaults match none of the five opt-in queries.
+## The normal defaults match none of the six opt-in queries.
 expect SystemFacts.from_matches(|_| Ok(DoesNotMatch)) == Ok(SystemFacts.usual)
 
 ## A missing setting names that exact query even at the end of the list.
@@ -98,18 +102,18 @@ expect SystemFacts.at_boot({}) == Err(Undeclared("(prefers-color-scheme: dark)")
 ## Each setting has a unique query and a distinct field.
 expect {
 	queries = SystemFacts.queries
-	queries.len() == 5 and queries.fold(Set.empty(), |seen, name| seen.insert(name)).len() == 5
+	queries.len() == 6 and queries.fold(Set.empty(), |seen, name| seen.insert(name)).len() == 6
 }
 
 ## Boot and live updates produce structurally equal settings. Restoring a
 ## field leaves every other setting in place.
 expect {
 	dark = SystemFacts.usual.apply(Scheme(Dark))
-	all = dark.apply(Contrast(Increased)).apply(Motion(Reduced)).apply(Transparency(Reduced)).apply(Colors(Inverted))
+	all = dark.apply(Contrast(Increased)).apply(Motion(Reduced)).apply(Transparency(Reduced)).apply(Colors(Inverted)).apply(Differentiate(Differentiate))
 	boot = SystemFacts.at_boot({ media: SystemFacts.queries.map(|name| (name, True)) })
-	all == { scheme: Dark, contrast: Increased, motion: Reduced, transparency: Reduced, colors: Inverted }
+	all == { scheme: Dark, contrast: Increased, motion: Reduced, transparency: Reduced, colors: Inverted, differentiate: Differentiate }
 		and boot == Ok(all)
 		and SystemFacts.from_matches(|_| Ok(Matches)) == Ok(all)
-		and all.apply(Colors(Normal)).apply(Motion(Full)).apply(Contrast(Standard)).apply(Transparency(Full)) == dark
+		and all.apply(Colors(Normal)).apply(Motion(Full)).apply(Contrast(Standard)).apply(Transparency(Full)).apply(Differentiate(Standard)) == dark
 		and dark.apply(Scheme(Light)) == SystemFacts.usual
 }

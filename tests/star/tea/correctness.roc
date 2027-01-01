@@ -838,9 +838,9 @@ shortcut_parity_ok = |sample| {
 	name = ServiceWire.put_str([0, 8, 1, 0, 0, 0].concat(List.repeat(0, 13)), "ui-shortcut").append(0)
 	keymap = ServiceWire.put_str([21, 1, 0, 0, 0, 4], word)
 	signals_listener = ServiceWire.put_str([11, 1, 0, 0, 0, 0, 0, 0, 0], "keydown").concat([4, 0, 0, 0, 0])
-	# TeaRuntime allocates handler IDs starting at 1 rather than 0, and TeaUi.shortcut
-	# explicitly sets documentKeyPolicy (16) whereas standalone SignalsUi.shortcut emits 0.
-	tea_listener = ServiceWire.put_str([11, 1, 0, 0, 0, 1, 0, 0, 0], "keydown").concat([4, 16, 0, 0, 0])
+	# TeaRuntime allocates handler IDs starting at 1 rather than 0; both TeaUi.shortcut
+	# and SignalsUi.shortcut emit policy 0 (the host applies documentKeyPolicy on ui-shortcut).
+	tea_listener = ServiceWire.put_str([11, 1, 0, 0, 0, 1, 0, 0, 0], "keydown").concat([4, 0, 0, 0, 0])
 	signals_expected = name.concat(keymap).concat(signals_listener)
 	tea_expected = name.concat(keymap).concat(tea_listener)
 	signals_cmds == signals_expected and tea_cmds == tea_expected

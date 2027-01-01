@@ -281,7 +281,7 @@ too, give its bundle URL to `--platform`. To switch the app permanently,
 update the platform URL in `src/main.roc` and the tool's install URL in the
 release workflow.
 
-[specs="bench/tea/tests/specs/lazy.scm, bench/tea/tests/specs/island.scm"]
+[stage=star]
 [#tea-performance]
 == Keep TEA updates fast
 
@@ -316,6 +316,19 @@ copying them.
   them. Include the instance identifier in `memo`, or attach a sibling key with
   `Tea.keyed(instance_id, Tea.lazy(rev.to_str(), || ...))`.
 
+=== Avoid string memo keys with `Versioned(a)`
+
+`Versioned(a)` pairs a value with a stable `id : U64` and a monotonic
+`rev : U64`, so `Tea.memo(id, rev, || ...)` and
+`Tea.lazy_versioned(versioned, |value| ...)` compare a `PairKey(U64, U64)`
+instead of allocating a string key on every turn. `Tea.lazy_versioned` extracts
+`id`, `rev`, and `value` before building the thunk, so the closure retains only
+the inner value. When updating a `Versioned(a)` in place—especially under
+`--opt=dev`, where polymorphic closures in `update` or `update_try` can copy
+captured values—call `Versioned.take` to get `(value, tok)` where the opaque
+`Token` carries only `(id, rev)` and holds no reference to `value`, mutate
+`value` at `rc == 1`, and rewrap it with `Versioned.commit(tok, next)`.
+
 === Preserve `rc == 1` in-place updates
 
 Roc updates a `List`, `Dict`, or table in place when its reference count is `1`
@@ -331,15 +344,9 @@ reference forces a full copy of roughly **82 KB**.
    need before mutating `model`, and store inverse deltas for undo/redo.
 2. **Do not fall back to the mutated collection.** Writing
    `items.set(i, value) ?? items` keeps a live reference to `items` across
-   `List.set`, forcing a copy. Use `?? []` or an explicit `match`:
-+
-[source,roc]
-----
-updated = match items.set(i, value) {
-	Ok(next) => next
-	Err(OutOfBounds) => [] # or handle out-of-bounds without referencing `items`
-}
-----
+   `List.set`, forcing a copy. Use `?? []` or an explicit
+   `match items.set(i, value) { Ok(next) => next, Err(OutOfBounds) => [] }`
+   so `items` is never referenced after the mutating call.
 3. **Check allocations at `--opt=speed`.** Higher-order polymorphic wrappers
    can stay uninlined under `--opt=dev`, and `--opt=size` or `--specialize=no`
    use boxy lowering (see xref:tool.adoc#build-profiles[Build profiles]).

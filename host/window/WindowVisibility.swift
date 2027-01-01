@@ -161,7 +161,7 @@ extension Host {
         awaitingPresentation.removeAll { $0 === owner }
         ownership.present(owner, false)
         owner.closePopovers()
-        if let root = owner.root { owner.leaveHover(root) }
+        owner.pointerLeft()
         if wasOpen {
             owner.leaveScreen()
             owner.leftDock()

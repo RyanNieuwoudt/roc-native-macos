@@ -319,8 +319,10 @@ Errors of a folder:: A failure of a folder has one of these names:
 | `NotGranted`, `Refused` | The grant is missing, or the app has too many requests open. | `pick_folder`
 |===
 
-Asking for files:: `Files.pick_files({ selection, filters, folders })` opens a files panel from a command in
-the menu bar or a key. For a button in a window, use `Ui.file_button`, which needs no
+Asking for files:: `Files.pick_files({ selection, filters, folders, prompt, message, directory })` opens a files panel from a command in
+the menu bar or a key. `prompt`, `message` and `directory` are optional strings
+(default `""`) that set the confirm button label, panel prompt text and starting
+directory. For a button in a window, use `Ui.file_button`, which needs no
 request. With `folders: Take`, either picker also accepts folders; filters apply only to files.
 The request requires xref:services.adoc#grants[`Grants.files`], and answers one of these once:
 +
@@ -355,14 +357,16 @@ them, and an empty list takes every file. A filter is one of these:
 | `"csv"` | The files of the format that macOS gives this ending, in capitals too. So `"jpg"`
 also takes `photo.jpeg`, and `"txt"` other plain text, such as Markdown and source files.
 | `Audio`, `Image`, `Video` | Every format that macOS counts as one. `Audio.send` can't play all of them.
+| `UTI(Str)` | Files conforming to the given uniform type identifier (sent to the host prefixed with `uti:`).
 |===
 +
 An ending is 1 to 31 lowercase ASCII letters, digits, `-` and `_`, without its dot, and
 the compiler checks it. `Files.FileExtension.from_str` checks one at run time, for
 `Extension(extension)`. If no app on the Mac has registered the ending, the filter takes only
 the files that have it. Which format an ending means can depend on the apps on the Mac.
-A filter checks nothing in the file, so the app still has to say what is wrong with one. A drop
-zone has no filters, because its handler can say why it leaves a file out.
+A filter checks nothing in the file, so the app still has to say what is wrong with one.
+`Ui.drop_zone` also accepts `filters` to validate dragged items before accepting a drop
+(promised files without a declared UTI pass pre-drop).
 See xref:files.adoc#limit-a-panel[Limit a panel to the files an app reads].
 
 Saving a file:: Requires xref:services.adoc#grants[`Grants.files`].
@@ -568,7 +572,11 @@ See xref:desktop.adoc#copy-to-the-clipboard[Copy to the clipboard].
 == Notifications
 
 `Notifications` tells the person something outside the app's windows, now or at a set time. macOS
-shows it also when the app is in front, and at its time when the app isn't running. The app lists
+shows it also when the app is in front, and at its time when the app isn't running.
+In the host, `SystemNotifications` supports a `foreground` presentation bitmask
+in `userInfo` (`1` banner, `2` list, `4` sound; defaulting to banner and list,
+plus sound when set), though it is not yet wired to the Roc notification format,
+so posted notifications always use the default foreground presentation. The app lists
 <<grants,`Grants.notifications`>>, and the person allows it once.
 
 [cols="2,3,2",options="header"]
@@ -1886,9 +1894,11 @@ unknown query stops the app at launch and lists the supported queries.
 | Reduce transparency is on or off.
 | `(inverted-colors: inverted)` or `(inverted-colors: none)`
 | Invert colours is on or off.
+| `(prefers-differentiate-without-color: differentiate)` or `(prefers-differentiate-without-color: no-preference)`
+| Differentiate without colour is on or off.
 |===
 
-The four accessibility switches are under System Settings → Accessibility
+The five accessibility switches are under System Settings → Accessibility
 → Display. `App.boot_media(boot, query)` reads one match. Subscribe
 with `App.media_changes(query)` to receive changes, including a change
 between launch and subscription. Several changes in one turn can produce
@@ -1923,7 +1933,7 @@ standard error.
 [#system-facts]
 == Display settings
 
-`SystemFacts` groups the five xref:services.adoc#system-media[media queries]
+`SystemFacts` groups the six xref:services.adoc#system-media[media queries]
 for display settings. Declare `media: SystemFacts.queries` in the program.
 `SystemFacts.at_boot(boot)` returns `Ok(facts)` or `Err(Undeclared(query))`
 with the first missing query. `SystemFacts.from_matches(lookup)` decodes
@@ -1939,11 +1949,12 @@ the same record from a function that returns `Ok(Matches)`,
 | `motion` | `Full` or `Reduced` | Accessibility → Display → Reduce motion
 | `transparency` | `Full` or `Reduced` | Accessibility → Display → Reduce transparency
 | `colors` | `Normal` or `Inverted` | Accessibility → Display → Invert colours
+| `differentiate` | `Standard` or `Differentiate` | Accessibility → Display → Differentiate without colour
 |===
 
 `SystemFacts.usual` has the first value in each row. It matches a spec
-without `initial-media`. `SystemFacts.changes()` returns five subscriptions
+without `initial-media`. `SystemFacts.changes()` returns six subscriptions
 for one `Signals.watch` (or `Tea.sub`). Each answer is `Err(Refused)` or a
 `SystemFacts.Change` in `Ok`. Its tag is `Scheme`, `Contrast`, `Motion`,
-`Transparency` or `Colors` and it carries the new value.
+`Transparency`, `Colors` or `Differentiate` and it carries the new value.
 `SystemFacts.apply(facts, change)` replaces that field alone.

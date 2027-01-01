@@ -103,7 +103,7 @@ private final class CornerDrag {
         let level = window.level, front = NSApp.orderedWindows.prefix { $0 !== window }.last { $0.isVisible && $0.level == level }
         window.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
         // The window server has to know it at the press.
-        CATransaction.flush()
+        window.syncWindowServerFrame()
         defer {
             window.level = level
             if let front { window.order(.below, relativeTo: front.windowNumber) }
@@ -126,6 +126,33 @@ private final class CornerDrag {
             "Its panes were \(panes) points wide.",
             "The window allowed from \(Int(least.width)) by \(Int(least.height)) to \(Int(min(most.width, 99_999))) by \(Int(min(most.height, 99_999))) points, and its screen has \(words(screen)) for windows.",
         ].joined(separator: " "))
+    }
+}
+
+extension NSWindow {
+    /// Wait until the window server knows this window's current frame, so posted
+    /// mouse events round-trip back to the same window coordinates.
+    func syncWindowServerFrame() {
+        guard isVisible, windowNumber > 0 else { return }
+        CATransaction.flush()
+        let probe = NSPoint(x: 100, y: 100)
+        let defaultMode = RunLoop.Mode("kCFRunLoopDefaultMode")
+        let deadline = HostClock.now() + 1_000_000_000
+        var pause = timespec(tv_sec: 0, tv_nsec: 2_000_000)
+        while HostClock.now() < deadline {
+            guard let event = NSEvent.mouseEvent(
+                with: .mouseMoved, location: probe, modifierFlags: [], timestamp: 0,
+                windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+            ) else { return }
+            NSApp.postEvent(event, atStart: true)
+            if let got = NSApp.nextEvent(matching: .mouseMoved, until: nil, inMode: defaultMode, dequeue: true),
+               got.windowNumber == windowNumber,
+               abs(got.locationInWindow.x - probe.x) < 0.5,
+               abs(got.locationInWindow.y - probe.y) < 0.5 {
+                return
+            }
+            nanosleep(&pause, nil)
+        }
     }
 }
 

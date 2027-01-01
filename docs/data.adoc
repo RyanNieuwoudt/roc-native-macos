@@ -1,0 +1,362 @@
+= The data, chart and form modules
+:form: reference
+:audience: author
+
+App authors can look up the pure data, geometry, report and form modules
+exposed by the platform. Run heavy work over user datasets (`Radix.order`,
+`Evidence.evaluate`, `Reports.freeze`, `Geometry.build`, `Geometry.from_bytes`,
+and large `MarkIds.assign` batches) inside a `Worker.task` so the UI thread
+stays responsive.
+
+[#radix]
+== Radix
+
+`Radix` provides a stable least-significant-byte radix sort over unsigned
+64-bit keys and an order-preserving key encoding for IEEE 754 `F64` values.
+
+[cols="1,2,2",options="header"]
+|===
+| Entry | Signature | Behavior
+
+| `order`
+| `List(a), (a -> U64) -> List(a)`
+| Sorts `items` ascending by `key_fn(item)`. Preserves input order for equal keys, evaluates `key_fn` once per element, skips byte passes where every key shares the same bucket, and returns inputs of length `0` or `1` unchanged.
+
+| `float`
+| `F64 -> U64`
+| Encodes an `F64` into a `U64` whose unsigned order defines a total order over all floating-point values.
+|===
+
+`Radix.float` establishes these total-order rules:
+
+* `-Inf < negative < -0.0 == +0.0 < positive < +Inf < NaN`.
+* Both `-0.0` and `+0.0` map to `0x8000000000000000`.
+* All `NaN` bit patterns map deterministically to `U64.highest`.
+
+[#evidence]
+== Evidence
+
+`Evidence` validates raw measurements before they are summarized or frozen
+into a report snapshot.
+
+[cols="1,2,2",options="header"]
+|===
+| Entry | Signature / Type | Behavior
+
+| `Measure`
+| `{ key : Str, label : Str, value : F64, unit : Str, source : Str }`
+| One unvalidated measurement from a dataset or source.
+
+| `Observation`
+| `{ key : Str, label : Str, value : F64, unit : Str, source : Str }`
+| A validated measurement with a non-empty unique key, non-empty label, and finite value (`-0.0` normalized to `0.0`).
+
+| `Error`
+| `[EmptyEvidence, DuplicateKey(Str), InvalidMeasurement(Str)]`
+| Returned when validation fails.
+
+| `evaluate`
+| `List(Measure) -> Try(List(Observation), Error)`
+| Validates `measures` in input order.
+|===
+
+Error tags returned by `Evidence.evaluate`:
+
+* `EmptyEvidence` — no measurements were supplied.
+* `DuplicateKey(key)` — two measurements share the same `key`.
+* `InvalidMeasurement(message)` — a key or label is blank (after trimming), or a value is `NaN`, `+Inf`, or `-Inf`.
+
+[#reports]
+== Reports
+
+`Reports` provides exact decimal rounding over Roc's 128-bit `Dec` type and
+validated, immutable report snapshots ready for CSV export. This module
+imports no external packages.
+
+[cols="1,2,2",options="header"]
+|===
+| Entry | Signature / Type | Behavior
+
+| `RoundingMode`
+| `[HalfEven, HalfUp, Down, Up, Truncate]`
+| Tie-breaking and rounding direction for `round_dec`.
+
+| `round_dec`
+| `{ value : Dec, scale : U8, mode : RoundingMode } -> Try(Dec, [ScaleOutOfRange, Overflow])`
+| Rounds `value` to `scale` fractional decimal places (`0..=18`).
+
+| `Column`
+| `{ key : Str, heading : Str, unit : Str }`
+| Defines one value column in a snapshot. Non-empty `unit` appends ` (unit)` to the heading.
+
+| `Cell`
+| `[Text(Str), Amount(Dec)]`
+| Value cell in a row. `Text` cells are formula-guarded; `Amount` cells format exact `Dec` numbers without a prefix so negative numbers stay numeric.
+
+| `Row`
+| `{ key : Str, label : Str, cells : List(Cell) }`
+| One row of a report. `cells.len()` must match `columns.len()`.
+
+| `FreezeProps`
+| `{ title : Str, columns : List(Column), rows : List(Row), sources : List(Str) }`
+| Input record for `freeze`.
+
+| `Error`
+| `[EmptySnapshot, DuplicateKey(Str), MismatchedColumns]`
+| Returned by `freeze` on invalid input.
+
+| `Snapshot`
+| opaque type
+| Immutable validated snapshot supporting `iter` (exact size hint), `to_inspect`, and equality (`is_eq`).
+
+| `freeze`
+| `FreezeProps -> Try(Snapshot, Error)`
+| Validates columns and rows and returns a frozen `Snapshot`. Header starts with `["Key", "Label"]`.
+
+| `table`
+| `Snapshot -> { header : List(Str), rows : List(List(Str)) }`
+| Extracts header and formatted cell strings for CSV encoding.
+|===
+
+=== Rounding rules
+
+* `HalfEven` rounds ties to an even last digit (banker's rounding).
+* `HalfUp` rounds ties away from zero.
+* `Down` rounds toward negative infinity; `Up` rounds toward positive infinity; `Truncate` rounds toward zero.
+* `scale > 18` returns `Err(ScaleOutOfRange)`. `scale == 18` returns `Ok(value)` unchanged.
+* Carrying past `Dec.highest` or `Dec.lowest` returns `Err(Overflow)` without trapping.
+
+=== Formula-injection guard
+
+`Reports.freeze` prefixes `'` to headings, row keys, row labels, and `Text`
+cells whose first non-space or trimmed-start byte is `=`, `+`, `-`, `@`,
+`\t`, or `\r`. `Amount(Dec)` cells are formatted directly with `to_str()` so
+negative numbers remain numeric in spreadsheets.
+
+[#mark-ids]
+== MarkIds
+
+`MarkIds` assigns deterministic `U32` identifiers to marks of a drawing in
+expected `O(N)` time using hash-bucket lookup. Equal marks within the same
+bucket receive the same identifier, and adding or removing unrelated marks
+does not alter existing identifiers.
+
+[source,roc]
+----
+MarkIds.assign :
+	List(a),
+	{ bucket : a -> U32, is_same : (a, a -> Bool), identity : a -> Str }
+	-> List(U32)
+----
+
+* `bucket` partitions marks into independent `U32` namespaces (separated from `identity` bytes in the hash so splits cannot alias).
+* `identity` should return equal strings whenever `is_same` holds inside the same bucket.
+* Distinct marks that collide on `bucket`, `identity`, or their 32-bit FNV-1a hash are disambiguated with `is_same` via linear probing.
+
+[#geometry]
+== Geometry
+
+`Geometry` is an opaque type holding validated vector features, their
+axis-aligned bounding rectangle (`WorldRect`), and total vertex count for
+`Canvas` drawings and maps. Every constructor checks that features and shapes
+are non-empty, coordinates are finite (normalizing `-0.0` to `0.0`), and
+total vertices do not exceed `Geometry.max_vertices` (`1_000_000`).
+
+[cols="1,2,2",options="header"]
+|===
+| Entry | Signature / Type | Behavior
+
+| `Point`
+| `{ x : F64, y : F64 }`
+| 2D world coordinate.
+
+| `WorldRect`
+| `{ min_x : F64, min_y : F64, max_x : F64, max_y : F64 }`
+| Axis-aligned bounds enclosing every vertex.
+
+| `Shape`
+| `[Points(List(Point)), Polyline(List(Point)), Polygon(List(Point))]`
+| Vector geometry primitive.
+
+| `Feature`
+| `{ id : Str, shape : Shape }`
+| Named shape stored inside a `Geometry`.
+
+| `SvgFeature`
+| `{ id : Str, path : Str }`
+| SVG path input for `from_svg`.
+
+| `ViewportBoundsProps`
+| `{ bounds : WorldRect, width : F64, height : F64, padding : F64, min_zoom : F64, max_zoom : F64 }`
+| Viewport inputs in points.
+
+| `Viewport`
+| `{ center_x : F64, center_y : F64, zoom : F64, width : F64, height : F64 }`
+| Camera center and clamped zoom level in points.
+
+| `max_vertices`
+| `U64` (`1_000_000`)
+| Maximum total vertices allowed in a single `Geometry`.
+
+| `build`
+| `List(Feature) -> Try(Geometry, Error)`
+| Validates features and computes bounds and vertex count.
+
+| `from_svg`
+| `List(SvgFeature) -> Try(Geometry, Error)`
+| Parses SVG path strings in linear time. Supports `M`, `m`, `L`, `l`, `H`, `h`, `V`, `v`, `Z`, and `z` (implicit coordinate pairs after moveto act as lineto).
+
+| `to_bytes`
+| `Geometry -> List(U8)`
+| Encodes compact little-endian bytes with magic `"RGEO"` and format version `1`.
+
+| `from_bytes`
+| `List(U8) -> Try(Geometry, Error)`
+| Decodes bytes from `to_bytes`, rejecting truncated input, bad magic/version, trailing bytes, invalid UTF-8, non-finite coordinates, and vertex counts above `max_vertices`.
+
+| `bounds`, `features`, `vertex_count`
+| accessors on `Geometry`
+| Return the cached `WorldRect`, validated `List(Feature)`, and `U64` vertex count.
+
+| `viewport_for_bounds`
+| `ViewportBoundsProps -> Viewport`
+| Computes a centered viewport with zoom clamped to `[min_zoom, max_zoom]`. Degenerate zero-width, zero-height, or point bounds still yield a finite clamped zoom.
+
+| `iter`, `to_inspect`, `is_eq`
+| methods on `Geometry`
+| Lazy feature iterator with exact size hint, summary string, and equality.
+|===
+
+Error tags in `Geometry.Error`:
+
+* `EmptyFeatures` — the feature list or a feature's point list is empty.
+* `NonFiniteCoordinate` — a coordinate is `NaN`, `+Inf`, or `-Inf`.
+* `InvalidSvgPath(message)` — empty path, missing leading command, unsupported command, malformed number or exponent, or closepath/lineto without a preceding moveto.
+* `CorruptBytes` — input is too short, fails magic/version or length checks, has trailing bytes, or contains invalid UTF-8.
+* `TooManyVertices({ limit : U64 })` — total vertices exceed `max_vertices` (`1_000_000`).
+
+[#forms]
+== Forms
+
+`Forms` re-exports the pure form submodules (`FormsValidation`, `FormsMask`,
+`FormsDateRange`, `FormsChoice`, and `FormsHistory`) together with native
+`SignalsUi` form controls. Dates use `roc-time`'s `GregorianDate` directly.
+
+=== Validation (`FormsValidation`)
+
+`Forms.Check(a)` (`[Valid(a), Invalid(List(FieldError))]`) is an applicative
+validator. Combine field checks with Roc's record builder
+(`{ name: ..., email: ... }.Forms.Check`) or `Check.map2` so every
+`FieldError` is collected in field order.
+
+* **Identifiers and errors:**
+  `FieldRef := { field : Str, focus : Str ?? "", message : Str ?? "" }`
+  (empty `focus` defaults to `field`; empty `message` selects the check's
+  default).
+  `ValidationCode : [Required, MinLen, MaxLen, InvalidEmail, InvalidFormat, OutOfRange, MissingSelection, Custom(Str)]`.
+  `FieldError := { field : Str, focus : Str, code : ValidationCode, message : Str }`.
+* **Built-in `Check` builders:** `required`, `min_len`, `max_len`, `email`,
+  `format`, `date_on_or_after`, `date_on_or_before`, and `custom`, plus
+  combinators `map`, `map2`, `and_then`, `errors`, and `to_try`. Helpers
+  `required_selection` and `optional` cover choice controls and optional
+  fields.
+* **Visibility rules:**
+  `ValidationMode : [OnSubmit, OnBlur, OnChange]` controls when
+  `visible_feedback(meta, { mode, check, field })` reveals an error from
+  `FormMeta := { touched : Set(Str), blurred : Set(Str), submitted : [NotSubmitted, Submitted] }`
+  (initialized with `empty_meta`). Returns `Feedback`
+  (`[Clear, Info(Str), Warning(Str), Invalid(Str), Success(Str)]`).
+
+=== Input masks (`FormsMask`)
+
+`FormsMask` compiles and applies masks up to `max_pattern_len` (`128`) tokens
+over Unicode scalars, keeping literals intact and carets clamped to
+`[0, scalar_len]`.
+
+* **Pattern tokens:** `#` (ASCII digit), `A` (ASCII letter), `*` (ASCII
+  alphanumeric), `\` (escapes the next scalar as a literal), and any other
+  Unicode scalar as a literal.
+* **Functions and presets:** `compile_mask` (errors:
+  `[EmptyPattern, UnmatchedEscape, TooLong]`), `apply_mask`,
+  `reconcile_mask_edit`, `infer_mask_action`, `mask_edit_changed`,
+  `matches_mask`, `scalar_len`, and presets `mask_phone_us` (`(###) ###-####`),
+  `mask_date_iso` (`####-##-##`), `mask_postal_us` (`#####-####`), and
+  `mask_time_24h` (`##:##`).
+* **Control:** `Forms.masked_text_field(value, props)` wraps
+  `SignalsUi.caret_field` with local caret state so the caller only supplies
+  `Signal(ctx, Str)` and `on_change : HandlerOf(ctx, Str)`. Input-method
+  composition (marked text) is left untouched until commit.
+
+=== Date ranges (`FormsDateRange`)
+
+`FormsDateRange` defines inclusive Gregorian date ranges (`start <= end`) and
+named relative presets resolved against an explicit `today : GregorianDate`.
+
+* **Types:** `DateRange := { start : GregorianDate, end : GregorianDate }`,
+  `DateRangePreset` (`Today`, `Yesterday`, `Last7Days`, `Last30Days`,
+  `ThisMonth`, `LastMonth`, `MonthToDate`, `PreviousMonth`, `QuarterToDate`,
+  `YearToDate`, `CustomDays({ key, label, days })`, and
+  `CustomRange({ key, label, range })`), and `ParseError : [Empty, BadFormat, InvalidDate]`.
+* **Functions:** `default_presets`, `preset_key`, `preset_label`,
+  `from_bounds`, `set_start`, `set_end`, `resolve_preset`,
+  `resolve_preset_by_key`, `matching_preset_key`, `days`, `to_text`
+  (`YYYY-MM-DD..YYYY-MM-DD`), and `parse_date_range` (`start..end` or
+  `start to end`). Moving either endpoint past the other collapses both ends
+  to the chosen date.
+* **Controls:**
+  `Forms.date_range_field(props)` pairs two `SignalsUi.date_picker` controls
+  with an optional presets pull-down.
+  `Forms.date_time_field(props)` pairs a `SignalsUi.date_picker` and
+  `SignalsUi.time_picker` side by side, firing `on_date` and `on_time`
+  independently.
+
+=== Ranked options and tokens (`FormsChoice`)
+
+`FormsChoice` performs ASCII case-insensitive subsequence scoring and
+bounded token merging.
+
+* **Types:** `LookupOption(k) := { key : k, label : Str, keywords : List(Str) ?? [] }`,
+  `FilterQuery := { query : Str, limit : U64 ?? 50 }`,
+  `PasteTagsInput := { raw : Str, max : U64 }`,
+  `MergeTokensInput := { existing : List(Str), incoming : List(Str), max_tokens : U64 }`,
+  and opaque `Ranked(k)`.
+* **Functions:** `fuzzy_score` (returns `[NoMatch, Score(U64)]`),
+  `prepare_options` (folds labels and keywords once, suitable for worker
+  state), `filter_options` (retains only the top `limit` matches in a bounded
+  min-heap), `resolve_pasted_tags`, and `merge_tokens` (splits on commas,
+  semicolons, tabs, and newlines; trims; deduplicates ASCII
+  case-insensitively; stops at `max_tokens`).
+* **Control:** `Forms.token_field(props)` wraps `SignalsUi.token_field` and
+  runs edits through `merge_tokens` capped at `props.max_tokens` (default
+  `20`). `suggestions` are attached when `on_typing` is `Handled(handler)`.
+
+=== Bounded undo history (`FormsHistory`)
+
+`FormsHistory.UndoStack(s)` is a fixed-capacity ring buffer whose oldest slot
+is overwritten in place (`O(1)` worst-case when uniquely owned) when full,
+clearing the redo tail on push.
+
+* `UndoConfig := { max_depth : U64 ?? 100 }` (`max_depth` is clamped to at
+  least `1`).
+* `UndoLabel : [NothingToUndo, Label(Str)]` and
+  `RedoLabel : [NothingToRedo, Label(Str)]`.
+* Methods: `new`, `push`, `push_coalesced` (merges when `label` matches and
+  the redo tail is empty), `undo`, `redo`, `mark_saved`, `clear`, `current`,
+  `is_dirty`, `can_undo`, `can_redo`, `undo_label`, `redo_label`,
+  `undo_count`, `redo_count`, `max_depth`, `revision`, and `saved_revision`.
+
+=== Multi-step wizards (`FormsValidation` and `Forms.wizard`)
+
+Pure step helpers live in `FormsValidation` (re-exported by `Forms`):
+`WizardStep(a)`, `WizardDecision(a)` (`Advance`, `Finish`, or `Blocked`),
+`StepStatus` (`ValidStep` or `InvalidStep(List(FieldError))`),
+`wizard_next_step`, `wizard_clamp_step`, `wizard_prev_step`,
+`wizard_step_label`, `wizard_first_focus`, and `wizard_decision_from_step`.
+
+`Forms.wizard(props)` mounts only the active `WizardPage(ctx)` using
+`Signals.switch`, so inactive pages have no mounted views and their
+`can_advance` signals are not evaluated. It displays `"Step N of M"`, the
+page title, optional error text when Continue is blocked, and Go Back /
+Continue (or Finish on the last page). On a blocked Continue, it requests
+focus on the first error's focus target (falling back to `field`) and
+optionally invokes `on_blocked`.

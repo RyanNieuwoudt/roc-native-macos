@@ -66,7 +66,7 @@ Commands := [].{
 						Ui.menu_action({
 							title: "Sync Test",
 							on_run: ReplaceAsked(SyncTest),
-							key: Key(Ui.command_key("t").with_option().with_shift()),
+							key: Key(Ui.command_key("t").with_alt().with_shift()),
 						}),
 					],
 				),
