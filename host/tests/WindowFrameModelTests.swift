@@ -508,6 +508,22 @@ enum WindowFrameModelTests {
             try check(host.primaryWindow.window.title.utf8.elementsEqual(literal.utf8),
                       "The title should retain the exact UTF-8 sequence after the wire prefix.")
         },
+        Case("WindowFrameModelTests.representedURLUpdatesAndClears") {
+            let host = HostSplitTests.makeHost()
+            defer { host.retire() }
+            let window = host.primaryWindow.window
+            host.apply([0] + element("ui-window", 1, 0) + attr("represented-url", "/tmp/My Doc.txt", 1))
+            try check(window.representedURL == URL(fileURLWithPath: "/tmp/My Doc.txt"),
+                      "Absolute paths should become file URLs.")
+            host.apply([0] + attr("represented-url", "file:///tmp/other.txt", 1))
+            try check(window.representedURL == URL(string: "file:///tmp/other.txt"),
+                      "file:// URLs should be preserved.")
+            host.apply([0] + attr("represented-url", "", 1))
+            try check(window.representedURL == nil, "An empty represented-url should clear the proxy icon.")
+        },
+        Case("WindowFrameModelTests.rejectsInvalidRepresentedURL", fatalMessage: "ui-window: invalid represented-url \"not a url\"") {
+            HostSplitTests.makeHost().apply([0] + element("ui-window", 1, 0) + attr("represented-url", "not a url", 1))
+        },
         Case("WindowFrameModelTests.reloadFromPlainRootPreservesFrame") {
             let host = HostSplitTests.makeHost()
             let owner = host.primaryWindow
