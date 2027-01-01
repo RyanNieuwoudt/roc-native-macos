@@ -52,6 +52,7 @@ final class AlertPresentations {
         fileprivate(set) var phase: Phase = .waiting
         fileprivate var buttons: [WeakNode] = []
         fileprivate var answer: Int?
+        fileprivate var suppressed: Bool?
         /// What the sheet shows, until a person answers it.
         fileprivate(set) var reading: Reading
         fileprivate var critical = false
@@ -112,13 +113,14 @@ final class AlertPresentations {
         }
     }
 
-    func choose(_ node: Node, id: UInt64, index: Int?) -> Bool {
+    func choose(_ node: Node, id: UInt64, index: Int?, suppressed: Bool? = nil) -> Bool {
         guard let entry = entries[ObjectIdentifier(node)], entry.id == id,
               entry.phase == .submitted else { return false }
         entry.endSheet = nil
         entry.nativeAlert = nil
         if let index, entry.buttons.indices.contains(index) {
             entry.answer = index
+            entry.suppressed = suppressed
         }
         entry.phase = .answering
         return true
@@ -145,6 +147,11 @@ final class AlertPresentations {
         guard let entry = entries[ObjectIdentifier(node)], entry.id == id, entry.phase == .answering,
               let answer = entry.answer else { return (false, nil) }
         return (true, Self.current(entry, answer))
+    }
+
+    func suppressed(_ node: Node, id: UInt64) -> Bool? {
+        guard let entry = entries[ObjectIdentifier(node)], entry.id == id, entry.phase == .answering else { return nil }
+        return entry.suppressed
     }
 
     func choose(_ entry: Presentation, button: Node) -> Bool {
@@ -198,9 +205,13 @@ extension WindowHost {
             alerts.refreshMessage(entry)
             guard let alert = entry.nativeAlert else { continue }
             let message = entry.node.alertMessage, detail = entry.node.attrs["detail"] ?? ""
-            guard alert.messageText != message || alert.informativeText != detail else { continue }
-            alert.messageText = message
-            alert.informativeText = detail
+            let textChanged = alert.messageText != message || alert.informativeText != detail
+            if textChanged {
+                alert.messageText = message
+                alert.informativeText = detail
+            }
+            let suppressionChanged = Self.applySuppression(entry.node, to: alert, initial: false)
+            guard textChanged || suppressionChanged else { continue }
             alert.layout()
             applyAlertKeys(entry, buttons: alert.buttons)
         }
@@ -246,14 +257,17 @@ extension WindowHost {
             fatal("ui-alert: expected 1 to 3 button children, got \(buttons.count)")
         }
         var cancels = 0
+        var defaults = 0
         for button in buttons {
             switch button.attrs["role"] ?? "normal" {
             case "normal", "destructive": break
+            case "default": defaults += 1
             case "cancel": cancels += 1
             case let role: fatal("ui-alert-button: unknown role \(role)")
             }
         }
         guard cancels <= 1 else { fatal("ui-alert: expected at most one cancel button") }
+        guard defaults <= 1 else { fatal("ui-alert: expected at most one default button") }
         switch node.attrs["style"] ?? "informational" {
         case "informational", "warning", "critical": break
         case let style: fatal("ui-alert: unknown style \(style)")
@@ -272,13 +286,41 @@ extension WindowHost {
         for node in buttons {
             alert.addButton(withTitle: node.textContent).hasDestructiveAction = node.attrs["role"] == "destructive"
         }
+        _ = applySuppression(node, to: alert, initial: true)
         return alert
     }
 
+    /// Updates `NSAlert`'s suppression checkbox from the node's `suppression` attr.
+    /// Returns true if visibility or title changed and the alert needs layout.
+    @discardableResult
+    static func applySuppression(_ node: Node, to alert: NSAlert, initial: Bool) -> Bool {
+        let raw = node.attrs["suppression"] ?? ""
+        let show = !raw.isEmpty && raw != "false"
+        let wasShown = alert.showsSuppressionButton
+        var changed = false
+        if wasShown != show {
+            alert.showsSuppressionButton = show
+            changed = true
+        }
+        guard show, let button = alert.suppressionButton else { return changed }
+        if raw != "true", button.title != raw {
+            button.title = raw
+            changed = true
+        }
+        if initial || !wasShown {
+            button.state = node.attrs["suppressed"] == "true" ? .on : .off
+        }
+        return changed
+    }
+
     static func alertKeys(_ buttons: [Node]) -> [String] {
-        buttons.enumerated().map { index, node in
-            if node.attrs["role"] == "cancel" { return "\u{1b}" }
-            return index == 0 ? "\r" : ""
+        let hasDefault = buttons.contains { $0.attrs["role"] == "default" }
+        return buttons.enumerated().map { index, node in
+            let role = node.attrs["role"] ?? "normal"
+            if role == "cancel" { return "\u{1b}" }
+            if role == "default" { return "\r" }
+            if !hasDefault, index == 0, role != "destructive" { return "\r" }
+            return ""
         }
     }
 
@@ -291,11 +333,12 @@ extension WindowHost {
             guard let self else { return }
             presenter.end(alert.window, on: window)
         }
-        presenter.begin(alert, on: window) { [weak host, weak self, weak node = entry.node, id = entry.id] response in
+        presenter.begin(alert, on: window) { [weak host, weak self, weak alert, weak node = entry.node, id = entry.id] response in
             guard let host, let self, let node, !halted, !host.engine.dropped,
                   self.host === host else { return }
             let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-            guard self.alerts.choose(node, id: id, index: index) else { return }
+            let suppressed = alert.flatMap { $0.showsSuppressionButton ? ($0.suppressionButton?.state == .on) : nil }
+            guard self.alerts.choose(node, id: id, index: index, suppressed: suppressed) else { return }
             // AppKit can complete a sheet during an apply or layout. The
             // answer takes its place in the queue now and runs after that.
             host.commitDrafts()
@@ -333,8 +376,10 @@ extension WindowHost {
             let buttons = alert.buttons
             applyAlertKeys(entry, buttons: buttons)
             // NSButton has one key equivalent. For a default that is also
-            // Cancel, route Return here and leave Escape to AppKit.
-            if entry.keyEquivalents.first == "\u{1b}", event.charactersIgnoringModifiers == "\r",
+            // Cancel, route Return here and leave Escape to AppKit unless
+            // another button holds the explicit default role.
+            if entry.keyEquivalents.first == "\u{1b}", !entry.keyEquivalents.contains("\r"),
+               event.charactersIgnoringModifiers == "\r",
                event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
                let button = buttons.first {
                 button.performClick(nil)
@@ -348,6 +393,9 @@ extension WindowHost {
     func answerAlert(_ node: Node, id: UInt64, host: Host) {
         let (chosen, button) = alerts.answer(node, id: id)
         if let button {
+            if let suppressed = alerts.suppressed(node, id: id), node.listeners["suppress"] != nil {
+                host.dispatch("suppress", at: node, flag: suppressed)
+            }
             host.dispatch("click", at: button)
         } else if chosen {
             host.ignore("click", .questionChanged, in: self)

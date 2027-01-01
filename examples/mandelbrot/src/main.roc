@@ -89,6 +89,8 @@ main =
 			view: |model| Ui.window(
 				{
 					title: Title("Mandelbrot"),
+					frame: Remember("main"),
+					min_size: Constrained({ width: Points(640), height: Points(480) }),
 					# tag::picture-appearance[]
 					# A dark surround keeps the plot's contrast steady. Leave out
 					# scheme to follow the system. Only the picture goes under the title.

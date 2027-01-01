@@ -161,6 +161,75 @@ extension NSTableView {
         }
         return true
     }
+
+    @MainActor
+    func applyAllowsEmptySelection(_ word: String?, owner: String) {
+        switch word ?? "true" {
+        case "true": allowsEmptySelection = true
+        case "false": allowsEmptySelection = false
+        case let other: fatal("\(owner): allows-empty-selection must be true or false, got \(other)")
+        }
+    }
+
+    @MainActor
+    func updateAccessibleSort() {
+        let descriptor = sortDescriptors.first
+        let sorted = descriptor?.key.map(ListColumn.identifier(for:))
+        for column in tableColumns where column.sortDescriptorPrototype != nil {
+            let direction: NSAccessibilitySortDirection
+            if column.identifier == sorted, let descriptor {
+                direction = descriptor.ascending ? .ascending : .descending
+            } else {
+                direction = .unknown
+            }
+            if column.headerCell.accessibilitySortDirection() != direction {
+                column.headerCell.setAccessibilitySortDirection(direction)
+            }
+        }
+    }
+}
+
+extension Node {
+    /// Text of the `column`-th declared child in a multi-column row, without
+    /// realizing deferred views.
+    @MainActor
+    func columnText(at column: Int) -> String? {
+        let lazy = self.lazy
+        func value(_ target: Node, _ path: [Int], _ attr: String?) -> String? {
+            guard let lazy else { return attr.map { target.attrs[$0] ?? "" } ?? target.text }
+            for (index, hole) in lazy.template.holes.enumerated() where hole.kind != 3 && hole.attr == attr && hole.path == path {
+                return lazy.values[index]
+            }
+            return attr.map { target.attrs[$0] ?? "" } ?? target.text
+        }
+        func search(_ target: Node, _ path: [Int]) -> String? {
+            switch target.kind {
+            case .comment: return nil
+            case .text: return value(target, path, nil).flatMap { $0.isEmpty ? nil : $0 }
+            case .element("ui-editable-text"): return value(target, path, "value")
+            case .element:
+                for (index, child) in target.children.enumerated() {
+                    if let text = search(child, path + [index]) { return text }
+                }
+                return nil
+            }
+        }
+        var current = lazy?.template.root ?? self
+        var path: [Int] = []
+        while let wrapped = current.rowWrapperChild,
+              let nextIndex = current.children.firstIndex(where: { $0 === wrapped }) {
+            current = wrapped
+            path.append(nextIndex)
+        }
+        var layoutChild = 0
+        for (index, child) in current.children.enumerated() where child.layoutName != nil {
+            if layoutChild == column {
+                return search(child, path + [index])
+            }
+            layoutChild += 1
+        }
+        return nil
+    }
 }
 
 /// AppKit can recycle a row during a live scroll before its notification.
@@ -300,7 +369,7 @@ final class ListTable: NSTableView, RowTable {
                 return
             }
             if index < 0 || (index == selectedRow && command) {
-                list.deselectAll()
+                if allowsEmptySelection { list.deselectAll() }
                 return
             }
             // Selection is synchronous. It can move or delete the row
@@ -868,6 +937,7 @@ final class ListBox: Box, RowContainer, RowPresenter, NSTableViewDataSource, NST
         default: fatal("\(name): unknown column order")
         }
         listTable.showRows(owner, name)
+        table.applyAllowsEmptySelection(owner.attrs["allows-empty-selection"], owner: name)
         let remember = owner.attrs["remember"] ?? "forget"
         if remember != "forget" {
             let prefix = "remember:".utf8
@@ -950,7 +1020,7 @@ final class ListBox: Box, RowContainer, RowPresenter, NSTableViewDataSource, NST
         }
         // TODO(appkit-sort-direction)
         defer {
-            updateAccessibleSort()
+            table.updateAccessibleSort()
             host?.applyHeadFont(table, owner)
         }
         var descriptors: [NSSortDescriptor] = []
@@ -980,20 +1050,8 @@ final class ListBox: Box, RowContainer, RowPresenter, NSTableViewDataSource, NST
         table.sortDescriptors = descriptors
     }
 
-    private func updateAccessibleSort() {
-        let descriptor = table.sortDescriptors.first
-        let sorted = descriptor?.key.map(ListColumn.identifier(for:))
-        for column in table.tableColumns where column.sortDescriptorPrototype != nil {
-            let direction: NSAccessibilitySortDirection
-            if column.identifier == sorted, let descriptor {
-                direction = descriptor.ascending ? .ascending : .descending
-            } else {
-                direction = .unknown
-            }
-            if column.headerCell.accessibilitySortDirection() != direction {
-                column.headerCell.setAccessibilitySortDirection(direction)
-            }
-        }
+    func configureAllowsEmptySelection(_ word: String?) {
+        table.applyAllowsEmptySelection(word, owner: "ui-list")
     }
 
     // Spec playback makes the same AppKit descriptor change as a header press.
@@ -1489,9 +1547,14 @@ final class ListBox: Box, RowContainer, RowPresenter, NSTableViewDataSource, NST
         guard rowCount > 0 else { return -1 }
         let held = rowModel.start..<(rowModel.start + rowModel.rows.count)
         let first = held.contains(start) ? start : held.lowerBound
+        let sortedColumn = hasColumns
+            ? table.sortDescriptors.first?.key.flatMap { declaredIndex[ListColumn.identifier(for: $0)] }
+            : nil
         for offset in 0..<held.count {
             let index = held.lowerBound + (first - held.lowerBound + offset) % held.count
-            guard let row = rowModel.node(at: index), isSelectable(row), let text = row.firstText,
+            guard let row = rowModel.node(at: index), isSelectable(row) else { continue }
+            let text = sortedColumn.flatMap { row.columnText(at: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? row.firstText
+            guard let text,
                   (text as NSString).range(of: typed, options: [.anchored, .caseInsensitive, .diacriticInsensitive]).location == 0
             else { continue }
             typedRow = index
@@ -1981,7 +2044,7 @@ final class ListBox: Box, RowContainer, RowPresenter, NSTableViewDataSource, NST
         guard let row = next.first else {
             // The rows can go while the mouse is down. The user asked for
             // nothing then.
-            if !pressing { deselectAll() }
+            if !pressing && table.allowsEmptySelection { deselectAll() }
             return
         }
         guard canSelect(row) else { return }
@@ -2212,12 +2275,15 @@ final class ListBox: Box, RowContainer, RowPresenter, NSTableViewDataSource, NST
     fileprivate func press(_ event: NSEvent, at index: Int, moved: Bool) -> Bool {
         guard acceptsSelection else { return false }
         guard index >= 0 else {
-            send("nothing")
+            if table.allowsEmptySelection { send("nothing") }
             return true
         }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let gesture: RowSelectionGesture = modifiers.contains(.command) ? .command
             : modifiers.contains(.shift) && allowsMultipleSelection ? .shift : .plain
+        if gesture == .command, !allowsMultipleSelection, !table.allowsEmptySelection, selectedRows == IndexSet(integer: index) {
+            return true
+        }
         let opens = event.clickCount == 2 && modifiers.isEmpty
         guard gesture != .plain || opens || moved else { return false }
         let place = ListPlace(index, in: rowModel)
@@ -2288,7 +2354,10 @@ final class ListBox: Box, RowContainer, RowPresenter, NSTableViewDataSource, NST
     /// not loaded.
     private func sendChange(from shown: IndexSet, to next: IndexSet) {
         let removed = shown.subtracting(next)
-        guard let first = next.first else { return send("nothing") }
+        guard let first = next.first else {
+            if table.allowsEmptySelection { send("nothing") }
+            return
+        }
         let last = (next as NSIndexSet).lastIndex
         let places = { [rowModel] (rows: IndexSet) in rows.map { ListPlace($0, in: rowModel) } }
         guard allowsMultipleSelection else { return send("only", at: ListPlace(first, in: rowModel)) }
@@ -2382,7 +2451,7 @@ final class ListBox: Box, RowContainer, RowPresenter, NSTableViewDataSource, NST
     }
 
     func deselectAll() {
-        guard acceptsSelection else { return }
+        guard acceptsSelection, table.allowsEmptySelection else { return }
         if sendsGestures { return send("nothing") }
         inOrder { [self] in
             host?.finishEdit()

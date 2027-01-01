@@ -24,9 +24,9 @@
     (await-work)
     (expect-visible (text "tools/editor  ·  2 releases"))
     (expect-visible (text "New notes."))
-    (expect-tab-order (combo-box "Repository") (secure-field "GitHub token") (button "Load") (button "v2") (button "v1"))
-    (focus (button "v1"))
-    (press " " :heard false)
+    (expect-tab-order (combo-box "Repository") (secure-field "GitHub token") (button "Load") (list "Releases"))
+    (focus (list "Releases"))
+    (press "ArrowDown" :heard false)
     (expect-visible (text "Original notes."))
     (expect-accessibility (window _
                             (scroll-area
@@ -38,11 +38,13 @@
                               (button "Load")
                               (static-text :value "tools/editor  ·  2 releases")
                               (scroll-area
-                                (button "v2")
-                                (static-text :value "Undated")
-                                (button "v1" :focused #t)
-                                (static-text :value "Undated")
-                                (static-text :value "Selected"))
+                                (table "Releases" :rows 2
+                                  (unknown :enabled #f
+                                    (static-text :value "v2")
+                                    (static-text :value "Undated"))
+                                  (unknown :enabled #f
+                                    (static-text :value "v1")
+                                    (static-text :value "Undated"))))
                               (scroll-area
                                 (static-text :value "v1")
                                 (static-text :value "Stable")

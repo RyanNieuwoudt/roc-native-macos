@@ -48,6 +48,7 @@ final class SheetPresentations {
         let content: WindowHost
         fileprivate(set) var submitted = false
         fileprivate(set) var submissionOrder: UInt64 = 0
+        fileprivate var rawLabel: String?
         fileprivate var label: String?
         var end: (() -> Void)?
 
@@ -125,6 +126,7 @@ extension Host {
         content.sheetOwner = owner
         if owner.appearance.fill != nil { content.updateFill() }
         node.sheetWindow = content
+        if let resizable = node.attrs["resizable"] { SheetKind.applyResizable(node, resizable) }
         let entry = owner.sheets.mount(node, content: content)
         LayoutCounts.charging(content) { attach(content, root: node) }
         content.sheetID = entry.id
@@ -184,10 +186,14 @@ extension WindowHost {
         for entry in sheets.ordered {
             let children = entry.node.children.compactMap(host.shownView)
             guard children.count <= 1 else { fatal("Ui.sheet requires at most one view-bearing child") }
-            let label = entry.node.attrs["label"] ?? ""
-            if entry.label != label {
-                entry.label = label
-                entry.content.window.setAccessibilityLabel(label)
+            let raw = (entry.node.attrs["label"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if entry.rawLabel != raw || (raw.isEmpty && !entry.submitted) {
+                entry.rawLabel = raw
+                let label = raw.isEmpty ? Self.sheetAccessibilityLabel(for: entry.node) : raw
+                if entry.label != label {
+                    entry.label = label
+                    entry.content.window.setAccessibilityLabel(label)
+                }
             }
         }
         let unseen = isUnseen
@@ -229,5 +235,36 @@ extension WindowHost {
                 host.post { [weak host] in host?.sync() }
             }
         }
+    }
+
+    private static func sheetAccessibilityLabel(for node: Node) -> String {
+        if let heading = firstSheetHeading(in: node) { return heading }
+        return "Sheet"
+    }
+
+    private static func firstSheetHeading(in root: Node) -> String? {
+        var visited = 0
+        var fallback: String?
+        func visit(_ node: Node, depth: Int) -> String? {
+            guard depth <= 3, visited < 16 else { return nil }
+            visited += 1
+            for child in node.children {
+                if child.name == "ui-text" {
+                    let text = child.textContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty {
+                        let style = child.attrs["text-style"] ?? ""
+                        if style == "large-title" || style == "title1" || style == "title2"
+                            || style == "title3" || style == "headline" {
+                            return text
+                        }
+                        if fallback == nil { fallback = text }
+                    }
+                } else if let found = visit(child, depth: depth + 1) {
+                    return found
+                }
+            }
+            return nil
+        }
+        return visit(root, depth: 0) ?? fallback
     }
 }

@@ -13,6 +13,33 @@ package final class Announcer {
         var politeness: Politeness? { Politeness(rawValue: rawValue) }
     }
 
+    private struct SpokenSeqs {
+        static let limit = 256
+        private var recent: Set<UInt64> = []
+        private var ring: [UInt64] = []
+        private var head = 0
+        private var evictedMax: UInt64?
+
+        func contains(_ seq: UInt64) -> Bool {
+            if let evictedMax, seq <= evictedMax { return true }
+            return recent.contains(seq)
+        }
+
+        mutating func insert(_ seq: UInt64) {
+            guard !contains(seq) else { return }
+            if ring.count < Self.limit {
+                ring.append(seq)
+            } else {
+                let evicted = ring[head]
+                recent.remove(evicted)
+                evictedMax = max(evictedMax ?? evicted, evicted)
+                ring[head] = seq
+                head = (head + 1) % Self.limit
+            }
+            recent.insert(seq)
+        }
+    }
+
     private struct Element {
         let kind: Kind
         var mounting = true
@@ -21,7 +48,7 @@ package final class Announcer {
         var seq: UInt64 = 0
         var previousSeq: UInt64 = 0
         var level = Level.polite
-        var spokenSeqs: Set<UInt64> = []
+        var spokenSeqs = SpokenSeqs()
         var queued = false
     }
 
@@ -68,8 +95,14 @@ package final class Announcer {
             case .statusText: !state.mounting && state.text != state.previousText
             case .announce: (state.mounting || state.seq != state.previousSeq) && !state.spokenSeqs.contains(state.seq)
             }
-            if changed, messages.count < 32, let politeness = state.level.politeness,
+            if changed, let politeness = state.level.politeness,
                !state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if messages.count >= 32 {
+                    // Do not advance past an announcement the batch cap withheld.
+                    state.queued = false
+                    elements[element] = state
+                    continue
+                }
                 messages.append((element, state.text, politeness))
                 if state.kind == .announce { state.spokenSeqs.insert(state.seq) }
             }

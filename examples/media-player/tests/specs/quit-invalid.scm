@@ -12,5 +12,5 @@
     (expect-visible (text "version is 2; this app reads version 1"))
     (expect-text (text-area) "{\"version\": 2}")
     (quit)
-    (click (within (alert "Save changes to “Scope”?") (button "Don't Save")))
+    (click (within (alert "Save changes to “Scope”?") (button "Don’t Save")))
     (expect-exit)))

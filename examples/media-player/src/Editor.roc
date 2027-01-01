@@ -32,7 +32,7 @@ Editor := [].{
 				style: Warning,
 				buttons: [
 					{ title: "Save", role: Normal, on_press: CloseSaved },
-					{ title: "Don't Save", role: Destructive, on_press: CloseDiscarded },
+					{ title: "Don’t Save", role: Destructive, on_press: CloseDiscarded },
 					{ title: "Cancel", role: Cancel, on_press: CloseCancelled },
 				],
 			},
@@ -53,7 +53,7 @@ Editor := [].{
 					[
 						Ui.text("Preset", { style: Headline }),
 						Ui.text_field(editor.name, { label: "Preset name", placeholder: "Name", on_input: |v| NamedAs(v), bezel: Rounded, width: Fill }),
-						Ui.button("Save As", { on_press: Saved, role: Default }),
+						Ui.button("Save As…", { on_press: Saved }),
 						Ui.button(
 							"Delete…",
 							{
@@ -69,7 +69,7 @@ Editor := [].{
 							},
 							{
 								presentation: if (to_delete == Keeping) Dismissed else Presented,
-								detail: "You can't undo this.",
+								detail: "You can’t undo this.",
 								style: Warning,
 								buttons: [
 									{ title: "Cancel", role: Cancel, on_press: DeletePromptCancelled },
@@ -170,7 +170,7 @@ Editor := [].{
 	layer_colors = |layer_index, l|
 		Ui.hstack(
 			{ spacing: 6 },
-			[Ui.text("Colours", { color: SecondaryLabel })].concat(
+			[Ui.text("Colors", { color: SecondaryLabel })].concat(
 				l.colors.map_with_index(
 					|c, index| {
 						rgb = c.r.to_u32() * 0x10000 + c.g.to_u32() * 0x100 + c.b.to_u32()
@@ -186,7 +186,7 @@ Editor := [].{
 		Ui.color_well(
 			rgb,
 			{
-				label: "Layer ${(layer_index + 1).to_str()} colour ${(index + 1).to_str()}",
+				label: "Layer ${(layer_index + 1).to_str()} color ${(index + 1).to_str()}",
 				on_change: |next_rgb| LayerColorSet(layer_index, index, next_rgb),
 			},
 		)
@@ -203,12 +203,15 @@ Editor := [].{
 		Ui.vstack(
 			{ spacing: 4, align: Fill },
 			l.mappings.map_with_index(|m, i| Editor.mapping(layer_index, i, m)).append(
-				Ui.dropdown(
+				Ui.menu_button(
 					"Add Mapping",
 					{
-						label: "Add mapping",
-						choices: Ui.choices(["Add Mapping"].concat(Editor.mapping_choices)),
-						on_change: |choice| LayerMappingAdded(layer_index, choice),
+						items: Editor.mapping_choices.map(
+							|choice| Ui.menu_action({
+								title: choice,
+								on_run: LayerMappingAdded(layer_index, choice),
+							}),
+						),
 					},
 				),
 			),

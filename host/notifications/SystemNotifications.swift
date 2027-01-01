@@ -9,6 +9,22 @@ final class SystemNotifications: NotificationCentre {
     private let listener = NotificationListener()
     private var centre: UNUserNotificationCenter { .current() }
     private nonisolated static let when = "when", markKey = "mark"
+    nonisolated static let foregroundKey = "foreground"
+    nonisolated static let foregroundBanner: UInt8 = 1 << 0
+    nonisolated static let foregroundList: UInt8 = 1 << 1
+    nonisolated static let foregroundSound: UInt8 = 1 << 2
+
+    nonisolated static func foregroundOptions(from userInfo: [AnyHashable: Any], hasSound: Bool) -> UNNotificationPresentationOptions {
+        guard let raw = (userInfo[foregroundKey] as? NSNumber)?.intValue, raw >= 0, raw <= 7 else {
+            return hasSound ? [.banner, .list, .sound] : [.banner, .list]
+        }
+        let mask = UInt8(raw)
+        var options: UNNotificationPresentationOptions = []
+        if mask & foregroundBanner != 0 { options.insert(.banner) }
+        if mask & foregroundList != 0 { options.insert(.list) }
+        if mask & foregroundSound != 0, hasSound { options.insert(.sound) }
+        return options
+    }
 
     let isAvailable = Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app")
     var now: Double { NotificationMoment.wallClock() }
@@ -119,7 +135,8 @@ final class NotificationListener: NSObject, UNUserNotificationCenterDelegate, Se
     /// Without this macOS shows nothing while the app is in front.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler present: @escaping (UNNotificationPresentationOptions) -> Void) {
-        present([.banner, .list, .sound])
+        let content = notification.request.content
+        present(SystemNotifications.foregroundOptions(from: content.userInfo, hasSound: content.sound != nil))
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,

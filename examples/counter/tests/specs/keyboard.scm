@@ -20,6 +20,6 @@
     (press "ArrowUp" :heard true)
     (press "ArrowUp" :heard true)
     (expect-text (status-text "Count") "3")
-    (press "cmd+0" :heard true)
+    (press "shift+cmd+r" :heard true)
     (expect-text (status-text "Count") "0")
     (expect-disabled (button "Decrease") true)))

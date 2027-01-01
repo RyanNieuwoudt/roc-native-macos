@@ -48,7 +48,7 @@ Words := [].{
 	following = |shown, size, facts| {
 		current = Words.now(shown)
 		if current.is_empty() {
-			Ui.hstack({}, [Ui.spacer(), Words.toggle_button("Read all")])
+			Ui.hstack({}, [Ui.spacer(), Words.toggle_button("Read All")])
 		} else {
 			text_color = if (Words.solid(facts)) Label else Visual.light
 			next_color = if (Words.solid(facts)) Label else Visual.dim
@@ -59,7 +59,7 @@ Words := [].{
 					[
 						Ui.text(Str.join_with(current, "\n"), { size: Fixed(Prefs.points(size)), weight: Semibold, color: text_color, overflow: Wrap, align: Center, width: Fill }),
 						Ui.text(Str.join_with(Words.coming(shown), "\n"), { size: Fixed(Prefs.points(size) * 2 // 3), color: next_color, overflow: WrapUpTo(2), align: Center, width: Fill }),
-						Ui.hstack({}, [Ui.spacer(), Words.toggle_button("Read all")]),
+						Ui.hstack({}, [Ui.spacer(), Words.toggle_button("Read All")]),
 					],
 				),
 			)

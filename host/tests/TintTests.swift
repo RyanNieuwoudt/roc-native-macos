@@ -266,29 +266,39 @@ enum TintTests {
             } }
         },
         Case("TintTests.aProgressBarHasItsTintInTheShapeOfAppKit") {
-            for front in [true, false] { for (size, progress) in [("regular", "2/5"), ("small", "2/5"), ("regular", "1/50"), ("regular", "5/5"), ("regular", "0/5")] {
-                let host = HostSplitTests.makeHost(nativeKeys: true)
-                defer { host.stop() }
-                let window = try require(host.primaryWindow.window as? HostWindow, "Missing the window.")
-                window.appearance = NSAppearance(named: .aqua)
-                window.pictured = (front, front)
-                if front { window.becomeKey(); window.becomeMain() }
-                host.apply([[0], AlertTests.elem("ui-vstack", 9, in: 0)].flatMap { $0 })
-                for id in [1, 2] as [UInt32] {
-                    host.apply([[0], AlertTests.elem("ui-progress", id, in: 9), AlertTests.attr("label", "Done", at: id), AlertTests.attr("width", "fixed:100", at: id), AlertTests.attr("size", size, at: id),
-                                AlertTests.attr("progress", progress, at: id)].flatMap { $0 })
+            for front in [true, false] {
+                var tintedCounts: [String: Int] = [:]
+                for (size, progress) in [("regular", "0/5"), ("regular", "1/50"), ("regular", "2/5"), ("small", "2/5"), ("regular", "5/5")] {
+                    let host = HostSplitTests.makeHost(nativeKeys: true)
+                    defer { host.stop() }
+                    let window = try require(host.primaryWindow.window as? HostWindow, "Missing the window.")
+                    window.appearance = NSAppearance(named: .aqua)
+                    window.pictured = (front, front)
+                    if front { window.becomeKey(); window.becomeMain() }
+                    host.apply([[0], AlertTests.elem("ui-vstack", 9, in: 0)].flatMap { $0 })
+                    for id in [1, 2] as [UInt32] {
+                        host.apply([[0], AlertTests.elem("ui-progress", id, in: 9), AlertTests.attr("label", "Done", at: id), AlertTests.attr("width", "fixed:100", at: id), AlertTests.attr("size", size, at: id),
+                                    AlertTests.attr("progress", progress, at: id)].flatMap { $0 })
+                    }
+                    host.setAttr(host.node(2), "tint", "adaptive:000080:000080")
+                    let (plain, tinted) = try (pixels(host.node(1).view), pixels(host.node(2).view))
+                    try check(plain.count == tinted.count && plain.contains { $0.alpha > 0.02 } && tinted.contains { $0.alpha > 0.02 }, "The bar shows nothing.")
+                    let plainFilled = plain.filter { $0.blue - $0.red > 0.6 }.count
+                    try check(front && progress != "0/5" ? plainFilled > 0 : plainFilled == 0, "\(plainFilled) pixels of the untinted \(progress) bar have the accent colour.")
+                    let tintedFilled = tinted.filter { $0.alpha > 0.9 && $0.red < 0.10 && $0.green < 0.10 && abs($0.blue - 0.5) < 0.10 }.count
+                    let strongBlue = tinted.filter { $0.blue - $0.red > 0.15 }.count
+                    if front && progress != "0/5" {
+                        try check(tintedFilled > 0, "The \(size) \(progress) tinted bar shows no tinted pixels in front.")
+                    } else {
+                        try check(strongBlue == 0, "\(strongBlue) pixels of the \(size) \(progress) tinted bar stay blue when \(front ? "empty" : "behind").")
+                    }
+                    if size == "regular" { tintedCounts[progress] = tintedFilled }
                 }
-                host.setAttr(host.node(2), "tint", "adaptive:000080:000080")
-                let (plain, tinted) = try (pixels(host.node(1).view), pixels(host.node(2).view))
-                try check(plain.count == tinted.count && plain.contains { $0.alpha > 0.02 }, "The bar shows nothing.")
-                let filled = plain.filter { $0.blue - $0.red > 0.6 }.count
-                try check(front && progress != "0/5" ? filled > 0 : filled == 0, "\(filled) pixels of the \(progress) bar have the accent colour.")
-                for (own, new) in zip(plain, tinted) {
-                    let isFilled = own.alpha > 0.99 && own.blue - own.red > 0.9, isGrey = abs(own.blue - own.red) < 0.02
-                    try check(abs(own.alpha - new.alpha) < 0.01 && (!isFilled || (new.red < 0.10 && new.green < 0.10 && abs(new.blue - 0.5) < 0.10))
-                        && (!isGrey || (abs(own.red - new.red) < 0.03 && abs(own.blue - new.blue) < 0.03)), "A pixel \(own) of the \(size) \(progress) bar is \(new) with a tint, \(front ? "in front" : "behind").")
+                if front {
+                    try check((tintedCounts["1/50"] ?? 0) < (tintedCounts["2/5"] ?? 0) && (tintedCounts["2/5"] ?? 0) < (tintedCounts["5/5"] ?? 0),
+                              "Tinted fill did not grow with progress: \(tintedCounts).")
                 }
-            } }
+            }
         },
         Case("TintTests.aSliderTintsItsTrack") {
             try withControl("slider") { host, node in

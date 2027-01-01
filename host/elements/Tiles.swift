@@ -226,6 +226,7 @@ final class TilesBox: Box, RowPresenter, RowContainer, NSCollectionViewDataSourc
     private var releasing: [ObjectIdentifier: Node] = [:]
     private var releaseQueued = false
     private var hosts: [ObjectIdentifier: TileItem] = [:]
+    private var displayObserver: DisplayOptionsObserver?
     private(set) var perLine = 1
     let allowsMultipleSelection = false
 
@@ -337,6 +338,13 @@ final class TilesBox: Box, RowPresenter, RowContainer, NSCollectionViewDataSourc
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
             center.removeObserver(self, name: name, object: nil)
             if let window { center.addObserver(self, selector: #selector(windowKeyChanged), name: name, object: window) }
+        }
+        if window != nil {
+            if displayObserver == nil {
+                displayObserver = DisplayOptionsObserver { [weak self] in self?.showFocus() }
+            }
+        } else {
+            displayObserver = nil
         }
     }
 

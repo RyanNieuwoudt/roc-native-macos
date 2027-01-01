@@ -799,9 +799,25 @@ package final class DrawingSurface: NSView {
     }
 
     package override func setAccessibilityHelp(_ accessibilityHelp: String?) {
-        // A tooltip wrapper also supplies help. Keep the graphic's own
-        // description in the tree and leave the visual tooltip in place.
-        super.setAccessibilityHelp(descriptionDetails ?? accessibilityHelp)
+        // A tooltip wrapper also supplies help. Combine the graphic's own
+        // description with the tooltip help instead of erasing either one.
+        let details = descriptionDetails?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let help = accessibilityHelp?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let combined: String?
+        switch (details?.isEmpty == false ? details : nil, help?.isEmpty == false ? help : nil) {
+        case let (d?, h?) where d == h:
+            combined = d
+        case let (d?, h?):
+            let separator = d.hasSuffix(".") || d.hasSuffix("!") || d.hasSuffix("?") ? " " : ". "
+            combined = "\(d)\(separator)\(h)"
+        case let (d?, nil):
+            combined = d
+        case let (nil, h?):
+            combined = h
+        case (nil, nil):
+            combined = nil
+        }
+        super.setAccessibilityHelp(combined)
     }
 
     package func postAccessibilityLayoutChanged() {

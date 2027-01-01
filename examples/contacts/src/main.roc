@@ -66,6 +66,8 @@ directory_window = |region|
 			focus_name: Named("directory"),
 			on_activate: Handle(Signals.handle(|_| [State.cells.cards.update(|cards| cards.step(Leave))])),
 			startup: { size: Size({ width: 1080, height: 620 }) },
+			frame: Remember("main"),
+			min_size: Signals.const(Constrained({ width: Points(720), height: Points(440) })),
 			status_bar: StatusBar(status_bar(region)),
 			edited: open_questions().map2(State.has_changes(), |questions, typed| !questions.is_empty() and !typed),
 			close: Handle(

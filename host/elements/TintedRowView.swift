@@ -42,6 +42,7 @@ final class TintedRowView: NSTableRowView {
     }
 
     private let tint: NSColor?, shape: SelectionShape, hasGround: Bool
+    private var displayObserver: DisplayOptionsObserver?
 
     /// Lays the row out again once it is in sight.
     weak var pool: RowViewPool?
@@ -54,6 +55,27 @@ final class TintedRowView: NSTableRowView {
     }
 
     required init?(coder: NSCoder) { fatal("TintedRowView is not archived") }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            if displayObserver == nil {
+                displayObserver = DisplayOptionsObserver { [weak self] in self?.displayOptionsChanged() }
+            }
+        } else {
+            displayObserver = nil
+        }
+    }
+
+    private func displayOptionsChanged() {
+        needsDisplay = true
+        if let table = superview as? any RowTable {
+            table.colorLines()
+            table.needsDisplay = true
+        } else {
+            superview?.needsDisplay = true
+        }
+    }
 
     /// The line under a row begins at its text, and stops short of a selected neighbour. AppKit
     /// places it with the row, and does not do so again for a row view that draws its own selection.
@@ -105,7 +127,8 @@ final class TintedRowView: NSTableRowView {
         guard let context = NSGraphicsContext.current else { return super.drawSelection(in: dirtyRect) }
         let own = ownColor
         guard shape == .automatic else {
-            (own ?? (isEmphasized ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor)).setFill()
+            let fill = own.map(vibrantSelectionColor) ?? (isEmphasized ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor)
+            fill.setFill()
             return ownShape.fill()
         }
         guard let own else { return super.drawSelection(in: dirtyRect) }
@@ -115,7 +138,7 @@ final class TintedRowView: NSTableRowView {
             context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
             super.drawSelection(in: dirtyRect)
             context.compositingOperation = .sourceIn
-            context.cgContext.setFillColor(own.cgColor)
+            context.cgContext.setFillColor(vibrantSelectionColor(own).cgColor)
             context.cgContext.fill(bounds)
             context.cgContext.endTransparencyLayer()
             return
@@ -167,6 +190,25 @@ final class TintedRowView: NSTableRowView {
         context.cgContext.setFillColor(own.cgColor)
         context.cgContext.fill(bounds)
         context.cgContext.endTransparencyLayer()
+    }
+
+    /// Preserves gentle translucency on macOS 26 when vibrancy is expected, while
+    /// keeping Increase Contrast, Reduce Transparency, and WCAG 4.5:1 contrast solid.
+    private func vibrantSelectionColor(_ solid: NSColor) -> NSColor {
+        guard #available(macOS 26, *),
+              isEmphasized,
+              !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+              solid.alphaComponent >= 1 else { return solid }
+        if effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
+            return solid.withAlphaComponent(0.88)
+        }
+        guard let rgb = solid.usingColorSpace(.sRGB) else { return solid }
+        func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        let lum = 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+        let maxLum: CGFloat = 1.05 / 4.5 - 0.05
+        let minAlpha = (1 - maxLum) / max(0.001, 1 - lum)
+        return solid.withAlphaComponent(max(0.88, min(1, minAlpha)))
     }
 
     /// The colour of the selection, or nil for AppKit's.

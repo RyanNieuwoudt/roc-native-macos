@@ -8,7 +8,7 @@
     (click (button "New"))
     (fill (text-area) "{\"version\": 1, \"id\": \"user.untitled\", \"name\": \"Untitled\", \"background\": \"#0B0705\", \"layers\": [{\"type\": \"circular-waveform\", \"colors\": [\"#FF8C1A\", \"#FFD27A\"], \"size\": 200, \"thickness\": 25, \"opacity\": 100, \"mappings\": [{\"feature\": \"bass\", \"property\": \"size\", \"from\": 200, \"to\": 380}, {\"feature\": \"treble\", \"property\": \"brightness\", \"from\": 40, \"to\": 100}]}], \"feedback\": {\"enabled\": true, \"zoom\": 1030, \"rotation\": 0, \"half_life_ms\": 300}}")
     (fill (text-field "Preset name") "Ember Tunnel")
-    (click (button "Save As"))
+    (click (button "Save As…"))
     (expect-visible (text "Saved Ember Tunnel."))
     (click (button "Export…"))
     (await-work)
@@ -27,7 +27,7 @@
     (expect-checked (checkbox "Lyrics") true)
     (expect-dump (window :width 760 :height 840 :title _
                    (vstack :views 1
-                     (vstack :views 7
+                     (vstack :views 6
                        (hstack :views 7
                          (asset-image icon.png :pixels 1024x1024 :width 30 :height 30)
                          (text "Music" :text-style title2 :weight bold)
@@ -35,7 +35,7 @@
                          (spacer)
                          (hstack :views 2
                            (text "" :color red :text-style caption1)
-                           (file-button "Add lyrics…"))
+                           (file-button "Add Lyrics…"))
                          (hstack :views 2
                            (tooltip "Make lyrics smaller"
                              (button "Smaller Lyrics"))
@@ -57,7 +57,7 @@
                              (vstack :views 1
                                (hstack :views 2
                                  (spacer)
-                                 (button "Read all")))))
+                                 (button "Read All")))))
                          (vstack :views 4
                            (hstack :views 2
                              (text "Presets" :text-style headline)
@@ -91,5 +91,4 @@
                            (level "Signal level in decibels" :value -60 :min -60 :max 0 :style continuous)))
                        (segmented :items ("Hide Panels" "Queue" "EQ" "Editor") :selected "Hide Panels")
                        (status-text "Press Play for the default song. Choose File > Open… or drop songs here, with their .lrc or .txt lyrics." :color secondary-label :text-style callout)
-                       (shortcut)
                        (shortcut)))))))

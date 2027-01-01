@@ -59,6 +59,7 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
     private weak var owner: WindowHost?
     private var declarations: [Node] = []
     private(set) var node: Node?
+    private var hasDeclaredID = false
     private var dirty = false
     private var rendered: [Node] = []
     private var entries: [NSToolbarItem.Identifier: Entry] = [:]
@@ -122,12 +123,19 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             }
             return id
         }
-        let replaced = node !== next || window.toolbar == nil
+        let declaredID = next.attrs["id"].flatMap { $0.isEmpty ? nil : $0 }
+        let customizable = next.attrs["customizable"] == "true"
+        let existingToolbar = window.toolbar
+        let wasVisible = existingToolbar?.isVisible ?? true
+        let identifierChanged = existingToolbar != nil && (declaredID != nil ? existingToolbar?.identifier.rawValue != declaredID : (node != nil && hasDeclaredID))
+        let replaced = node !== next || existingToolbar == nil || identifierChanged
         let previousSize = owner.usableContentSize
         if replaced { detachNative() }
         let toolbar: NSToolbar
         if let existing = window.toolbar, !replaced {
             toolbar = existing
+        } else if let declaredID {
+            toolbar = NSToolbar(identifier: NSToolbar.Identifier(declaredID))
         } else {
             // AppKit synchronizes live toolbars that share an identifier.
             Self.nextToolbarID += 1
@@ -136,10 +144,9 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         let geometryChanged = replaced || window.toolbarStyle != style || toolbar.displayMode != display
         if window.toolbarStyle != style { window.toolbarStyle = style }
         if toolbar.displayMode != display { toolbar.displayMode = display }
-        if replaced {
-            toolbar.allowsUserCustomization = false
-            toolbar.autosavesConfiguration = false
-        }
+        let autosaves = customizable && declaredID != nil
+        if toolbar.allowsUserCustomization != customizable { toolbar.allowsUserCustomization = customizable }
+        if toolbar.autosavesConfiguration != autosaves { toolbar.autosavesConfiguration = autosaves }
 
         // Replacing a node with the same key still replaces its native action.
         // Keep the unchanged ends in place, including repeated gaps. The search
@@ -172,6 +179,7 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             }
         }
         node = next
+        hasDeclaredID = declaredID != nil
         entries = projected
         rendered = children
         identifiers = nextIdentifiers
@@ -179,7 +187,7 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             // AppKit inserts the delegate's defaults when the toolbar is attached.
             toolbar.delegate = self
             window.toolbar = toolbar
-            toolbar.isVisible = true
+            toolbar.isVisible = wasVisible
         } else {
             // An item can cross the search field, and AppKit takes an identifier
             // once, so all that leave go before any comes.
@@ -201,6 +209,7 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         guard node != nil, let owner else { return }
         let previousSize = owner.usableContentSize
         node = nil
+        hasDeclaredID = false
         rendered.removeAll()
         identifiers.removeAll()
         entries.removeAll()
@@ -410,7 +419,7 @@ final class ToolbarDelegate: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         if icon == "none" {
             item.image = nil
         } else if icon.hasPrefix("symbol:") {
-            item.image = NSImage(systemSymbolName: String(icon.dropFirst(7)), accessibilityDescription: nil)
+            item.image = symbolImage(String(icon.dropFirst(7)))
         } else {
             fatal("\(node.name ?? "ui-toolbar-item"): unknown icon \(icon)")
         }

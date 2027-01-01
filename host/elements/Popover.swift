@@ -17,6 +17,15 @@ extension Node {
         return String(word.dropFirst("solid:".count))
     }
 
+    var popoverBehavior: NSPopover.Behavior {
+        switch attrs["behavior"] ?? "transient" {
+        case "transient": return .transient
+        case "semitransient": return .semitransient
+        case "application-defined": return .applicationDefined
+        case let word: fatal("ui-popover: unknown behavior \(word)")
+        }
+    }
+
     func popoverEdge(for anchor: NSView) -> NSRectEdge {
         let leftToRight = anchor.userInterfaceLayoutDirection == .leftToRight
         switch attrs["edge"] ?? "below" {
@@ -34,7 +43,8 @@ extension Node {
 @MainActor
 protocol PopoverPresenting: AnyObject {
     var window: NSWindow? { get }
-    func show(anchor: NSView, edge: NSRectEdge, holder: NSView, animates: Bool)
+    func show(anchor: NSView, edge: NSRectEdge, holder: NSView, animates: Bool, behavior: NSPopover.Behavior)
+    func setBehavior(_ behavior: NSPopover.Behavior)
     func resize(_ size: NSSize)
     func close()
 }
@@ -46,7 +56,7 @@ final class NativePopover: NSObject, PopoverPresenting, NSPopoverDelegate {
 
     var window: NSWindow? { popover.contentViewController?.view.window }
 
-    func show(anchor: NSView, edge: NSRectEdge, holder: NSView, animates: Bool) {
+    func show(anchor: NSView, edge: NSRectEdge, holder: NSView, animates: Bool, behavior: NSPopover.Behavior) {
         let controller = NSViewController()
         controller.view = holder
         // The content view then reaches under the edges and the arrow, and its safe area ends at them.
@@ -55,11 +65,15 @@ final class NativePopover: NSObject, PopoverPresenting, NSPopoverDelegate {
         if popover.hasFullSizeContent != reachesEdges { popover = NSPopover() }
         popover.hasFullSizeContent = reachesEdges
         popover.contentViewController = controller
-        popover.behavior = .transient
+        popover.behavior = behavior
         popover.animates = animates
         popover.delegate = self
         popover.contentSize = holder.frame.size
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge)
+    }
+
+    func setBehavior(_ behavior: NSPopover.Behavior) {
+        if popover.behavior != behavior { popover.behavior = behavior }
     }
 
     func resize(_ size: NSSize) {
@@ -148,6 +162,7 @@ final class PopoverHost {
         }
         let targetWindow = anchor?.window
         let canShow = !driven && targetWindow?.isVisible == true && anchor?.bounds.isEmpty == false
+        let behavior = node.popoverBehavior
         let fill = node.popoverFill
         // AppKit decides how far the content reaches when it shows the popover.
         let refilled = self.content.map { ($0.fill == nil) != (fill == nil) } ?? false
@@ -184,6 +199,7 @@ final class PopoverHost {
             page.place()
             if showing { presenter.resize(size) }
         }
+        if showing { presenter.setBehavior(behavior) }
         guard canShow, let anchor, !showing else { return }
         showing = true
         shownAnchor = anchor
@@ -191,7 +207,8 @@ final class PopoverHost {
         holder.windowHost = owner
         holder.trackPointer(true)
         presenter.show(anchor: anchor, edge: node.popoverEdge(for: anchor), holder: holder,
-                       animates: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                       animates: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                       behavior: behavior)
     }
 
     func retire(host: Host? = nil) {

@@ -21,7 +21,7 @@
     (press "ArrowLeft" :heard true)
     (render 100)
     (expect-audio-status :state "Paused" :position 100 :track 1)
-    (press "cmd+t" :heard true)
+    (press "opt+shift+cmd+t" :heard true)
     (await-work)
     (render 100)
     (expect-visible (text "Using Sync Test"))
@@ -56,7 +56,7 @@
     (press " " :heard false)
     (expect-focused (segmented))
     (expect-tab-order
-      (file-button "Add lyrics…") (checkbox "Lyrics")
+      (file-button "Add Lyrics…") (checkbox "Lyrics")
       (list "Presets") (button "New") (button "Duplicate") (button "Edit")
       (slider 1) (button "Previous") (button "Pause") (button "Stop")
       (button "Next") (slider 2) (segmented) (file-button "Add Songs…") (button "Clear Queue")
@@ -66,7 +66,7 @@
     (press "ArrowRight" :heard false)
     (press " " :heard false)
     (expect-tab-order
-      (file-button "Add lyrics…") (checkbox "Lyrics")
+      (file-button "Add Lyrics…") (checkbox "Lyrics")
       (list "Presets") (button "New") (button "Duplicate") (button "Edit")
       (slider 1) (button "Previous") (button "Pause") (button "Stop")
       (button "Next") (slider 2) (segmented) (checkbox "Bypass")

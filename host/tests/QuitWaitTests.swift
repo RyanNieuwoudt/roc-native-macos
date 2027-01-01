@@ -106,16 +106,16 @@ enum QuitWaitTests {
             let write = quit.files.begin(.saved("a.csv"), job)
             _ = quit.begin()
             try quit.pass(2)
-            try check(quit.shown?.title == "“a.csv” is still being saved." && quit.shown?.buttons == [.quitAnyway, .cancel],
+            try check(quit.shown?.title == "“a.csv” is still being saved." && quit.shown?.buttons == [.cancel, .quitAnyway],
                       "A long save was not shown. \(String(describing: quit.shown))")
             // It is slow and still moves.
             for _ in 0..<40 {
                 _ = job.next()
                 try quit.pass(1)
             }
-            try check(quit.shown?.detail.contains("half a minute") == false && quit.alerts.count == 1, "A save that moves was given up.")
+            try check(quit.shown?.detail.contains("30 seconds") == false && quit.alerts.count == 1, "A save that moves was given up.")
             try quit.pass(30)
-            try check(quit.shown?.detail.contains("half a minute") == true && quit.ends.isEmpty,
+            try check(quit.shown?.detail.contains("30 seconds") == true && quit.ends.isEmpty,
                       "A disk that does not respond was not mentioned, or ended the app.")
             quit.files.end(write)
             try quit.settle()
@@ -252,20 +252,24 @@ enum QuitWaitTests {
         },
         // The alert is built and never shown.
         Case("QuitWaitTests.returnAndEscapeKeepTheAppOpen") {
-            let native = NativeQuitAlert(.failed([.init(name: "a.csv", reason: 5)], canStay: true)) { _ in }
-            defer { native.end() }
-            let pressed = Pressed()
-            for button in native.alert.buttons {
-                button.target = pressed
-                button.action = #selector(Pressed.press)
+            let waiting = try require(QuitNotice.waiting(for: [.saved("a.csv")], responding: true, canStay: true), "Missing waiting notice.")
+            for (notice, safe) in [(QuitNotice.failed([.init(name: "a.csv", reason: 5)], canStay: true), "Don’t Quit"),
+                                   (waiting, "Cancel")] {
+                let native = NativeQuitAlert(notice) { _ in }
+                defer { native.end() }
+                let pressed = Pressed()
+                for button in native.alert.buttons {
+                    button.target = pressed
+                    button.action = #selector(Pressed.press)
+                }
+                for (key, code) in [("\r", 36), ("\u{1b}", 53)] as [(String, UInt16)] {
+                    let event = try require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                             windowNumber: native.alert.window.windowNumber, context: nil, characters: key,
+                                                             charactersIgnoringModifiers: key, isARepeat: false, keyCode: code), "Could not make a key press.")
+                    if !native.alert.window.performKeyEquivalent(with: event) { NSApp.sendEvent(event) }
+                }
+                try check(pressed.titles == [safe, safe], "Return and Escape pressed \(pressed.titles).")
             }
-            for (key, code) in [("\r", 36), ("\u{1b}", 53)] as [(String, UInt16)] {
-                let event = try require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                                         windowNumber: native.alert.window.windowNumber, context: nil, characters: key,
-                                                         charactersIgnoringModifiers: key, isARepeat: false, keyCode: code), "Could not make a key press.")
-                if !native.alert.window.performKeyEquivalent(with: event) { NSApp.sendEvent(event) }
-            }
-            try check(pressed.titles == ["Don’t Quit", "Don’t Quit"], "Return and Escape pressed \(pressed.titles).")
         },
         Case("QuitWaitTests.theLastAlertSpeaksOnlyForWhatItNames") {
             let quit = Quit()

@@ -91,8 +91,8 @@ Feedback := [].{
 						detail: "You can’t undo this.",
 						style: Warning,
 						buttons: [
-							{ title: "Delete", role: Destructive, on_press: FeedbackChanged({ ..sample, asks: Nothing, pages: [], said: "Deleted all pages" }) },
 							{ title: "Cancel", role: Cancel, on_press: asks(Nothing) },
+							{ title: "Delete", role: Destructive, on_press: FeedbackChanged({ ..sample, asks: Nothing, pages: [], said: "Deleted all pages" }) },
 						],
 					},
 				),

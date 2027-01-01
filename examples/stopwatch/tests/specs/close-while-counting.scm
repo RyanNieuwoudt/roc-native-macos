@@ -20,6 +20,6 @@
     (expect-text (status-item "Stopwatch") "0:45")
     (advance-time 45000)
     (tick-interval 47)
-    (expect-text (status-item "Stopwatch") "Time's up")
+    (expect-text (status-item "Stopwatch") "Time’s up")
     (menu-button (status-item "Stopwatch") "Quit Stopwatch")
     (expect-exit)))

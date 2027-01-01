@@ -17,6 +17,7 @@ import AppKit
 import HostCore
 import RocABI
 import Synchronization
+import UniformTypeIdentifiers
 
 // MARK: - Files and handles
 
@@ -816,22 +817,99 @@ final class DropZoneView: Surface {
         progress?.place(in: bounds)
     }
 
+    /// Cached pre-drop validation for the active drag sequence and node attributes.
+    private var lastDrag: (sequence: Int, acceptsFolders: Bool, filters: String, allowed: Bool)?
+    private static let promisedContentType = NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-content-type")
+    private static let folderTypes: [UTTypeReference] = ["public.folder", "public.directory"].compactMap { UTTypeReference($0) }
+
     /// A short slip of a press in here, on a row that can be dragged out, is not a drop.
     private func contains(sourceOf info: NSDraggingInfo) -> Bool { (info.draggingSource as? NSView)?.isDescendant(of: self) == true }
 
-    override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation {
-        guard !contains(sourceOf: info) else { return [] }
-        let board = info.draggingPasteboard, hasPromises = board.hasPromises
-        targeted = board.hasFiles || hasPromises
-        if targeted, hasPromises { DropFolders.current.prepare() }
-        return targeted ? .copy : []
+    private func accepts(_ info: NSDraggingInfo) -> Bool {
+        guard !contains(sourceOf: info) else { return false }
+        let board = info.draggingPasteboard
+        let hasPromises = board.hasPromises
+        guard board.hasFiles || hasPromises else { return false }
+        let attrs = host?.byView[ObjectIdentifier(self)]?.attrs
+        let acceptsFolders = attrs?["folders"] == "take"
+        let filters = attrs?["filters"] ?? ""
+        let sequence = info.draggingSequenceNumber
+        if let lastDrag, lastDrag.sequence == sequence, lastDrag.acceptsFolders == acceptsFolders, lastDrag.filters == filters {
+            return lastDrag.allowed
+        }
+        let allowed = Self.canAccept(board, acceptsFolders: acceptsFolders, filters: filters)
+        lastDrag = (sequence, acceptsFolders, filters, allowed)
+        return allowed
     }
 
-    override func draggingExited(_ info: NSDraggingInfo?) { targeted = false }
+    private static func canAccept(_ board: NSPasteboard, acceptsFolders: Bool, filters: String) -> Bool {
+        let types = filters.isEmpty ? [] : FileChoice(filters: filters).types
+        guard !acceptsFolders || !types.isEmpty else { return true }
+        guard let items = board.pasteboardItems, !items.isEmpty else { return true }
+        for item in items {
+            if item.types.contains(.fileURL) {
+                guard let url = item.fileURL else { continue }
+                if isDirectory(url) {
+                    if acceptsFolders { return true }
+                    continue
+                }
+                if types.isEmpty { return true }
+                let ext = url.pathExtension ?? ""
+                if let type = UTTypeReference(filenameExtension: ext),
+                   types.contains(where: { type.conforms(to: $0 as UTType) }) {
+                    return true
+                }
+                continue
+            }
+            if item.types.contains(where: IncomingPromise.types.contains) {
+                if let uti = item.string(forType: promisedContentType) ?? item.propertyList(forType: promisedContentType) as? String,
+                   let type = UTTypeReference(uti) {
+                    if folderTypes.contains(where: { type.conforms(to: $0 as UTType) }) {
+                        if acceptsFolders { return true }
+                        continue
+                    }
+                    if types.isEmpty || types.contains(where: { type.conforms(to: $0 as UTType) }) {
+                        return true
+                    }
+                    continue
+                }
+                // A promise without a declared UTI cannot be checked before drop.
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isDirectory(_ url: NSURL) -> Bool {
+        if url.hasDirectoryPath { return true }
+        guard let path = url.path else { return false }
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation {
+        let allowed = accepts(info)
+        if targeted != allowed { targeted = allowed }
+        if allowed, info.draggingPasteboard.hasPromises { DropFolders.current.prepare() }
+        return allowed ? .copy : []
+    }
+
+    override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation {
+        let allowed = accepts(info)
+        if targeted != allowed { targeted = allowed }
+        return allowed ? .copy : []
+    }
+
+    override func draggingExited(_ info: NSDraggingInfo?) {
+        targeted = false
+        lastDrag = nil
+    }
 
     override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+        let allowed = accepts(info)
         targeted = false
-        guard !contains(sourceOf: info) else { return false }
+        lastDrag = nil
+        guard allowed else { return false }
         let board = info.draggingPasteboard
         // To read an address is to get access to the file, so a zone that has gone reads none.
         guard let host, let n = host.byView[ObjectIdentifier(self)], board.hasPromises || board.hasFileAddress else { return false }

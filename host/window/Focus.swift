@@ -170,9 +170,10 @@ extension WindowHost: FocusWindow {
                 linked.append(contentsOf: controls)
             }
         }
+        let tail = repeated.flatMap { rowControls.contains(ObjectIdentifier($0)) ? linked.first : $0 }
         for index in linked.indices {
             let view = linked[index]
-            let next = index + 1 < linked.count ? linked[index + 1] : repeated
+            let next = index + 1 < linked.count ? linked[index + 1] : tail
             if view.nextKeyView !== next { view.nextKeyView = next }
         }
     }
@@ -313,6 +314,8 @@ extension WindowHost: FocusWindow {
         if loopDirty {
             if let content = window.contentView { _ = updateScrollStops(content) }
             loopDirty = false
+            // AppKit must not overwrite the spliced table-row links on later layout passes.
+            if window.autorecalculatesKeyViewLoop { window.autorecalculatesKeyViewLoop = false }
             window.recalculateKeyViewLoop()
             linkListRows()
         }
@@ -322,7 +325,15 @@ extension WindowHost: FocusWindow {
     }
 
     func beginFocusSheet(opener: NSView? = nil) {
-        if focusSheetCount == 0 { keyFocus.beginSheet(in: self, opener: opener) }
+        if focusSheetCount == 0 {
+            if !hovered.isEmpty {
+                host?.post { [weak self] in
+                    guard let self, self.hasAttachedSheet else { return }
+                    self.pointerLeft()
+                }
+            }
+            keyFocus.beginSheet(in: self, opener: opener)
+        }
         focusSheetCount += 1
     }
 

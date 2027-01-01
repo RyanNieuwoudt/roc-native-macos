@@ -545,6 +545,60 @@ enum OutlineRowsModelTests {
                 try check(last.lazy != nil && !run.box.isExpanded(last), "A held disclosure patch failed to update the native item lazily.")
             }
         },
+        Case("OutlineRowsModelTests.paritySelectionReorderSortAndTypeSelect") {
+            try AlertTests.withHost(deferredWindow: false, nativeKeys: true) { host in
+                let schema = "many\nname\t110\t40\t180\tleading\tresizable\tsortable\tName\n"
+                    + "kind\t110\t40\t180\ttrailing\tlocked\tsortable\tKind"
+                var batch: [UInt8] = [0] + AlertTests.elem("ui-outline", 10, in: 0)
+                batch += AlertTests.attr("columns", schema, at: 10)
+                batch += AlertTests.attr("column-order", "reorderable", at: 10)
+                batch += AlertTests.attr("selection", "many", at: 10)
+                batch += AlertTests.attr("allows-empty-selection", "false", at: 10)
+                batch += AlertTests.attr("sort", "ascending:kind", at: 10)
+                batch += Run.listen("deselect", at: 10, handler: 10)
+                batch += Run.listen("sort", at: 10, handler: 11)
+                for (index, (name, kind)) in [("Alpha", "Folder"), ("Beta", "Image")].enumerated() {
+                    let id = UInt32(index) * 10 + 100
+                    batch += AlertTests.elem("ui-outline-row", id, in: 10)
+                    batch += AlertTests.attr("depth", "0", at: id)
+                    batch += AlertTests.attr("disclosure", "leaf", at: id)
+                    batch += Run.listen("select", at: id, handler: 2)
+                    batch += AlertTests.elem("ui-text", id + 1, in: id)
+                    batch += AlertTests.text(name, id + 2, in: id + 1)
+                    batch += AlertTests.elem("ui-text", id + 3, in: id)
+                    batch += AlertTests.text(kind, id + 4, in: id + 3)
+                }
+                host.apply(batch)
+                let box = try require(host.node(10).view as? OutlineBox, "Missing native outline.")
+                let table = box.table
+                let first = host.node(100)
+                let second = host.node(110)
+                let selectAllItem = NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+                try check(box.allowsMultipleSelection && table.allowsMultipleSelection &&
+                          table.allowsColumnReordering && !table.allowsEmptySelection &&
+                          table.validateUserInterfaceItem(selectAllItem),
+                          "The outline did not apply selection, column-order, or allows-empty-selection.")
+                try check(box.displayedSort?.key == "kind" && box.displayedSort?.direction == "ascending",
+                          "The outline did not apply its sort descriptor.")
+                table.selectAll(nil)
+                try check(table.selectedRowIndexes == IndexSet(integersIn: 0..<2),
+                          "Select All did not select every selectable outline row.")
+                let matched = box.outlineView(table, nextTypeSelectMatchFromItem: first, toItem: first, for: "im") as? Node
+                try check(matched === second, "Type-to-select did not match the sorted column text.")
+                box.deselectAll()
+                try check(AlertTests.events.isEmpty, "allows-empty-selection false allowed a deselect event.")
+                host.apply([0] + AlertTests.attr("sort", "none", at: 10))
+                let fallback = box.outlineView(table, nextTypeSelectMatchFromItem: first, toItem: first, for: "be") as? Node
+                try check(fallback === second, "Type-to-select did not fall back to firstText without a sort column.")
+                host.apply([0] + AlertTests.attr("selection", "one", at: 10))
+                try check(!box.allowsMultipleSelection && !table.validateUserInterfaceItem(selectAllItem),
+                          "Switching back to single selection left Select All enabled.")
+                box.pressColumn(at: 0)
+                try check(AlertTests.events.last?.handler == 11 &&
+                          String(decoding: AlertTests.events.last?.payload ?? [], as: UTF8.self) == "ascending name",
+                          "Pressing a sortable outline column did not dispatch sort.")
+            }
+        },
     ]
 
     private static func staticRowTemplate(container: String, row: String, attrs: [(String, String)]) -> [UInt8] {

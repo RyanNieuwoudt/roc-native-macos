@@ -108,7 +108,7 @@ Shelf := [].{
 
 open! : {} => Try(Sqlite.Db, Str)
 open! = |{}| {
-	db = Sqlite.open_app_db!({ name: "todos" }) ? |_| "The tasks can't be opened."
+	db = Sqlite.open_app_db!({ name: "todos" }) ? |_| "The tasks can’t be opened."
 	for statement in Todos.schema {
 		_ = db.execute!({ sql: statement }) ? words
 	}
@@ -116,10 +116,10 @@ open! = |{}| {
 }
 
 unreadable : [NotATask] -> Str
-unreadable = |_| "A reminder can't be read."
+unreadable = |_| "A reminder can’t be read."
 
 words : Sqlite.QueryError -> Str
 words = |problem| match problem {
 	Sql({ code, .. }) if code % 256 == 13 => "The disk is full."
-	_ => "The tasks can't be read or written."
+	_ => "The tasks can’t be read or written."
 }

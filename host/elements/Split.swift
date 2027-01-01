@@ -49,7 +49,6 @@ final class SplitBox: NSSplitView {
         answers.split = self
         delegate = answers
         focusRingType = .exterior
-        setAccessibilityLabel("Split view")
         setAccessibilityEnabled(true)
     }
 
@@ -267,7 +266,6 @@ final class SplitBox: NSSplitView {
     private func updateDividerAccessibility(focused: Bool? = nil) {
         // Keep AppKit's own AXSplitter and its pane relationships and value.
         guard let divider = accessibilitySplitters()?.first as? NSAccessibilityProtocol else { return }
-        divider.setAccessibilityLabel("Divider")
         divider.setAccessibilityEnabled(true)
         divider.setAccessibilityExpanded(actual == .expanded)
         if let focused { divider.setAccessibilityFocused(focused) }
@@ -291,9 +289,12 @@ final class SplitBox: NSSplitView {
     }
 
     private func step(for key: String) -> CGFloat? {
+        let rtl = isVertical && userInterfaceLayoutDirection == .rightToLeft
         switch (isVertical, key) {
-        case (true, "ArrowLeft"), (false, "ArrowUp"): return -10
-        case (true, "ArrowRight"), (false, "ArrowDown"): return 10
+        case (true, "ArrowLeft"): return rtl ? 10 : -10
+        case (true, "ArrowRight"): return rtl ? -10 : 10
+        case (false, "ArrowUp"): return -10
+        case (false, "ArrowDown"): return 10
         default: return nil
         }
     }
@@ -305,7 +306,9 @@ final class SplitBox: NSSplitView {
             return
         }
         if key == "Home" || key == "End" {
-            requestCollapse(key == "Home" ? .first : .second)
+            let rtl = isVertical && userInterfaceLayoutDirection == .rightToLeft
+            let collapseFirst = (key == "Home") != rtl
+            requestCollapse(collapseFirst ? .first : .second)
         } else if let step = step(for: key) {
             switch actual {
             case .first where step > 0, .second where step < 0:

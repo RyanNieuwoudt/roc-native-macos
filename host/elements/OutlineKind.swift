@@ -24,7 +24,7 @@ final class OutlineKind: ElementHandler, ElementKind {
 
     func isPaintOnly(_ attr: String) -> Bool {
         switch attr {
-        case "label", "background": return true
+        case "label", "selection", "allows-empty-selection", "sort", "background": return true
         default: return false
         }
     }
@@ -34,8 +34,16 @@ final class OutlineKind: ElementHandler, ElementKind {
         guard let box = n.view as? OutlineBox else { return false }
         if host.setRowWindowAttr(box, n, name, value, element: "outline", windowed: false) { return true }
         switch name {
-        case "columns", "style", "stripes", "grid", "grid-tint", "min-row-height", "tint", "selection-shape":
+        case "columns", "column-order", "style", "stripes", "grid", "grid-tint", "min-row-height", "tint", "selection-shape":
             host.markChildren(n)
+        case "selection":
+            box.configureSelection(value ?? "one")
+            host.markState(n)
+        case "allows-empty-selection":
+            box.configureAllowsEmptySelection(value)
+            host.markState(n)
+        case "sort":
+            box.applySort(n)
         case "border":
             box.showBorder(value)
         case "background":

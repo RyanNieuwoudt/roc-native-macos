@@ -1,6 +1,32 @@
 import AppKit
 import HostCore
 
+/// Observes `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` and
+/// unregisters its token when released.
+@MainActor
+final class DisplayOptionsObserver {
+    private nonisolated(unsafe) let center: NotificationCenter
+    private nonisolated(unsafe) var token: NSObjectProtocol?
+    private let onChange: @MainActor () -> Void
+
+    init(center: NotificationCenter = NSWorkspace.shared.notificationCenter,
+         onChange: @escaping @MainActor () -> Void) {
+        self.center = center
+        self.onChange = onChange
+        token = center.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onChange() }
+        }
+    }
+
+    deinit {
+        if let token { center.removeObserver(token) }
+    }
+}
+
 /// The lines of a list in a colour of the app's.
 enum GridLine {
     /// The colour of a table that was given none, which is not `gridColor`.

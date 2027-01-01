@@ -4,12 +4,14 @@ import HostCore
 @MainActor
 class InputButton: NSButton {
     private var press: NSEvent?
+    private var displayObserver: DisplayOptionsObserver?
 
     /// The colour of a checkbox or radio button that is on. AppKit draws the title of a tinted
     /// one in the light form of its colour, also in a dark window, so it gets the form for this one.
     var tint: NSColor? {
         didSet {
             contentTintColor = tint
+            updateDisplayObserver()
             if tint != nil { colorTitle() }
             // A plain title has no colour of its own.
             else if oldValue != nil { title = String(title) }
@@ -20,9 +22,25 @@ class InputButton: NSButton {
     override var font: NSFont? { didSet { colorTitle() } }
     override var isEnabled: Bool { didSet { colorTitle() } }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateDisplayObserver()
+        if window != nil { colorTitle() }
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         colorTitle()
+    }
+
+    private func updateDisplayObserver() {
+        if tint != nil && window != nil {
+            if displayObserver == nil {
+                displayObserver = DisplayOptionsObserver { [weak self] in self?.colorTitle() }
+            }
+        } else {
+            displayObserver = nil
+        }
     }
 
     private func colorTitle() {

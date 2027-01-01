@@ -15,7 +15,9 @@ default value and wire encoder through `Look`:
   `TeaUi.surface_scene` (with pre-encoded `Look.Scene` / `Look.scene`),
   `gestures: Gestures(ListGestures(msg))` on `TeaUi.list`, `focus_name` on
   `row` and `tile`, and `Tea.island` / `Tea.island_store` for embedding
-  fine-grained Signals islands inside a TEA view.
+  fine-grained Signals islands inside a TEA view. See
+  xref:develop.adoc#tea-performance[Keep TEA updates fast] for `Tea.lazy`
+  memoization and keeping `update` collections uniquely owned (`rc == 1`).
 * **`pf.SignalsUi`** (with `pf.Signals`, backed by the
   https://github.com/lukewilliamboswell/roc-signals[roc-signals engine]) —
   fine-grained reactive cells, signals and windowed cell-table views

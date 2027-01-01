@@ -22,7 +22,7 @@
     (set-media "(prefers-contrast: more)" true)
     (expect-tree (drop-zone) (drop-zone (overlay _ (vstack :views 1 (box :fill window-background _)))))
     (expect-tree (text "The second line, at twelve") (text "The second line, at twelve" :font-size 13))
-    (click (button "Read all"))
+    (click (button "Read All"))
     (expect-tree (drop-zone) (drop-zone (overlay _ (vstack :views 1 (box :fill window-background _)))))
     (set-media "(prefers-contrast: more)" false)
     (expect-tree (drop-zone) (drop-zone (overlay _ (vstack :views 1 (box :fill adaptive:141210:141210 _)))))

@@ -35,12 +35,19 @@ protocol FilePanels {
 }
 
 struct NativeFilePanels: FilePanels {
-    func open(_ choice: FileChoice, over window: NSWindow, chosen: @escaping @MainActor ([GivenFile]?) -> Void) -> FilePanel {
+    static func openPanel(for choice: FileChoice) -> NSOpenPanel {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
+        panel.treatsFilePackagesAsDirectories = false
         panel.allowsMultipleSelection = choice.several
         FileChoice.limit(panel, to: choice.types)
+        choice.apply(to: panel)
+        return panel
+    }
+
+    func open(_ choice: FileChoice, over window: NSWindow, chosen: @escaping @MainActor ([GivenFile]?) -> Void) -> FilePanel {
+        let panel = Self.openPanel(for: choice)
         panel.beginSheetModal(for: window) { [weak panel] response in
             guard response == .OK, let panel else { return chosen(nil) }
             chosen(panel.urls.map { GivenFile($0 as NSURL) })
@@ -52,6 +59,7 @@ struct NativeFilePanels: FilePanels {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
+        panel.treatsFilePackagesAsDirectories = false
         panel.beginSheetModal(for: window) { [weak panel] response in
             guard response == .OK, let panel else { return chosen(nil) }
             chosen((panel.url as NSURL?).map { GivenFile($0) })
@@ -76,7 +84,7 @@ struct NativeFilePanels: FilePanels {
             FileChoice.limit(panel, to: [ending])
             panel.allowsOtherFileTypes = true
         }
-        panel.isExtensionHidden = false
+        panel.treatsFilePackagesAsDirectories = false
         panel.nameFieldStringValue = name
         return panel
     }
@@ -521,7 +529,13 @@ package final class FileService: ServiceHandler {
         if kind == 60 {
             ask(request, { [filePanels] in filePanels.openFolder(over: $0, chosen: $1) }) { $0.open($1, for: request, in: $2) }
         } else {
-            let choice = FileChoice(several: r.u8() != 0, filters: r.str())
+            let several = r.u8() != 0
+            let filters = r.str()
+            // Optional trailing fields keep existing `multiple:u8 filters:str` requests intact.
+            let prompt = r.remaining > 0 ? r.presence() : nil
+            let message = r.remaining > 0 ? r.presence() : nil
+            let directory = r.remaining > 0 ? r.presence().flatMap(FileChoice.directoryURL(for:)) : nil
+            let choice = FileChoice(several: several, filters: filters, prompt: prompt, message: message, directory: directory)
             ask(request, { [filePanels] in filePanels.open(choice, over: $0, chosen: $1) }) { $0.open($1, for: request, in: $2) }
         }
     }

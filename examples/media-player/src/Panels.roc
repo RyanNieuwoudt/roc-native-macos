@@ -34,7 +34,7 @@ Panels := [].{
 			"Clear the queue?",
 			{
 				presentation: if (question == Asking) Presented else Dismissed,
-				detail: "You can't undo this.",
+				detail: "You can’t undo this.",
 				style: Warning,
 				buttons: Panels.clear_buttons(ClearQueueCancel, ClearQueueConfirm),
 			},

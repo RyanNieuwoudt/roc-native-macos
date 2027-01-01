@@ -9,5 +9,5 @@
     (await-work)
     (expect-visible (text "30.06.2026"))
     (expect-visible (text "02.01.2015"))
-    (click (button "v2"))
+    (select (list-row "v2"))
     (expect-visible (text "26.11.2026"))))

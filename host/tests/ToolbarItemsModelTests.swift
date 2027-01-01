@@ -295,6 +295,8 @@ enum ToolbarItemsModelTests {
         Case("ToolbarItemsModelTests.transparentTitleBarRoom") { try transparentTitleBarRoom() },
         Case("ToolbarItemsModelTests.clearAndReplaceSameKey") { try clearAndReplaceSameKey() },
         Case("ToolbarItemsModelTests.toolbarsArePerWindow") { try toolbarsArePerWindow() },
+        Case("ToolbarItemsModelTests.visibilityPreservedOnNodeReplace") { try visibilityPreservedOnNodeReplace() },
+        Case("ToolbarItemsModelTests.customizableAndIdentifierAttrs") { try customizableAndIdentifierAttrs() },
         Case("ToolbarItemsModelTests.emptyKey", fatalMessage: "ui-toolbar-item requires a non-empty key") {
             try withToolbar { $0.host.apply([0] + AlertTests.elem("ui-toolbar-item", 2, in: toolbarID)) }
         },
@@ -526,6 +528,56 @@ enum ToolbarItemsModelTests {
             _ = NSApp.sendAction(action, to: old.target, from: old)
             _ = NSApp.sendAction(action, to: current.target, from: current)
             try check(run.sent == [0], "Both the replaced and the live sender dispatched.")
+        }
+    }
+
+    private static func visibilityPreservedOnNodeReplace() throws {
+        try withToolbar { run in
+            let window = run.host.primaryWindow.window
+            try run.insertChild(0)
+            run.toggleToolbarShown()
+            try check(window.toolbar?.isVisible == false, "Hiding the toolbar should set isVisible to false.")
+            let nextID: UInt32 = 50
+            let nextItem: UInt32 = 51
+            var replaceBatch: [UInt8] = [0]
+            replaceBatch += AlertTests.remove(toolbarID)
+            replaceBatch += AlertTests.elem("ui-toolbar", nextID, in: 0)
+            replaceBatch += AlertTests.elem("ui-toolbar-item", nextItem, in: nextID)
+            replaceBatch += AlertTests.attr("key", "replaced", at: nextItem)
+            replaceBatch += AlertTests.attr("title", "Replaced", at: nextItem)
+            replaceBatch += listen(nextItem)
+            run.host.apply(replaceBatch)
+            try check(window.toolbar?.isVisible == false && window.toolbar?.items.map(\.label) == ["Replaced"],
+                      "Replacing ui-toolbar while hidden should preserve isVisible == false.")
+            run.host.apply([0] + AlertTests.remove(nextID))
+            try check(window.toolbar == nil, "Removing the replacement toolbar should detach it.")
+            run.mount()
+            try check(window.toolbar?.isVisible == true, "Mounting a fresh toolbar when none exists should default to visible.")
+        }
+    }
+
+    private static func customizableAndIdentifierAttrs() throws {
+        try withToolbar { run in
+            let window = run.host.primaryWindow.window
+            let initial = try require(window.toolbar, "Missing toolbar.")
+            try check(!initial.allowsUserCustomization && !initial.autosavesConfiguration,
+                      "Default toolbars should be non-customizable.")
+            run.host.apply([0] + AlertTests.attr("customizable", "true", at: toolbarID))
+            try check(initial.allowsUserCustomization && !initial.autosavesConfiguration,
+                      "customizable without id should allow customization without autosave.")
+            run.host.apply([0] + AlertTests.attr("id", "Roc.test.custom.toolbar", at: toolbarID))
+            let identified = try require(window.toolbar, "Missing identified toolbar.")
+            try check(identified.identifier.rawValue == "Roc.test.custom.toolbar"
+                      && identified.allowsUserCustomization && identified.autosavesConfiguration,
+                      "id + customizable=\"true\" should set identifier, customization, and autosave.")
+            run.host.apply([0] + AlertTests.attr("customizable", "false", at: toolbarID))
+            try check(!identified.allowsUserCustomization && !identified.autosavesConfiguration,
+                      "customizable=\"false\" should disable customization and autosave.")
+            run.toggleToolbarShown()
+            run.host.apply([0] + AlertTests.attr("id", "Roc.test.custom.toolbar2", at: toolbarID))
+            let renamed = try require(window.toolbar, "Missing renamed toolbar.")
+            try check(renamed.identifier.rawValue == "Roc.test.custom.toolbar2" && !renamed.isVisible,
+                      "Changing toolbar id while hidden should preserve visibility.")
         }
     }
 }

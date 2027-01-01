@@ -5,7 +5,7 @@
       (menu-bar
         (menu "menus"
           (item "About menus")
-          (item "Preferences")
+          (item "Settings…" :key "cmd+,")
           (separator)
           (menu "Services")
           (separator)
@@ -49,7 +49,7 @@
       (menu-bar
         (menu "menus"
           (item "About menus")
-          (item "Preferences")
+          (item "Settings…" :key "cmd+,")
           (separator)
           (menu "Services")
           (separator)
@@ -138,7 +138,7 @@
       (menu-bar
         (menu "menus"
           (item "About menus")
-          (item "Preferences")
+          (item "Settings…" :key "cmd+,")
           (separator)
           (menu "Services")
           (separator)

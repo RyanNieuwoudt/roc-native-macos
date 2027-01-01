@@ -101,10 +101,14 @@ enum WindowFill {
         guard let word else { return .windowBackgroundColor }
         let color = Host.color(word)
         guard [NSAppearance.Name.aqua, .darkAqua].contains(where: { opacity(of: color, in: $0) < 1 }) else { return color }
-        return NSColor(name: nil) { _ in
-            guard let resolved = color.usingColorSpace(.sRGB) else { return .windowBackgroundColor }
-            return NSColor.windowBackgroundColor.blended(withFraction: resolved.alphaComponent, of: resolved.withAlphaComponent(1))
-                ?? .windowBackgroundColor
+        return NSColor(name: nil) { appearance in
+            var result: NSColor = .windowBackgroundColor
+            appearance.performAsCurrentDrawingAppearance {
+                guard let resolved = color.usingColorSpace(.sRGB) else { return }
+                result = NSColor.windowBackgroundColor.blended(withFraction: resolved.alphaComponent, of: resolved.withAlphaComponent(1))
+                    ?? .windowBackgroundColor
+            }
+            return result
         }
     }
 

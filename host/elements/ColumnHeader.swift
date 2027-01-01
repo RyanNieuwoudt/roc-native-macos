@@ -1,44 +1,80 @@
 import AppKit
 import HostCore
 
-/// The header of a list to which the app gave a background. AppKit draws all of it, on a
-/// strip that is nearly white, or nearly black in dark mode. Here the strip takes the
-/// list's colour and the titles, the lines and the arrow of the sorting stay.
+/// The header of a list to which the app gave a background. Draws the background
+/// directly with AppKit's header cell titles, sort indicators, and dividers so
+/// light, dark, Increase Contrast, translucent, and inactive states stay clean
+/// without blend-mode cancellation.
 @MainActor
 final class ColumnHeader: NSTableHeaderView {
-    override func draw(_ dirtyRect: NSRect) {
-        // The rows pass under the header, so a colour that lets them through stays AppKit's.
-        guard let color = tableView?.backgroundColor, color.alphaComponent == 1, let context = NSGraphicsContext.current else {
-            return super.draw(dirtyRect)
-        }
-        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        context.saveGraphicsState()
-        defer { context.restoreGraphicsState() }
-        context.cgContext.setFillColor(color.cgColor)
-        context.cgContext.fill(dirtyRect)
-        // In a light window the strip is white, or a light grey if the window is not active, which is
-        // made white. It vanishes when multiplied. In a dark one it is grey, so it is taken away to
-        // black, the titles made as much brighter, and both added to the list.
-        context.cgContext.setBlendMode(isDark ? .plusLighter : .multiply)
-        context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
-        super.draw(dirtyRect)
-        if isDark {
-            context.cgContext.setBlendMode(.plusDarker)
-            context.cgContext.setFillColor(NSColor(white: 1 - Self.strip, alpha: 1).cgColor)
-            context.cgContext.fill(dirtyRect)
-            context.cgContext.setBlendMode(.colorDodge)
-            context.cgContext.setFillColor(NSColor(white: Self.strip, alpha: 1).cgColor)
-            context.cgContext.fill(dirtyRect)
+    private var displayObserver: DisplayOptionsObserver?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            if displayObserver == nil {
+                displayObserver = DisplayOptionsObserver { [weak self] in self?.needsDisplay = true }
+            }
         } else {
-            context.cgContext.setBlendMode(.colorDodge)
-            context.cgContext.setFillColor(NSColor(white: 1 - Self.paper, alpha: 1).cgColor)
-            context.cgContext.fill(dirtyRect)
+            displayObserver = nil
         }
-        context.cgContext.endTransparencyLayer()
     }
 
-    /// No grey of AppKit's strip in a dark window is lighter than this.
-    private static let strip: CGFloat = 0.28
-    /// No grey of the strip in a light window is darker than this.
-    private static let paper: CGFloat = 0.94
+    override func draw(_ dirtyRect: NSRect) {
+        guard let table = tableView, let context = NSGraphicsContext.current,
+              table.backgroundColor.alphaComponent > 0.001 else {
+            return super.draw(dirtyRect)
+        }
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let isInactive = window.map { !$0.isKeyWindow && !$0.isMainWindow } ?? false
+        let dividerColor: NSColor = increaseContrast
+            ? .labelColor.withAlphaComponent(0.55)
+            : .separatorColor
+
+        context.saveGraphicsState()
+        defer { context.restoreGraphicsState() }
+
+        table.backgroundColor.setFill()
+        dirtyRect.fill(using: .sourceOver)
+
+        let sortedKey = table.sortDescriptors.first?.key
+        let sortedAscending = table.sortDescriptors.first?.ascending ?? true
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        var drewPrevious = false
+
+        for (index, column) in table.tableColumns.enumerated() {
+            guard !column.isHidden else { continue }
+            var rect = headerRect(ofColumn: index)
+            guard rect.width > 0 else { continue }
+            if index == draggedColumn { rect = rect.offsetBy(dx: draggedDistance, dy: 0) }
+            if rect.intersects(dirtyRect) {
+                if drewPrevious {
+                    let x = isRTL ? rect.maxX - 1 : rect.minX
+                    let inset: CGFloat = 4
+                    let divider = NSRect(x: x, y: bounds.minY + inset, width: 1, height: max(0, bounds.height - inset * 2))
+                    dividerColor.withAlphaComponent(dividerColor.alphaComponent * (increaseContrast ? 1 : 0.7)).setFill()
+                    divider.fill(using: .sourceOver)
+                }
+                context.saveGraphicsState()
+                rect.clip()
+                if isInactive {
+                    context.cgContext.setAlpha(0.85)
+                    context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+                }
+                let cell = column.headerCell
+                cell.drawInterior(withFrame: rect, in: self)
+                if let sortedKey, let prototype = column.sortDescriptorPrototype, prototype.key == sortedKey {
+                    cell.drawSortIndicator(withFrame: rect, in: self, ascending: sortedAscending, priority: 0)
+                }
+                if isInactive { context.cgContext.endTransparencyLayer() }
+                context.restoreGraphicsState()
+            }
+            drewPrevious = true
+        }
+
+        let bottomY = isFlipped ? bounds.maxY - 1 : bounds.minY
+        let bottomLine = NSRect(x: dirtyRect.minX, y: bottomY, width: dirtyRect.width, height: 1)
+        dividerColor.setFill()
+        bottomLine.fill(using: .sourceOver)
+    }
 }

@@ -257,6 +257,7 @@ final class WindowHost {
             if let plainTitle, let plainStyle {
                 window.title = plainTitle
                 window.subtitle = ""
+                window.representedURL = nil
                 window.styleMask = plainStyle
                 window.contentMaxSize = WindowFrame.unbounded
             }
@@ -278,6 +279,7 @@ final class WindowHost {
         declaration = next
         if window.title != next.title { window.title = next.title }
         if window.subtitle != next.subtitle { window.subtitle = next.subtitle }
+        if window.representedURL != next.representedURL { window.representedURL = next.representedURL }
         if previous?.resizable != next.resizable {
             if next.resizable { window.styleMask.insert(.resizable) }
             else { window.styleMask.remove(.resizable) }
@@ -706,7 +708,7 @@ final class WindowHost {
                     if host?.isMultiWindow == true {
                         host?.placeDocument(self)
                     } else if !simulatesPresentation {
-                        _ = window.cascadeTopLeft(from: .zero)
+                        window.center()
                     }
                 case .centered: window.center()
                 case .at:
