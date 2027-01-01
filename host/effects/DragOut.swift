@@ -77,10 +77,12 @@ final class FilePromise: NSObject, NSFilePromiseProviderDelegate {
     }()
 
     @MainActor
-    static func provider(_ name: String, in files: InFlight = .current, _ wanted: @escaping Wanted) -> NSFilePromiseProvider {
+    static func provider(_ name: String, in files: InFlight = .current,
+                         make: (String, any NSFilePromiseProviderDelegate) -> NSFilePromiseProvider = { NSFilePromiseProvider(fileType: $0, delegate: $1) },
+                         _ wanted: @escaping Wanted) -> NSFilePromiseProvider {
         let promise = FilePromise(name, in: files, wanted)
         let type = UTTypeReference(filenameExtension: (name as NSString).pathExtension)?.identifier ?? "public.data"
-        let provider = NSFilePromiseProvider(fileType: type, delegate: promise)
+        let provider = make(type, promise)
         // The provider doesn't keep its delegate.
         provider.userInfo = promise
         return provider
@@ -169,27 +171,81 @@ final class DragSourceView: NSView, NSDraggingSource {
         }
     }
 
+    private struct Press {
+        let event: NSEvent
+        let origin: NSPoint
+        let localOrigin: NSPoint
+        let window: NSWindow
+        let owner: WindowHost
+    }
+
+    private var pendingPress: Press?
+
+    private var isInsideTrackingView: Bool {
+        var cursor = superview
+        while let view = cursor {
+            if view is NSTableView || view is NSCollectionView { return true }
+            cursor = view.superview
+        }
+        return false
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let press = pendingPress, window !== press.window {
+            pendingPress = nil
+            host?.ignore("select", .elementLeft, in: press.owner)
+        }
+    }
+
     /// A window without a title bar to see would move with the press.
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
-        guard let host, let window, let owner = host.byView[ObjectIdentifier(self)].flatMap(host.window(of:)) else { return super.mouseDown(with: event) }
-        let from = event.locationInWindow, place = convert(from, from: nil)
-        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            // A turn can take the row away while the button is down.
-            guard self.window === window else { return host.ignore("select", .elementLeft, in: owner) }
-            if next.type == .leftMouseUp {
-                // A turn can also move the row, so the click goes where the source is now.
-                // Whoever gets the press follows it to its release.
-                let now = convert(place, to: nil), way = NSSize(width: now.x - from.x, height: now.y - from.y)
-                NSApp.postEvent(Self.moved(next, by: way), atStart: true)
-                return super.mouseDown(with: Self.moved(event, by: way))
-            }
-            let to = next.locationInWindow
-            guard max(abs(to.x - from.x), abs(to.y - from.y)) >= Self.slack, host.canTurn() else { continue }
-            let item = NSDraggingItem(pasteboardWriter: promise())
-            item.setDraggingFrame(bounds, contents: picture())
-            return begin(self, item, event)
+        // AppKit shows the context menu for a click with Control.
+        guard !event.modifierFlags.contains(.control), event.clickCount < 2,
+              let host, let window,
+              let owner = host.byView[ObjectIdentifier(self)].flatMap(host.window(of:)) else {
+            return super.mouseDown(with: event)
+        }
+        let origin = event.locationInWindow
+        pendingPress = Press(event: event, origin: origin, localOrigin: convert(origin, from: nil), window: window, owner: owner)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let press = pendingPress else { return super.mouseDragged(with: event) }
+        guard self.window === press.window, let host else {
+            pendingPress = nil
+            host?.ignore("select", .elementLeft, in: press.owner)
+            return
+        }
+        let to = event.locationInWindow
+        guard max(abs(to.x - press.origin.x), abs(to.y - press.origin.y)) >= Self.slack, host.canTurn() else { return }
+        pendingPress = nil
+        let item = NSDraggingItem(pasteboardWriter: promise())
+        item.setDraggingFrame(bounds, contents: picture())
+        begin(self, item, press.event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let press = pendingPress else { return super.mouseUp(with: event) }
+        pendingPress = nil
+        guard self.window === press.window else {
+            host?.ignore("select", .elementLeft, in: press.owner)
+            return
+        }
+        // A turn can move the row while pressed, so forward the click where the source is now.
+        let now = convert(press.localOrigin, to: nil)
+        let way = NSSize(width: now.x - press.origin.x, height: now.y - press.origin.y)
+        let down = Self.moved(press.event, by: way)
+        let up = Self.moved(event, by: way)
+        if isInsideTrackingView {
+            // NSTableView and NSCollectionView track a click to its matching leftMouseUp inside mouseDown.
+            NSApp.postEvent(up, atStart: true)
+            super.mouseDown(with: down)
+        } else {
+            super.mouseDown(with: down)
+            super.mouseUp(with: up)
         }
     }
 

@@ -82,6 +82,7 @@ enum RowDragTests {
         Case("RowDragTests.aGapWhoseRowMayBeAboveTheHeldRows") { try aGapWhoseRowMayBeAboveTheHeldRows() },
         Case("RowDragTests.aClosingWindowDropsNoEarlierDrag") { try aClosingWindowDropsNoEarlierDrag() },
         Case("RowDragTests.aDropWaitsForAllInTheOtherWindow") { try aDropWaitsForAllInTheOtherWindow() },
+        Case("RowDragTests.dragOutPreservesLocalMoveAndExportsMultipleRows") { try dragOutPreservesLocalMoveAndExportsMultipleRows() },
     ]
 
     private static func aGapStaysWhileTheListHoldsOtherRows() throws {
@@ -271,6 +272,41 @@ enum RowDragTests {
             try MainLoop.wait { host.pending.posted == 0 }
             try check(last != nil, "The second gesture did not run.")
             try expect([(10, "lift 1"), (20, "drop 2")])
+        }
+    }
+
+    private static func dragOutPreservesLocalMoveAndExportsMultipleRows() throws {
+        try AlertTests.withHost(services: .files, deferredWindow: true) { host in
+            var batch: [UInt8] = [0] + AlertTests.elem("ui-list", 10, in: 0)
+            for (name, value) in [("label", "Rows"), ("selection", "many"), ("height", "fixed:200"), ("window-start", "0"),
+                                  ("view-rows", "4"), ("view-order", "1"), ("moves", "7"), ("drag-out", "Item.txt")] {
+                batch += AlertTests.attr(name, value, at: 10)
+            }
+            batch += ListGestureTests.listen("gesture", at: 10)
+            for index in 0..<UInt32(4) { batch += ListGestureTests.row(100 + index, in: 10) }
+            host.primaryWindow.window.styleMask = [.borderless]
+            host.apply(batch)
+            host.node(10).listeners["drag-out"] = (handler: 86, kind: 2, policies: 0)
+            let box = try require(host.node(10).view as? ListBox, "Missing list.")
+            box.window?.layoutIfNeeded()
+            try MainLoop.wait { host.pending.posted == 0 }
+
+            let first = try require(box.tableView(box.table, pasteboardWriterForRow: 0) as? NSFilePromiseProvider, "First row gave no file promise.")
+            let second = try require(box.tableView(box.table, pasteboardWriterForRow: 1) as? NSFilePromiseProvider, "Second row gave no file promise.")
+            let board = Clipboard.ownBoard()
+            defer { board.releaseGlobally() }
+            let rowType = NSPasteboard.PasteboardType("roc-native-macos.row")
+            try check(first.writableTypes(for: board).contains(rowType) && second.writableTypes(for: board).contains(rowType),
+                      "Combined moves + drag-out promises must advertise the local row type.")
+            box.dragBegan()
+            try MainLoop.wait { host.pending.posted == 0 }
+
+            let info = DragInfo(from: box.table)
+            try check(box.tableView(box.table, validateDrop: info, proposedRow: 3, proposedDropOperation: .above) == .move,
+                      "Adding drag-out must not disable local row reordering.")
+            host.setAttr(host.node(10), "drag-out", nil)
+            try check(box.tableView(box.table, validateDrop: info, proposedRow: 3, proposedDropOperation: .above) == .move,
+                      "Clearing drag-out must leave local row reordering enabled.")
         }
     }
 

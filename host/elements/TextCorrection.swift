@@ -98,12 +98,19 @@ final class TextStep {
     }
 
     static func waits(_ command: EditCommand, in history: UndoManager) -> Bool {
-        let step = switch command {
+        step(for: command, in: history)?.texts.contains { $0.editor?.isFieldEditor == false && $0.editor?.isEditable == false } == true
+    }
+
+    static func touches(_ editor: NSTextView, _ command: EditCommand, in history: UndoManager) -> Bool {
+        step(for: command, in: history)?.texts.contains { $0.editor === editor } == true
+    }
+
+    private static func step(for command: EditCommand, in history: UndoManager) -> TextStep? {
+        switch command {
         case .undo where history.canUndo: history.undoActionUserInfoValue(forKey: key) as? TextStep
         case .redo where history.canRedo: history.redoActionUserInfoValue(forKey: key) as? TextStep
-        default: nil as TextStep?
+        default: nil
         }
-        return step?.texts.contains { $0.editor?.isFieldEditor == false && $0.editor?.isEditable == false } == true
     }
 }
 

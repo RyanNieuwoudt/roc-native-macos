@@ -13,30 +13,57 @@ private final class LiftedRow: NSObject, NSPasteboardWriting {
     func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? { NSNumber(value: 0) }
 }
 
+/// A promised file drag that also advertises the local row token when the list supports reordering.
+private final class RowFilePromise: NSFilePromiseProvider {
+    override func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+        super.writableTypes(for: pasteboard) + [LiftedRow.type]
+    }
+
+    override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        type == LiftedRow.type ? NSNumber(value: 0) : super.pasteboardPropertyList(forType: type)
+    }
+}
+
 extension ListBox {
     /// The table whose rows this list moves. Lists with the same one take each other's rows.
     private var movedTable: String? { selectionOwner?.attrs["moves"] }
 
-    func takesDrags(_ on: Bool) {
-        guard on else { return table.unregisterDraggedTypes() }
-        table.registerForDraggedTypes([LiftedRow.type])
-        table.setDraggingSourceOperationMask(.move, forLocal: true)
-        table.setDraggingSourceOperationMask([], forLocal: false)
+    private func updateDraggingSourceMasks(moves: Bool) {
+        var local: NSDragOperation = []
+        var external: NSDragOperation = []
+        if moves { local.insert(.move) }
+        if fileName != nil {
+            local.insert(.copy)
+            external.insert(.copy)
+        }
+        table.setDraggingSourceOperationMask(local, forLocal: true)
+        table.setDraggingSourceOperationMask(external, forLocal: false)
     }
 
-    /// A list whose rows can be dragged out as one file doesn't move them.
+    func takesDrags(_ on: Bool) {
+        if on { table.registerForDraggedTypes([LiftedRow.type]) } else { table.unregisterDraggedTypes() }
+        updateDraggingSourceMasks(moves: on)
+    }
+
+    /// Combine local reordering (`.move`) with external file drag-out (`.copy`).
     func givesFile(_ name: String?) {
         if name != nil, host?.grants.contains(.files) != true { fatal("drag_out of Ui.paged_list needs Grants.files in the app's grants") }
         fileName = name
-        for isLocal in [true, false] { table.setDraggingSourceOperationMask(name == nil ? [] : .copy, forLocal: isLocal) }
+        updateDraggingSourceMasks(moves: movedTable != nil)
     }
 
     func canLift(_ row: Int) -> Bool { (movedTable != nil || fileName != nil) && acceptsSelection && canSelect(row) }
 
     /// The file of the drag that begins next.
-    private func promise(_ name: String) -> NSFilePromiseProvider {
+    private func promise(_ name: String, localMove: Bool) -> NSFilePromiseProvider {
         let drag = drags + 1
-        return FilePromise.provider(name) { [weak self] place in
+        return FilePromise.provider(
+            name,
+            make: { fileType, delegate in
+                localMove ? RowFilePromise(fileType: fileType, delegate: delegate)
+                          : NSFilePromiseProvider(fileType: fileType, delegate: delegate)
+            }
+        ) { [weak self] place in
             guard let self, let host else { return place.close() }
             host.askForFile(place, from: self) { [weak self] in
                 guard let self, let owner = selectionOwner else { return nil }
@@ -69,15 +96,12 @@ extension ListBox {
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
         // AppKit still counts the row where it was pressed, if rows came or went since.
-        let place = pressedPlace ?? ListPlace(row, in: rowModel)
+        let place = liftedRow == nil ? (pressedPlace ?? ListPlace(row, in: rowModel)) : ListPlace(row, in: rowModel)
         guard let index = place.index(in: rowModel), canLift(index) else { return nil }
+        if liftedRow == nil { liftedRow = place }
         if let fileName {
-            // One drag is one file, however many rows AppKit asks about.
-            guard liftedRow == nil else { return nil }
-            liftedRow = place
-            return promise(fileName)
+            return promise(fileName, localMove: movedTable != nil)
         }
-        liftedRow = place
         return LiftedRow()
     }
 

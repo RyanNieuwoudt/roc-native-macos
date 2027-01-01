@@ -117,6 +117,11 @@ final class EditAnswers: NSObject, NSMenuItemValidation {
     /// Whether the text with the focus keeps the command.
     private func isKept(_ command: EditCommand, in key: NSWindow) -> Bool {
         guard let text = key.firstResponder as? NSTextView, command.belongs(to: text) else { return false }
+        // Don't let an enabled editor hijack an app command when the next shared step belongs to a disabled one.
+        if !text.hasMarkedText(), (command == .undo || command == .redo),
+           let history = text.undoManager, TextStep.waits(command, in: history) {
+            return false
+        }
         return command != .paste || text.hasMarkedText() || available(.paste, in: key) == nil
     }
 
@@ -206,7 +211,11 @@ final class EditAnswers: NSObject, NSMenuItemValidation {
     /// Whether the command is for the texts, and their next step is in a disabled one.
     private func waits(_ command: EditCommand, in window: NSWindow?) -> Bool {
         guard let window, let history = window.firstResponder?.undoManager, TextStep.waits(command, in: history) else { return false }
-        return (window.firstResponder as? NSTextView).map(command.belongs(to:)) == true || node(for: command, in: window) == nil
+        if let text = window.firstResponder as? NSTextView, command.belongs(to: text),
+           text.hasMarkedText() || TextStep.touches(text, command, in: history) {
+            return true
+        }
+        return node(for: command, in: window) == nil
     }
 
     private func isHeldBack(_ command: EditCommand, in window: NSWindow?) -> Bool {
