@@ -64,7 +64,7 @@ module token_field_rules {
     idle, runs, not(state.hasMarkedText), state.eventsSent < maxEvents,
     state' = { ...state, phase: "adding", inDelegate: true,
       beforeDelegate: state.committedTokens, priorEvents: state.eventsSent, keepDraft: false,
-      requested: splice(state.committedTokens, tokens, at), eventsSent: state.eventsSent + 1 },
+      requested: make(edit(state.committedTokens, at, at, tokens), state.engineTokens), eventsSent: state.eventsSent + 1 },
   }
   action controlTextDidChange(tokens) = all {
     idle, runs, not(state.hasMarkedText), tokens != state.committedTokens, tokens != state.engineTokens,
@@ -81,7 +81,7 @@ module token_field_rules {
       hasUntokenizedText: state.hasUntokenizedText and not(adding),
       phase: if (committed == tokens) "idle" else "correcting", waiting: committed != tokens },
   }
-  action engineAccepts = answer(state.requested, true)
+  action engineAccepts = answer(state.requested, not(state.waiting))
   action engineRefuses = answer(state.engineTokens, false)
   action engineRewrites(tokens, nativeInsertion) = answer(tokens, nativeInsertion)
   action reconcile = all {
@@ -151,7 +151,7 @@ module token_field_rules {
   action turnRewrites(tokens) = turnAnswers(tokens)
 
   action completionsForSubstring(typed) = all {
-    idle, not(state.hasUntokenizedText or state.hasMarkedText), typed != "",
+    idle, runs, not(state.hasUntokenizedText or state.hasMarkedText), typed != "",
     state' = { ...state, hasUntokenizedText: true },
   }
   action mark = all {
@@ -201,7 +201,7 @@ module token_field_rules {
   }
 
   val invSettledShowsEngine = not(idle and not(state.waiting) and state.queue.length() == 0) or state.engineTokens == state.committedTokens
-  val invNothingEntersUnasked = not(state.inDelegate) or state.requested.length() > state.committedTokens.length()
+  val invNothingEntersUnasked = not(state.inDelegate) or state.requested.length() > state.engineTokens.length()
   val pendingEdit = Set("adding", "editing", "correcting").contains(state.phase)
   val invOneChangePerUserChange = state.eventsSent >= 0 and state.eventsSent <= maxEvents
     and (not(pendingEdit) or state.eventsSent == state.priorEvents + 1)

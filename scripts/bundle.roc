@@ -429,12 +429,13 @@ failure_screenshots! = |dir| {
 	mismatch = "(expect-visible (text \"Missing screenshot fixture\"))"
 	named = "(screenshot \"pass\")"
 	early = "(click (button \"Missing screenshot fixture\"))"
+	skipped = "(require-metal) ${mismatch}"
 	for (steps, status, enabled) in [
 		(mismatch, Exited(1), Bool.True),
 		(early, Exited(1), Bool.False),
 		(early, Exited(1), Bool.True),
 		("${mismatch} (require-metal)", Exited(1), Bool.True),
-		("(require-metal) ${mismatch}", Exited(0), Bool.True),
+		(skipped, Exited(0), Bool.True),
 		(named, Exited(0), Bool.True),
 	] {
 		Path.write_utf8!(spec, "(test \"failure-shot\" (steps ${steps}))\n") ? |_| "could not write the failure screenshot spec"
@@ -458,7 +459,10 @@ failure_screenshots! = |dir| {
 			if stale or failure or out.contains("Screenshot: ${image}") {
 				return Err("a run that should keep no failure screenshot left stale output:\n${out}")
 			}
-			if status == Exited(0) and !out.contains("PASS ${file}") {
+			if steps == skipped and !out.contains("NOT RUN ${file}") {
+				return Err("the skipped spec did not report its skip:\n${out}")
+			}
+			if steps == named and !out.contains("PASS ${file}") {
 				return Err("the spec did not report its pass:\n${out}")
 			}
 			if steps == named and !out.contains("Screenshot: ${shots}/pass.png") {
