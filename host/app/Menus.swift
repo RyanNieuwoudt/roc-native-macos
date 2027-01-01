@@ -6,7 +6,7 @@ enum Menus {
     private(set) static var standard: StandardBar?
 
     enum StandardSlot: String, CaseIterable {
-        case app, file, edit, view, window, help
+        case app, settings, file, edit, view, window, help
     }
 
     struct StandardBar {
@@ -28,6 +28,7 @@ enum Menus {
         let menu: NSMenu
         let anchor: NSMenuItem?
         var afterAnchor = false
+        var separatesAppItems = false
     }
 
     static var appName: String {
@@ -37,8 +38,9 @@ enum Menus {
     static func buildStandardBar(delegate: AppDelegate) {
         let bar = HostMenuBar()
         let application = addMenu(to: bar, title: appName)
-        add(to: application, title: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
-        application.addItem(.separator())
+        let aboutItem = add(to: application, title: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        let sepAfterAbout = NSMenuItem.separator()
+        application.addItem(sepAfterAbout)
         let services = addMenu(to: application, title: "Services")
         application.addItem(.separator())
         add(to: application, title: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), key: "h")
@@ -92,12 +94,13 @@ enum Menus {
         // Record the host-owned structure before AppKit inserts system items
         // and validates actions against whichever window has focus.
         let slots: [StandardSlot: Slot] = [
-            .app: Slot(menu: application, anchor: application.items.first, afterAnchor: true),
-            .file: Slot(menu: file, anchor: file.items.first),
-            .edit: Slot(menu: edit, anchor: edit.items.last, afterAnchor: true),
-            .view: Slot(menu: view, anchor: view.items.last),
-            .window: Slot(menu: window, anchor: window.items[1], afterAnchor: true),
-            .help: Slot(menu: help, anchor: nil),
+            .app: Slot(menu: application, anchor: sepAfterAbout, afterAnchor: false, separatesAppItems: true),
+            .settings: Slot(menu: application, anchor: aboutItem, afterAnchor: true, separatesAppItems: true),
+            .file: Slot(menu: file, anchor: file.items.first, separatesAppItems: true),
+            .edit: Slot(menu: edit, anchor: edit.items.last, afterAnchor: true, separatesAppItems: true),
+            .view: Slot(menu: view, anchor: view.items.last, separatesAppItems: true),
+            .window: Slot(menu: window, anchor: window.items[1], afterAnchor: true, separatesAppItems: true),
+            .help: Slot(menu: help, anchor: nil, separatesAppItems: true),
         ]
         var labels: [ObjectIdentifier: MenuBarDump.Label] = [:]
         var standing: [NSMenuItem] = []
@@ -431,10 +434,12 @@ enum Menus {
         return menu
     }
 
+    @discardableResult
     private static func add(to menu: NSMenu, title: String, action: Selector, key: String = "",
-                            modifiers: UInt = NSEvent.ModifierFlags.command.rawValue) {
+                            modifiers: UInt = NSEvent.ModifierFlags.command.rawValue) -> NSMenuItem {
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = NSEvent.ModifierFlags(rawValue: modifiers)
+        return item
     }
 }
 
@@ -629,8 +634,14 @@ extension Menus {
         private var marked: [ObjectIdentifier: Node] = [:]
         private var barChanged = false
         private var keysChanged = false
+        private enum SlotKey: Hashable {
+            case bar
+            case standard(StandardSlot)
+        }
         /// The app's items in each standing menu, in menu order.
-        private var projected: [ObjectIdentifier: (slot: Slot, items: [NSMenuItem])] = [:]
+        private var projected: [SlotKey: (slot: Slot, items: [NSMenuItem])] = [:]
+        /// Auto-inserted boundary separators around non-empty standard slots.
+        private var slotSeparators: [SlotKey: (leading: NSMenuItem?, trailing: NSMenuItem?)] = [:]
         private var insertions: Int64 = 0
         private(set) var tracking: Set<ObjectIdentifier> = []
         private var retired = false
@@ -780,7 +791,7 @@ extension Menus {
             case "icon":
                 let word = node.attrs[name] ?? "none"
                 if word.hasPrefix("symbol:") {
-                    item.image = NSImage(systemSymbolName: String(word.dropFirst(7)), accessibilityDescription: nil)
+                    item.image = symbolImage(String(word.dropFirst(7)))
                 } else if word == "none" {
                     item.image = nil
                 } else {
@@ -916,29 +927,127 @@ extension Menus {
         }
 
         private func projectActiveBar() {
-            var wanted: [ObjectIdentifier: (slot: Slot, items: [NSMenuItem])] = [:]
-            func add(_ items: [NSMenuItem], to slot: Slot) {
-                wanted[ObjectIdentifier(slot.menu), default: (slot, [])].items += items
+            var wanted: [SlotKey: (slot: Slot, items: [NSMenuItem])] = [:]
+            func add(_ items: [NSMenuItem], to slot: Slot, key: SlotKey) {
+                wanted[key, default: (slot, [])].items += items
             }
             if let standard, let activeBar {
                 let window = standard.slots[.window]?.menu
                 let anchor = standard.bar.items.first { $0.submenu === window }
                 for node in activeBar.children {
-                    if let name = node.attrs["slot"], let slot = StandardSlot(rawValue: name).flatMap({ standard.slots[$0] }) {
-                        add(node.children.compactMap(item), to: slot)
+                    if let name = node.attrs["slot"], let slotID = StandardSlot(rawValue: name), let slot = standard.slots[slotID] {
+                        add(node.children.compactMap(item), to: slot, key: .standard(slotID))
                     } else if let item = item(node) {
-                        add([item], to: Slot(menu: standard.bar, anchor: anchor))
+                        add([item], to: Slot(menu: standard.bar, anchor: anchor), key: .bar)
                     }
                 }
             }
-            // An item can go to another menu, so every menu lets go first.
-            for (menu, held) in projected {
-                let staying = Set((wanted[menu]?.items ?? []).map(ObjectIdentifier.init))
-                for item in held.items where !staying.contains(ObjectIdentifier(item)) { held.slot.menu.removeItem(item) }
-                projected[menu]?.items.removeAll { !staying.contains(ObjectIdentifier($0)) }
+            for (key, entry) in wanted where entry.slot.separatesAppItems {
+                let collapsed = Self.collapseSeparators(entry.items)
+                if collapsed.isEmpty {
+                    wanted.removeValue(forKey: key)
+                } else {
+                    wanted[key]?.items = collapsed
+                }
             }
-            for (menu, next) in wanted { arrange(next.items, in: next.slot, replacing: projected[menu]?.items ?? []) }
+            var detached: [SlotKey: (leading: NSMenuItem?, trailing: NSMenuItem?)] = [:]
+            // An item can go to another menu, so every menu lets go first.
+            for (key, held) in projected {
+                if let sep = slotSeparators.removeValue(forKey: key) {
+                    for item in [sep.leading, sep.trailing].compactMap({ $0 }) where item.menu === held.slot.menu {
+                        held.slot.menu.removeItem(item)
+                    }
+                    detached[key] = sep
+                }
+                let staying = Set((wanted[key]?.items ?? []).map(ObjectIdentifier.init))
+                for item in held.items where !staying.contains(ObjectIdentifier(item)) { held.slot.menu.removeItem(item) }
+                projected[key]?.items.removeAll { !staying.contains(ObjectIdentifier($0)) }
+            }
+            // Place `.settings` before `.app` so both sit between About and Services in order.
+            let order: [SlotKey] = [.standard(.settings), .standard(.app), .standard(.file), .standard(.edit),
+                                    .standard(.view), .standard(.window), .standard(.help), .bar]
+            for key in order {
+                guard let next = wanted[key] else { continue }
+                arrange(next.items, in: next.slot, replacing: projected[key]?.items ?? [])
+                if next.slot.separatesAppItems, !next.items.isEmpty {
+                    slotSeparators[key] = placeBoundarySeparators(for: next.items, in: next.slot.menu,
+                                                                  reusing: detached.removeValue(forKey: key))
+                }
+            }
+            for sep in detached.values {
+                releaseAutoSeparator(sep.leading)
+                releaseAutoSeparator(sep.trailing)
+            }
             projected = wanted
+        }
+
+        private static func collapseSeparators(_ items: [NSMenuItem]) -> [NSMenuItem] {
+            var result: [NSMenuItem] = []
+            result.reserveCapacity(items.count)
+            for item in items {
+                if item.isSeparatorItem {
+                    if result.last?.isSeparatorItem == false { result.append(item) }
+                } else {
+                    result.append(item)
+                }
+            }
+            if result.last?.isSeparatorItem == true { result.removeLast() }
+            return result
+        }
+
+        private func placeBoundarySeparators(
+            for items: [NSMenuItem], in menu: NSMenu,
+            reusing old: (leading: NSMenuItem?, trailing: NSMenuItem?)?
+        ) -> (leading: NSMenuItem?, trailing: NSMenuItem?) {
+            let indices = items.map { menu.index(of: $0) }.filter { $0 >= 0 }
+            guard let firstIndex = indices.min(), let lastIndex = indices.max() else {
+                releaseAutoSeparator(old?.leading)
+                releaseAutoSeparator(old?.trailing)
+                return (nil, nil)
+            }
+            let needsLeading = nearestVisibleItem(in: menu, from: firstIndex - 1, step: -1).map { !$0.isSeparatorItem } ?? false
+            let needsTrailing = nearestVisibleItem(in: menu, from: lastIndex + 1, step: 1).map { !$0.isSeparatorItem } ?? false
+
+            var leading: NSMenuItem?
+            var trailing: NSMenuItem?
+            var trailingIndex = lastIndex + 1
+
+            if needsLeading {
+                let sep = old?.leading ?? makeAutoSeparator()
+                menu.insertItem(sep, at: firstIndex)
+                leading = sep
+                trailingIndex += 1
+            } else {
+                releaseAutoSeparator(old?.leading)
+            }
+            if needsTrailing {
+                let sep = old?.trailing ?? makeAutoSeparator()
+                menu.insertItem(sep, at: trailingIndex)
+                trailing = sep
+            } else {
+                releaseAutoSeparator(old?.trailing)
+            }
+            return (leading, trailing)
+        }
+
+        private func nearestVisibleItem(in menu: NSMenu, from start: Int, step: Int) -> NSMenuItem? {
+            var index = start
+            while index >= 0 && index < menu.numberOfItems {
+                if let candidate = menu.item(at: index), !candidate.isHidden { return candidate }
+                index += step
+            }
+            return nil
+        }
+
+        private func makeAutoSeparator() -> NSMenuItem {
+            let sep = NSMenuItem.separator()
+            owned.insert(ObjectIdentifier(sep))
+            return sep
+        }
+
+        private func releaseAutoSeparator(_ sep: NSMenuItem?) {
+            guard let sep else { return }
+            owned.remove(ObjectIdentifier(sep))
         }
 
         private static func positions(_ items: [NSMenuItem]) -> [ObjectIdentifier: Int] {
@@ -1032,6 +1141,7 @@ extension Menus {
             projectActiveBar()
             items.removeAll()
             owned.removeAll()
+            slotSeparators.removeAll()
             marked.removeAll()
             tracking.removeAll()
             keyed.removeAll()
@@ -1055,7 +1165,9 @@ extension Menus {
                 if ancestor === activeBar { return original === item && !blocked(node) ? node : nil }
                 if ancestor.name == "ui-toolbar-menu" { return toolbarMenuAvailable(ancestor) ? node : nil }
                 // It belongs to the app and not to a window, as the menu bar does.
-                if ancestor.name == "ui-status-item" { return blocked(node) ? nil : node }
+                if ancestor.name == "ui-status-item" {
+                    return node.attrs["always-enabled"] == "true" || !blocked(node) ? node : nil
+                }
                 if let name = ancestor.name, Self.localOwners.contains(name) { return localMenuAvailable(ancestor) ? node : nil }
                 parent = ancestor.parent
             }

@@ -167,5 +167,68 @@ enum StatusItemTests {
                 try check(image.isTemplate && image.size.height <= 18 && image.size.width <= 18, "The asset is drawn at \(image.size).")
             }
         },
+        Case("StatusItemTests.enabledAttrAndSheetDimming") {
+            try AlertTests.withHost { host in
+                host.apply([0] + item(opens: "press"))
+                let status = try native(host)
+                let button = status.place.button
+                try check(button.isEnabled, "A new press status item should be enabled.")
+                host.apply([0] + AlertTests.attr("enabled", "false", at: 1))
+                AlertTests.events.removeAll()
+                _ = press(status)
+                try check(!button.isEnabled && AlertTests.events.isEmpty && host.primaryWindow.work.inputIgnored == 1,
+                          "A disabled press status item should dim and ignore clicks.")
+                host.apply([0] + AlertTests.attr("enabled", "true", at: 1))
+                AlertTests.events.removeAll()
+                _ = press(status)
+                try check(button.isEnabled && AlertTests.events.map(\.node) == [1],
+                          "Re-enabling a press status item should restore clicks.")
+                host.apply([0] + AlertTests.elem("ui-sheet", 40, in: 0) + AlertTests.elem("ui-vstack", 41, in: 40))
+                host.statusItems.refreshAvailability()
+                try check(!button.isEnabled, "A press status item should dim while commands are refused by a sheet.")
+                host.apply([0] + AlertTests.remove(40))
+                host.statusItems.refreshAvailability()
+                try check(button.isEnabled, "A press status item should re-enable after the sheet closes.")
+
+                host.apply([0] + item(10, opens: "menu", key: "menu-item"))
+                let menuStatus = try native(host, 10)
+                host.apply([0] + AlertTests.attr("enabled", "false", at: 10))
+                try check(!menuStatus.place.button.isEnabled, "A disabled menu status item should dim.")
+                host.apply([0] + AlertTests.attr("enabled", "true", at: 10)
+                           + AlertTests.elem("ui-sheet", 42, in: 0) + AlertTests.elem("ui-vstack", 43, in: 42))
+                host.statusItems.refreshAvailability()
+                try check(menuStatus.place.button.isEnabled,
+                          "A menu status item stays clickable under a sheet so always-enabled commands remain reachable.")
+            }
+        },
+        Case("StatusItemTests.alwaysEnabledMenuItemWorksUnderSheet") {
+            try AlertTests.withHost { host in
+                var batch: [UInt8] = [0] + item(opens: "menu")
+                batch += AlertTests.elem("ui-menu-item", 4, in: 2)
+                batch += AlertTests.attr("title", "Quit", at: 4)
+                batch += AlertTests.attr("always-enabled", "true", at: 4)
+                batch += InputOrderTests.listen("select", at: 4)
+                batch += AlertTests.elem("ui-sheet", 40, in: 0) + AlertTests.elem("ui-vstack", 41, in: 40)
+                host.apply(batch)
+                let status = try native(host)
+                let menu = try require(status.menu, "The item has no menu.")
+                menu.delegate?.menuNeedsUpdate?(menu)
+                menu.delegate?.menuWillOpen?(menu)
+                defer { menu.delegate?.menuDidClose?(menu) }
+                let lap = try require(menu.items.first, "Missing Lap item.")
+                let quit = try require(menu.items.last, "Missing Quit item.")
+                let validator = try require(quit.target as? NSMenuItemValidation, "Missing menu validator.")
+                try check(!validator.validateMenuItem(lap) && validator.validateMenuItem(quit),
+                          "Under a sheet, only always-enabled status menu items should validate.")
+                AlertTests.events.removeAll()
+                choose(lap)
+                choose(quit)
+                try check(AlertTests.events.map(\.node) == [4],
+                          "Only the always-enabled status menu item should dispatch under a sheet.")
+                host.apply([0] + AlertTests.attr("enabled", "false", at: 4))
+                try check(!validator.validateMenuItem(quit),
+                          "An explicitly disabled item stays disabled even with always-enabled=\"true\".")
+            }
+        },
     ]
 }
