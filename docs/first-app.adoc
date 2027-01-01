@@ -58,17 +58,31 @@ plus button to count by twos. Restore the original increment and run
 +
 For apps with many parts or asynchronous work, grow the same `Model` and
 `Msg` into records and tags (as Music, Stopwatch, Checksum, Mandelbrot and
-Release Explorer do). When one screen needs fine-grained reactive list or table
-updates—such as `SignalsUi.ordered_list` in `examples/todos`—embed a Signals
-island inside TEA with `Tea.island`, `Tea.island_store` and `Tea.emit_to_tea`
-(see `examples/todos/src/TaskListIsland.roc`). For complex reactive apps that
-want signals and stores everywhere, import `pf.Signals` and `pf.SignalsUi`
-instead (as `examples/contacts` does): declare cells with `Signals.store`,
-read through `store.cells()`, and start with `Signals.program_store`.
-Annotate `cells` so Roc 0.1.0 builds the store once
-(xref:develop.adoc#gotchas[Recover from common mistakes]), and give a Signals
-store at least two cells because `roc check` rejects a single-field record
-builder.
+Release Explorer do). Choose the frontend up front by the shape of your data:
+
+* **Start in `pf.Tea`** when updates are event-driven, views are mostly forms,
+  editors, or static chrome, or large lists live in a worker behind
+  `TeaUi.paged_list`. Use `Tea.lazy` to skip unchanged subtrees and `Tea.keyed`
+  to reorder siblings with minimal moves.
+* **Embed a `Tea.island`** (with `Tea.island_store` and `Tea.emit_to_tea`) when
+  one screen inside a TEA app needs fine-grained reactive updates—such as the
+  drag-reorderable `SignalsUi.ordered_list` in `examples/todos`
+  (`src/TaskListIsland.roc`). Keep the boundary narrow: both TEA's `Model` and
+  the island's `Store` own a copy of shared state, serialize props and emitted
+  messages through `Wire.Sendable` and `StreamRemap`, and handle `NeedSync`
+  resyncs.
+* **Start in `pf.Signals` and `pf.SignalsUi`** (as `examples/contacts` does)
+  when the whole app revolves around high-frequency updates over large in-memory
+  tables or trees, or when you would otherwise mirror most of your state across
+  a `Tea.island` bridge. Declare cells with `Signals.store`, read through
+  `store.cells()`, and start with `Signals.program_store`. Annotate `cells` so
+  Roc 0.1.0 builds the store once
+  (xref:develop.adoc#gotchas[Recover from common mistakes]), and give a Signals
+  store at least two cells because `roc check` rejects a single-field record
+  builder.
+
+See xref:develop.adoc#tea-performance[Keep TEA updates fast] for how `Tea.lazy`
+works and how to keep TEA `update` mutations in place (`rc == 1`).
 
 The view:: Both `pf.TeaUi` and `pf.SignalsUi` (each conventionally imported
 `as Ui`) expose the same native AppKit builders: stacks, forms, scroll areas,
