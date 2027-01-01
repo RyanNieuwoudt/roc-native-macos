@@ -56,10 +56,17 @@ extension Host {
             guard cells.count <= columns.count else {
                 fatal("ui-form-grid: row has \(cells.count) cells for \(columns.count) columns")
             }
+            var column0: (node: Node, view: NSView)?
+            var column1: (node: Node, view: NSView)?
             for (column, cell) in cells.enumerated() {
                 guard let child = layoutChild(cell) else { continue }
                 children.append(child)
+                if column == 0 { column0 = (cell, child.view) }
+                else if column == 1 { column1 = (cell, child.view) }
                 rule.cells.append(.init(row: rule.rows, column: column, spans: column == cells.count - 1 && cells.count < columns.count))
+            }
+            if let column0, let column1 {
+                linkGridRowTitle(labelNode: column0.node, labelView: column0.view, controlNode: column1.node)
             }
             rule.rows += 1
         }
@@ -68,5 +75,25 @@ extension Host {
         grid.columns = columns
         item.content = .container(rule)
         hold(children, in: grid, of: item)
+    }
+
+    private func linkGridRowTitle(labelNode: Node, labelView: NSView, controlNode: Node) {
+        guard labelNode.name == "ui-text",
+              let label = labelView as? Label,
+              !(label is EditableLabel),
+              controlNode.name != "ui-text",
+              let control = controlNode.controlAccessibilityView,
+              control !== label,
+              control is NSControl || control is NSTextView || control is RadioGroup else { return }
+        let cell = (control as? NSControl)?.cell
+        guard control.accessibilityTitleUIElement() == nil,
+              cell?.accessibilityTitleUIElement() == nil,
+              control.accessibilityLabel()?.isEmpty != false,
+              cell?.accessibilityLabel()?.isEmpty != false,
+              control.accessibilityTitle()?.isEmpty != false,
+              cell?.accessibilityTitle()?.isEmpty != false else { return }
+        label.isControlTitle = true
+        control.setAccessibilityTitleUIElement(label)
+        cell?.setAccessibilityTitleUIElement(label)
     }
 }
