@@ -10,19 +10,41 @@ struct FileChoice {
     /// One of `filter_words` in FileInternal.roc for each filter. None takes every file.
     let filters: [String]
     let types: [UTTypeReference]
+    let prompt: String?
+    let message: String?
+    let directory: URL?
 
-    init(several: Bool = false, filters: String = "") {
+    init(several: Bool = false, filters: String = "", prompt: String? = nil, message: String? = nil, directory: URL? = nil) {
         self.several = several
         self.filters = filters.split(separator: "\n").map(String.init)
         types = self.filters.map { filter in
             guard let type = Self.type(of: filter) else { fatal("macOS has no file type for the filter \(filter)") }
             return type
         }
+        self.prompt = Self.nonEmpty(prompt)
+        self.message = Self.nonEmpty(message)
+        self.directory = directory
     }
 
     /// The attributes that `Ui.file_button` sends.
     init(of button: Node) {
-        self.init(several: button.attrs["multiple"] == "true", filters: button.attrs["filters"] ?? "")
+        self.init(
+            several: button.attrs["multiple"] == "true",
+            filters: button.attrs["filters"] ?? "",
+            prompt: button.attrs["prompt"],
+            message: button.attrs["message"],
+            directory: button.attrs["directory"].flatMap(Self.directoryURL(for:))
+        )
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    static func directoryURL(for path: String) -> URL? {
+        guard let trimmed = nonEmpty(path), trimmed.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: trimmed)
     }
 
     /// macOS makes a type for an ending that it does not know, and only files
@@ -32,13 +54,27 @@ struct FileChoice {
         case "audio": UTTypeReference("public.audio")
         case "image": UTTypeReference("public.image")
         case "video": UTTypeReference("public.movie")
-        default: filter.hasPrefix(".") ? UTTypeReference(filenameExtension: String(filter.dropFirst())) : nil
+        default:
+            if filter.hasPrefix(".") {
+                return UTTypeReference(filenameExtension: String(filter.dropFirst()))
+            }
+            if filter.hasPrefix("uti:") {
+                let id = String(filter.dropFirst(4))
+                return id.isEmpty ? nil : UTTypeReference(id)
+            }
+            return nil
         }
     }
 
     /// Swift's own `UTType` would need a library that the host does not link.
     static func limit(_ panel: NSSavePanel, to types: [UTTypeReference]) {
         panel.setValue(types, forKey: "allowedContentTypes")
+    }
+
+    func apply(to panel: NSSavePanel) {
+        if let prompt { panel.prompt = prompt }
+        if let message { panel.message = message }
+        if let directory { panel.directoryURL = directory }
     }
 
     private func takes(_ name: String) -> Bool {

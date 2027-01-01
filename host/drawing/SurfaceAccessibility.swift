@@ -108,7 +108,12 @@ struct SurfaceAccessibility {
                         element.setAccessibilityLabel(region.label)
                         layoutChanged = true
                     }
-                    if !Self.sameText(old.region.value, region.value) { element.setAccessibilityValue(region.value) }
+                    if !Self.sameText(old.region.value, region.value) {
+                        element.setAccessibilityValue(region.value)
+                        if surface.window != nil {
+                            NSAccessibility.post(element: element, notification: .valueChanged)
+                        }
+                    }
                     if old.region.area != region.area { layoutChanged = true }
                 } else {
                     element = SurfaceRegionElement.element(

@@ -21,9 +21,20 @@ enum FilePanelsModelTests {
         return batch
     }
 
-    static func pick(_ id: Int, several: Bool = false, filters: String = "") -> [UInt8] {
+    static func pick(_ id: Int, several: Bool = false, filters: String = "",
+                     prompt: String? = nil, message: String? = nil, directory: String? = nil) -> [UInt8] {
         var body: [UInt8] = [several ? 1 : 0]
         Wire.putStr(&body, filters)
+        if prompt != nil || message != nil || directory != nil {
+            for field in [prompt, message, directory] {
+                if let field {
+                    body.append(1)
+                    Wire.putStr(&body, field)
+                } else {
+                    body.append(0)
+                }
+            }
+        }
         return ServiceTableTests.effect(UInt64(id), kind: 59, body: body)
     }
 
@@ -218,6 +229,21 @@ enum FilePanelsModelTests {
                     throw CheckFailure(message: "The panel took a file that its filter dims.", file: #filePath, line: #line)
                 }
                 try check(reason == "the files panel takes only .csv files, and b.txt is not one" && panels.opens.count == 1, reason)
+            }
+        },
+        Case("FilePanelsModelTests.optionalPickMetadata") {
+            try ServiceTableTests.recording(.files) { host in
+                let files = try require(host.fileService, "Missing file service."), panels = ScriptedFilePanels()
+                files.filePanels = panels
+                host.apply(twoWindows())
+                try ask(pick(1, prompt: "Choose", message: "Pick CSV", directory: "/tmp"), in: 1, of: host)
+                try MainLoop.wait { !panels.opens.isEmpty }
+                guard case .open(let choice) = panels.opens[0].question else {
+                    throw CheckFailure(message: "Expected an open panel.", file: #filePath, line: #line)
+                }
+                try check(choice.prompt == "Choose" && choice.message == "Pick CSV"
+                          && choice.directory == URL(fileURLWithPath: "/tmp"),
+                          "Optional pick metadata was lost on the wire.")
             }
         },
     ]
