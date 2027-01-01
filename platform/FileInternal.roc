@@ -468,7 +468,7 @@ FileInternal := [].{
 			"\n",
 		)
 
-	PickFilesProps := { selection : [SingleFile, MultipleFiles] ?? SingleFile, filters : List(FileFilter) ?? [] }
+	PickFilesProps := { selection : [SingleFile, MultipleFiles] ?? SingleFile, filters : List(FileFilter) ?? [], folders : [Refuse, Take] ?? Refuse }
 	SaveFileProps := { suggested_name : Str }
 	SaveResult : [Saved(File), Canceled]
 	SaveError : [InvalidName, Unreadable, AccessDenied, DiskFull, TooManyHandles, Unavailable, NotGranted, Refused]

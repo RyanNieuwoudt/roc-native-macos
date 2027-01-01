@@ -3134,11 +3134,13 @@ SignalsUi := [].{
 	## A button that opens an open panel. The user can choose one file, or
 	## several with `selection: MultipleFiles`. `filters` limits the choice to
 	## the files that fit any of them, and an empty list takes every file.
+	## With `folders: Take` the user can choose folders too; filters apply only to files.
 	FileButtonProps(ctx) := {
 		focus_name : FocusName(ctx) ?? Unnamed,
 		on_files : Signals.FilesHandler(ctx),
 		selection : [SingleFile, MultipleFiles] ?? SingleFile,
 		filters : List(Files.FileFilter) ?? [],
+		folders : [Refuse, Take] ?? Refuse,
 		bezel : Bezel ?? Push,
 		tint : Tint ?? Standard,
 		icon : Icon ?? NoIcon,
@@ -3158,7 +3160,8 @@ SignalsUi := [].{
 			"ui-file-button",
 			button_attrs("normal", Signals.on_files(Change, props.on_files), { enabled: Signals.const(Bool.True), bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: Auto, squeeze: props.squeeze, focus_name: props.focus_name })
 				|> add_set("multiple", Look.bool_word(props.selection == MultipleFiles), "false")
-				|> add_set("filters", FileInternal.filter_words(props.filters), ""),
+				|> add_set("filters", FileInternal.filter_words(props.filters), "")
+				|> add_set("folders", Look.folders_word(props.folders), "refuse"),
 			[Signals.text_s(title)],
 		)
 

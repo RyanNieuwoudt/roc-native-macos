@@ -36,6 +36,25 @@ enum FileChoiceTests {
             try check(refusal("", "a", "b") == "takes one file, and the step gives it 2" && refusal("", "a", "b", several: true) == nil
                       && refusal("", several: true) != nil, "Wrong number of files.")
         },
+        Case("FileChoiceTests.folderSelection") {
+            let directory = "host/tests/corpus"
+            let choice = FileChoice(several: true, filters: ".csv", folders: true)
+            try check(choice.refusal(of: [directory, "a.csv"]) == nil, "A mixed choice refused a folder.")
+            try check(choice.refusal(of: [directory, "a.txt"]) != nil, "A mixed choice ignored its file filter.")
+            try check(FileChoice(filters: ".csv").refusal(of: [directory]) != nil, "A files-only filter ignored a folder path.")
+            try check(FileChoice().refusal(of: [directory]) == nil, "An unfiltered choice probed a folder path.")
+            try check(FileChoice(folders: true).refusal(of: [directory, "a.csv"]) != nil, "A single choice took two items.")
+        },
+        Case("FileChoiceTests.nativeOpenPanel") {
+            let systemDefault = NSOpenPanel().treatsFilePackagesAsDirectories
+            for (several, folders, filters) in [(false, false, ""), (true, false, ".csv"), (false, true, ".csv"), (true, true, ".csv\naudio")] {
+                let choice = FileChoice(several: several, filters: filters, folders: folders)
+                let panel = NativeFilePanels.openPanel(for: choice)
+                try check(panel.canChooseFiles && panel.canChooseDirectories == folders && panel.allowsMultipleSelection == several
+                          && panel.treatsFilePackagesAsDirectories == (folders ? true : systemDefault)
+                          && types(panel) == choice.types.map { $0.identifier }, "The native open panel lost its choice.")
+            }
+        },
         Case("FileChoiceTests.steps") {
             try ServiceTableTests.recording { host in
                 host.apply([0] + AlertTests.elem("ui-file-button", 1, in: 0) + AlertTests.attr("filters", ".csv", at: 1))

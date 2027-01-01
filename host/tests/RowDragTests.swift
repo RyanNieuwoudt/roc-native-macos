@@ -369,11 +369,13 @@ final class DragInfo: NSObject, NSDraggingInfo {
     private let source: NSView?
     let draggingPasteboard: NSPasteboard
 
-    init(from source: NSView?, with board: NSPasteboard = NSPasteboard(name: .drag)) { (self.source, draggingPasteboard) = (source, board) }
+    init(from source: NSView?, with board: NSPasteboard = NSPasteboard(name: .drag), operation: NSDragOperation = .move) {
+        (self.source, draggingPasteboard, draggingSourceOperationMask) = (source, board, operation)
+    }
 
     var draggingSource: Any? { source }
     var draggingDestinationWindow: NSWindow? { source?.window }
-    let draggingSourceOperationMask: NSDragOperation = .move
+    var draggingSourceOperationMask: NSDragOperation
     let draggingLocation = NSPoint.zero, draggedImageLocation = NSPoint.zero
     let draggedImage: NSImage? = nil
     let draggingSequenceNumber = 1

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct FileChoice {
     let several: Bool
+    let folders: Bool
     /// One of `filter_words` in FileInternal.roc for each filter. None takes every file.
     let filters: [String]
     let types: [UTTypeReference]
@@ -14,8 +15,10 @@ struct FileChoice {
     let message: String?
     let directory: URL?
 
-    init(several: Bool = false, filters: String = "", prompt: String? = nil, message: String? = nil, directory: URL? = nil) {
+    init(several: Bool = false, filters: String = "", folders: Bool = false,
+         prompt: String? = nil, message: String? = nil, directory: URL? = nil) {
         self.several = several
+        self.folders = folders
         self.filters = filters.split(separator: "\n").map(String.init)
         types = self.filters.map { filter in
             guard let type = Self.type(of: filter) else { fatal("macOS has no file type for the filter \(filter)") }
@@ -31,6 +34,7 @@ struct FileChoice {
         self.init(
             several: button.attrs["multiple"] == "true",
             filters: button.attrs["filters"] ?? "",
+            folders: button.attrs["folders"] == "take",
             prompt: button.attrs["prompt"],
             message: button.attrs["message"],
             directory: button.attrs["directory"].flatMap(Self.directoryURL(for:))
@@ -87,8 +91,18 @@ struct FileChoice {
     func refusal(of paths: [String]) -> String? {
         if paths.isEmpty { return "takes at least one file" }
         if !several, paths.count > 1 { return "takes one file, and the step gives it \(paths.count)" }
-        let names = paths.lazy.map { ($0 as NSString).lastPathComponent }
-        guard let name = names.first(where: { !takes($0) }) else { return nil }
+        var refusedName: String?
+        for path in paths {
+            if folders, !types.isEmpty {
+                var directory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue {
+                    continue
+                }
+            }
+            let name = (path as NSString).lastPathComponent
+            if refusedName == nil && !takes(name) { refusedName = name }
+        }
+        guard let name = refusedName else { return nil }
         return "takes only \(filters.joined(separator: ", ")) files, and \(name) is not one"
     }
 

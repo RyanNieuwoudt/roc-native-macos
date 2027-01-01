@@ -35,23 +35,23 @@ protocol FilePanels {
 }
 
 struct NativeFilePanels: FilePanels {
-    static func openPanel(for choice: FileChoice) -> NSOpenPanel {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.treatsFilePackagesAsDirectories = false
-        panel.allowsMultipleSelection = choice.several
-        FileChoice.limit(panel, to: choice.types)
-        choice.apply(to: panel)
-        return panel
-    }
-
     func open(_ choice: FileChoice, over window: NSWindow, chosen: @escaping @MainActor ([GivenFile]?) -> Void) -> FilePanel {
         let panel = Self.openPanel(for: choice)
         panel.beginSheetModal(for: window) { [weak panel] response in
             guard response == .OK, let panel else { return chosen(nil) }
             chosen(panel.urls.map { GivenFile($0 as NSURL) })
         }
+        return panel
+    }
+
+    static func openPanel(for choice: FileChoice) -> NSOpenPanel {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = choice.folders
+        panel.treatsFilePackagesAsDirectories = choice.folders
+        panel.allowsMultipleSelection = choice.several
+        FileChoice.limit(panel, to: choice.types)
+        choice.apply(to: panel)
         return panel
     }
 
@@ -529,21 +529,20 @@ package final class FileService: ServiceHandler {
         if kind == 60 {
             ask(request, { [filePanels] in filePanels.openFolder(over: $0, chosen: $1) }) { $0.open($1, for: request, in: $2) }
         } else {
-            let several = r.u8() != 0
-            let filters = r.str()
-            // Optional trailing fields keep existing `multiple:u8 filters:str` requests intact.
+            let several = r.u8() != 0, filters = r.str(), folders = r.u8() != 0
+            // Optional trailing fields keep existing `multiple:u8 filters:str folders:u8` requests intact.
             let prompt = r.remaining > 0 ? r.presence() : nil
             let message = r.remaining > 0 ? r.presence() : nil
             let directory = r.remaining > 0 ? r.presence().flatMap(FileChoice.directoryURL(for:)) : nil
-            let choice = FileChoice(several: several, filters: filters, prompt: prompt, message: message, directory: directory)
-            ask(request, { [filePanels] in filePanels.open(choice, over: $0, chosen: $1) }) { $0.open($1, for: request, in: $2) }
+            let choice = FileChoice(several: several, filters: filters, folders: folders, prompt: prompt, message: message, directory: directory)
+            ask(request, { [filePanels] in filePanels.open(choice, over: $0, chosen: $1) }) { $0.open($1, for: request, in: $2, folders: folders) }
         }
     }
 
     /// The user chose files, so the app gets them even if the window closes
     /// meanwhile. They open as those of a file button do.
-    private func open(_ files: [GivenFile], for request: ServiceRequest, in owner: WindowHost?) {
-        open(for: request, in: owner, { host, opened in host.openFiles({ files }, for: nil, opened) }) { $0.answer(request, $1) }
+    private func open(_ files: [GivenFile], for request: ServiceRequest, in owner: WindowHost?, folders: Bool) {
+        open(for: request, in: owner, { host, opened in host.openFiles({ files }, for: nil, folders: folders, opened) }) { $0.answer(request, $1) }
     }
 
     private func open(_ folder: GivenFile, for request: ServiceRequest, in owner: WindowHost?) {

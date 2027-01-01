@@ -242,8 +242,8 @@ These values last until the process exits.
 Files:: `Ui.file_button`, `Ui.drop_zone` and `Ui.paste_files` require xref:services.adoc#grants[`Grants.files`].
 What an app does with a `File` that it holds needs no grant. A file the user gives the app
 reaches it as a `File` handle, never as bytes. `file_button`, `drop_zone` and `paste_files` deliver
-`Received`, `{ files : List(File), folders : List(Files.Folder), refused : U64 }`. `folders` is empty, except for a
-`drop_zone` or `paste_files` with `folders: Take`. `refused` counts
+`Received`, `{ files : List(File), folders : List(Files.Folder), refused : U64 }`. `folders` is empty unless the
+picker, `drop_zone` or `paste_files` has `folders: Take`. `refused` counts
 everything else the user gave: folders that nobody takes, files that cannot be read, and what there is
 no room for. The page may hold 4,096 files and folders together, and gets folders until the app has 192 open, so that
 some of the 256 places stay for listing them. An event can carry refusals
@@ -276,7 +276,7 @@ over 32 MiB, a TIFF of more than 67 million pixels, those after the first 256 Mi
 goes when the app lets go of it. See xref:ui.adoc#edit-commands[Answer the commands of the Edit menu] for who gets a paste.
 See xref:files.adoc#work-with-files[Work with files the user gives the app].
 
-Folders:: A drop or a paste brings folders with `folders: Take`. `Files.pick_folder()` opens a panel for one folder. It answers `Ok(PickedFolder(folder))`,
+Folders:: A picker, drop or paste brings folders with `folders: Take`. `Files.pick_folder()` opens a panel for one folder. It answers `Ok(PickedFolder(folder))`,
 `Ok(Canceled)`, or an error as for files, and also `NotPermitted` if macOS allows no access to the
 folder and `TooManyHandles` if the app holds too many. A `Folder` is a handle to that folder. It
 stays the same one when the user renames or moves it. The page can keep it, compare it, read its `name` and
@@ -319,9 +319,10 @@ Errors of a folder:: A failure of a folder has one of these names:
 | `NotGranted`, `Refused` | The grant is missing, or the app has too many requests open. | `pick_folder`
 |===
 
-Asking for files:: `Files.pick_files({ selection, filters })` opens a files panel from a command in
+Asking for files:: `Files.pick_files({ selection, filters, folders })` opens a files panel from a command in
 the menu bar or a key. For a button in a window, use `Ui.file_button`, which needs no
-request. It requires xref:services.adoc#grants[`Grants.files`], and answers one of these once:
+request. With `folders: Take`, either picker also accepts folders; filters apply only to files.
+The request requires xref:services.adoc#grants[`Grants.files`], and answers one of these once:
 +
 [cols="1,2",options="header"]
 |===
