@@ -6,6 +6,7 @@ import HostCore
 @MainActor
 final class DockTile {
     private let screen: Settings.Screen
+    var reduceMotion: @MainActor () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private(set) var node: Node?
     private(set) var badge: String?
     private(set) var progress: TaskProgress = .idle
@@ -77,7 +78,7 @@ final class DockTile {
         guard screen == .live else { return }
         let tile = NSApp.dockTile
         tile.badgeLabel = badge
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = self.reduceMotion()
         if progress != .indeterminate || reduceMotion {
             stopTimer()
         }
@@ -123,7 +124,7 @@ final class DockTile {
     }
 
     private func startTimerIfNeeded() {
-        guard progress == .indeterminate, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, timer == nil else { return }
+        guard progress == .indeterminate, !reduceMotion(), timer == nil else { return }
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.redraw() }
         }
@@ -131,9 +132,9 @@ final class DockTile {
         self.timer = timer
     }
 
-    private func motionSettingsChanged() {
+    func motionSettingsChanged() {
         guard screen == .live, !halted, progress == .indeterminate else { return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if reduceMotion() {
             stopTimer()
             view?.animate(false)
         } else {
@@ -145,7 +146,7 @@ final class DockTile {
 
     private func redraw() {
         guard !halted, let view else { return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if reduceMotion() {
             stopTimer()
             view.animate(false)
             NSApp.dockTile.display()

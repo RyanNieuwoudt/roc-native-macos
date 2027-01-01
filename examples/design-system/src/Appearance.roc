@@ -104,7 +104,7 @@ Appearance := [].{
 				line("Motion", if (motion == Reduced) "Reduced" else "Full"),
 				line("Transparency", if (transparency == Reduced) "Reduced" else "Full"),
 				line("Colours", if (colors == Inverted) "Inverted" else "Normal"),
-				line("Differentiate Without Color", if (differentiate == Differentiate) "On" else "Off"),
+				line("Differentiate without colour", if (differentiate == Differentiate) "On" else "Off"),
 			],
 		)
 	}

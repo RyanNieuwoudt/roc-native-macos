@@ -313,7 +313,7 @@ Player := [].{
 					{ style: Caption1, color: SecondaryLabel, overflow: TruncateTail, width: Fill },
 				),
 				Ui.list(
-					{ label: "Presets", style: Plain, opening_height: 190, height: Fixed(190), width: Fill },
+					{ label: "Presets", style: Plain, opening_height: 214, height: Fixed(214), width: Fill },
 					items.map(
 						|p| Tea.keyed(
 							p.id,

@@ -6,7 +6,7 @@
     (expect-visible (list-row "Ada A. Liskov"))
     (expect-tree (list "Contacts")
       (list :rows 1 :with-views 1 :selected-count 1 :height _ :visible-from 0 :visible-to 0
-        :columns (name company city email) :headings ("Name" "Company" "City" "Email") :widths (155 125 95 175) :fill ("Email")
+        :columns (name company city email) :headings ("Name" "Company" "City" "Email") :widths (140 115 75 145) :fill ("Email")
         _))
     (expect-tree (list-row "Ada A. Liskov")
       (row :selected #t
@@ -20,7 +20,7 @@
     (expect-visible (list-row "Ada A. Liskov"))
     (expect-tree (list "Contacts")
       (list :rows 1 :with-views 1 :selected-count 1 :height _ :visible-from 0 :visible-to 0
-        :columns (email name company city) :headings ("Email" "Name" "Company" "City") :widths (175 155 125 95) :fill ("Email")
+        :columns (email name company city) :headings ("Email" "Name" "Company" "City") :widths (145 140 115 75) :fill ("Email")
         _))
     (expect-tree (list-row "Ada A. Liskov")
       (row :selected #t
@@ -35,7 +35,7 @@
     (expect-visible (list-row "Ada A. Liskov"))
     (expect-tree (list "Contacts")
       (list :rows 1 :with-views 1 :selected-count 1 :height _ :visible-from 0 :visible-to 0
-        :columns (name email company city) :headings ("Name" "Email" "Company" "City") :widths (155 175 125 95) :fill ("Email")
+        :columns (name email company city) :headings ("Name" "Email" "Company" "City") :widths (140 145 115 75) :fill ("Email")
         _))
     (expect-metric-delta turns 0)
     ; Email is highlighted after the move. Sort the Name column now
@@ -47,7 +47,7 @@
     (expect-sort "name" ascending)
     (expect-tree (list "Contacts")
       (list :rows 2 :with-views 2 :selected-count 1 :height _ :visible-from 0 :visible-to 1 :floating "L"
-        :columns (name email company city) :headings ("Name" "Email" "Company" "City") :widths (155 175 125 95) :fill ("Email")
+        :columns (name email company city) :headings ("Name" "Email" "Company" "City") :widths (140 145 115 75) :fill ("Email")
         :sort (name ascending)
         (row :section #t (text "L" :text-style headline))
         (row :selected #t
@@ -70,5 +70,5 @@
     (expect-visible (list-row "Ada A. Liskov"))
     (expect-tree (list "Contacts")
       (list :rows 1 :with-views 1 :selected-count 1 :height _ :visible-from 0 :visible-to 0
-        :columns (name email company city) :headings ("Name" "Email" "Company" "City") :widths (171 175 125 95) :fill ("Email")
+        :columns (name email company city) :headings ("Name" "Email" "Company" "City") :widths (156 140 115 75) :fill ("Email")
         _))))

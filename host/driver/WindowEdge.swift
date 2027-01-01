@@ -136,7 +136,7 @@ extension NSWindow {
         guard isVisible, windowNumber > 0 else { return }
         CATransaction.flush()
         let probe = NSPoint(x: 100, y: 100)
-        let defaultMode = RunLoop.Mode("kCFRunLoopDefaultMode")
+        let trackingMode = RunLoop.Mode("NSEventTrackingRunLoopMode")
         let deadline = HostClock.now() + 1_000_000_000
         var pause = timespec(tv_sec: 0, tv_nsec: 2_000_000)
         while HostClock.now() < deadline {
@@ -145,7 +145,7 @@ extension NSWindow {
                 windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
             ) else { return }
             NSApp.postEvent(event, atStart: true)
-            if let got = NSApp.nextEvent(matching: .mouseMoved, until: nil, inMode: defaultMode, dequeue: true),
+            if let got = NSApp.nextEvent(matching: .mouseMoved, until: nil, inMode: trackingMode, dequeue: true),
                got.windowNumber == windowNumber,
                abs(got.locationInWindow.x - probe.x) < 0.5,
                abs(got.locationInWindow.y - probe.y) < 0.5 {

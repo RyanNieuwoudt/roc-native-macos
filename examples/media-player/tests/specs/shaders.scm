@@ -63,13 +63,13 @@
                              (text "Presets" :text-style headline)
                              (spacer))
                            (text "Using Plasma Weave" :color secondary-label :text-style caption1)
-                           (list :rows 16 :with-views 10 :selected 9 :height 190 :visible-from 2 :visible-to 9
+                           (list :rows 16 :with-views 10 :selected 9 :height 214 :visible-from 1 :visible-to 9
+                             (row :views 1
+                               (text "Spectrum Bars"))
                              (row :views 1
                                (text "Echo Rings"))
                              (row :views 1
                                (text "Liquid Drift"))
-                             (row :views 1
-                               (text "Blur Corridor"))
                              (more))
                            (hstack :views 3
                              (button "New")

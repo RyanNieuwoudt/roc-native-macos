@@ -38,7 +38,7 @@ FormsValidation := [].{
 	empty_meta : FormMeta
 	empty_meta = FormMeta.({ touched: Set.empty(), blurred: Set.empty(), submitted: NotSubmitted })
 
-	## Applicative validation result that collects all [FieldError]s in field order via [map2].
+	## Applicative validation result that collects all [FieldError]s in field order via [Check.map2].
 	Check(a) := [Valid(a), Invalid(List(FieldError))].{
 		is_eq : _
 

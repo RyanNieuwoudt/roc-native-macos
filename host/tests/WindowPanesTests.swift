@@ -114,6 +114,10 @@ enum WindowPanesTests {
                 [sideField, contentField].contains(event.node) ? [0] + AlertTests.attr("value", String(decoding: event.payload, as: UTF8.self), at: event.node) : []
             }
             owner.window.orderFrontRegardless()
+            if let area = owner.window.screen?.visibleFrame, owner.window.frame.maxX + 100 > area.maxX {
+                owner.window.setFrameOrigin(NSPoint(x: area.minX, y: owner.window.frame.minY))
+            }
+            MainLoop.turn()
             owner.window.syncWindowServerFrame()
             let panes = try require(owner.panes, "The window has no panes.")
             move(panes, for: moving)

@@ -48,7 +48,7 @@
                              (text "Presets" :text-style headline)
                              (spacer))
                            (text "Using Echo Rings" :color secondary-label :text-style caption1)
-                           (list :rows 16 :with-views 8 :selected 2 :height 190 :visible-from 0 :visible-to 7
+                           (list :rows 16 :with-views 9 :selected 2 :height 214 :visible-from 0 :visible-to 8
                              (row :views 1
                                (text "Scope"))
                              (row :views 1
@@ -119,7 +119,7 @@
                              (text "Presets" :text-style headline)
                              (spacer))
                            (text "Using Scope" :color secondary-label :text-style caption1)
-                           (list :rows 16 :with-views 8 :selected 0 :height 190 :visible-from 0 :visible-to 7
+                           (list :rows 16 :with-views 9 :selected 0 :height 214 :visible-from 0 :visible-to 8
                              (row :views 1 :selected #t
                                (text "Scope"))
                              (row :views 1

@@ -8,6 +8,7 @@ enum DockTileTests {
     static let cases: [Case] = [
         Case("DockTileTests.nativeLifecycle") {
             let host = HostSplitTests.makeHost()
+            host.dockTile.reduceMotion = { false }
             defer { host.stop() }
             let tile = NSApp.dockTile
             host.apply([0] + AlertTests.elem("ui-vstack", 1, in: 0)
@@ -62,6 +63,7 @@ enum DockTileTests {
         Case("DockTileTests.viewlessSiblingsKeepTheirSlots", viewlessSiblingsKeepTheirSlots),
         Case("DockTileTests.reloadRetiresTheOldPresentation") {
             let old = HostSplitTests.makeHost()
+            old.dockTile.reduceMotion = { false }
             defer { old.retire() }
             old.apply([0] + AlertTests.elem("ui-dock-tile", 1, in: 0)
                 + AlertTests.attr("progress", "indeterminate", at: 1) + AlertTests.attr("badge", "text:old", at: 1))
@@ -74,6 +76,21 @@ enum DockTileTests {
             fresh.apply([0] + AlertTests.elem("ui-dock-tile", 1, in: 0) + AlertTests.attr("badge", "text:new", at: 1))
             try check(NSApp.dockTile.badgeLabel == "new" && fresh.dockTile.timer == nil,
                       "The fresh page could not mount its independent tile.")
+        },
+        Case("DockTileTests.reduceMotionPausesAndResumesTimer") {
+            final class Toggle: @unchecked Sendable { var reduced = true }
+            let host = HostSplitTests.makeHost()
+            let toggle = Toggle()
+            host.dockTile.reduceMotion = { toggle.reduced }
+            defer { host.stop() }
+            host.apply([0] + AlertTests.elem("ui-dock-tile", 1, in: 0) + AlertTests.attr("progress", "indeterminate", at: 1))
+            try check(host.dockTile.timer == nil, "Reduce Motion did not pause the indeterminate redraw timer.")
+            toggle.reduced = false
+            host.dockTile.motionSettingsChanged()
+            let resumed = try timer(host)
+            toggle.reduced = true
+            host.dockTile.motionSettingsChanged()
+            try check(!resumed.isValid && host.dockTile.timer == nil, "Re-enabling Reduce Motion did not stop the redraw timer.")
         },
         Case("DockTileTests.virtualStateNeverTouchesNativeTile") {
             let host = HostSplitTests.makeHost()

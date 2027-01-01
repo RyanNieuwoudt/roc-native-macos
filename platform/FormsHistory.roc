@@ -90,7 +90,7 @@ FormsHistory := [].{
 
 		## Merge `value` into the latest undo step when `label` matches and the redo tail is empty.
 		##
-		## Otherwise behaves identically to [push].
+		## Otherwise behaves identically to [UndoStack.push].
 		push_coalesced : UndoStack(s), { value : s, label : Str } -> UndoStack(s)
 		push_coalesced = |stack, { value, label }| {
 			can_merge = stack.future.is_empty() and match top_past(stack) {
@@ -118,55 +118,55 @@ FormsHistory := [].{
 
 		## Step backward one snapshot, moving the current state onto the redo stack.
 		undo : UndoStack(s) -> UndoStack(s)
-		undo = |stack| {
-			if stack.past_len == 0 {
-				return stack
+		undo = |UndoStack.({ snapshots, start, past_len, limit, future, current: cur, current_rev, saved_rev, next_rev })| {
+			if past_len == 0 {
+				return UndoStack.({ snapshots, start, past_len, limit, future, current: cur, current_rev, saved_rev, next_rev })
 			}
-			newest_idx = (stack.start + stack.past_len - 1) % stack.limit
-			prev = stack.snapshots.get(newest_idx) ?? crash "FormsHistory.undo: ring index out of bounds"
+			newest_idx = (start + past_len - 1) % limit
+			prev = snapshots.get(newest_idx) ?? crash "FormsHistory.undo: ring index out of bounds"
 			Snapshot.({ value: prev_value, rev: prev_rev, label }) = prev
-			pushed_future = stack.future.append(Snapshot.({ value: stack.current, rev: stack.current_rev, label }))
+			pushed_future = future.append(Snapshot.({ value: cur, rev: current_rev, label }))
 			UndoStack.(
 				{
-					snapshots: stack.snapshots,
-					start: stack.start,
-					past_len: stack.past_len - 1,
-					limit: stack.limit,
+					snapshots,
+					start,
+					past_len: past_len - 1,
+					limit,
 					future: pushed_future,
 					current: prev_value,
 					current_rev: prev_rev,
-					saved_rev: stack.saved_rev,
-					next_rev: stack.next_rev,
+					saved_rev,
+					next_rev,
 				},
 			)
 		}
 
 		## Step forward one snapshot, moving the current state back onto the undo stack.
 		redo : UndoStack(s) -> UndoStack(s)
-		redo = |stack| {
-			match stack.future.last() {
-				Err(_) => stack
-				Ok(Snapshot.({ value: next_value, rev: next_rev, label })) => {
-					snapshot = Snapshot.({ value: stack.current, rev: stack.current_rev, label })
-					(next_snapshots, next_start, next_len) = ring_push(stack.snapshots, stack.start, stack.past_len, stack.limit, snapshot)
+		redo = |UndoStack.({ snapshots, start, past_len, limit, future, current: cur, current_rev, saved_rev, next_rev })| {
+			match future.last() {
+				Err(_) => UndoStack.({ snapshots, start, past_len, limit, future, current: cur, current_rev, saved_rev, next_rev })
+				Ok(Snapshot.({ value: next_value, rev: next_rev_val, label })) => {
+					snapshot = Snapshot.({ value: cur, rev: current_rev, label })
+					(next_snapshots, next_start, next_len) = ring_push(snapshots, start, past_len, limit, snapshot)
 					UndoStack.(
 						{
 							snapshots: next_snapshots,
 							start: next_start,
 							past_len: next_len,
-							limit: stack.limit,
-							future: stack.future.drop_last(1),
+							limit,
+							future: future.drop_last(1),
 							current: next_value,
-							current_rev: next_rev,
-							saved_rev: stack.saved_rev,
-							next_rev: stack.next_rev,
+							current_rev: next_rev_val,
+							saved_rev,
+							next_rev,
 						},
 					)
 				}
 			}
 		}
 
-		## Mark the current revision as saved so [is_dirty] becomes `Bool.False`.
+		## Mark the current revision as saved so [UndoStack.is_dirty] becomes `Bool.False`.
 		mark_saved : UndoStack(s) -> UndoStack(s)
 		mark_saved = |stack| UndoStack.(
 			{
@@ -228,7 +228,7 @@ FormsHistory := [].{
 			Err(_) => NothingToRedo
 		}
 
-		## Number of available undo entries (never exceeds [max_depth]).
+		## Number of available undo entries (never exceeds [UndoStack.max_depth]).
 		undo_count : UndoStack(s) -> U64
 		undo_count = |stack| stack.past_len
 
@@ -244,7 +244,7 @@ FormsHistory := [].{
 		revision : UndoStack(s) -> U64
 		revision = |stack| stack.current_rev
 
-		## Revision identifier last passed to [mark_saved].
+		## Revision identifier last passed to [UndoStack.mark_saved].
 		saved_revision : UndoStack(s) -> U64
 		saved_revision = |stack| stack.saved_rev
 	}

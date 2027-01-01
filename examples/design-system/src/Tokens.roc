@@ -103,7 +103,7 @@ Tokens := [].{
 							section_headers: Scrolling,
 							columns: Columns([
 								{ key: "name", heading: "Name", width: Points(190), sort: Sortable },
-								{ key: "sample", heading: "Sample", width: Points(70) },
+								{ key: "sample", heading: "Sample", width: Points(115) },
 								{ key: "use", heading: "Use", width: Fill, min_width: 60, sort: Sortable },
 							]),
 							sort: model.token_sort,

@@ -26,7 +26,6 @@ final class ColumnHeader: NSTableHeaderView {
             return super.draw(dirtyRect)
         }
         let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let isInactive = window.map { !$0.isKeyWindow && !$0.isMainWindow } ?? false
         let dividerColor: NSColor = increaseContrast
             ? .labelColor.withAlphaComponent(0.55)
             : .separatorColor
@@ -57,16 +56,11 @@ final class ColumnHeader: NSTableHeaderView {
                 }
                 context.saveGraphicsState()
                 context.cgContext.clip(to: rect)
-                if isInactive {
-                    context.cgContext.setAlpha(0.85)
-                    context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
-                }
                 let cell = column.headerCell
                 cell.drawInterior(withFrame: rect, in: self)
                 if let sortedKey, let prototype = column.sortDescriptorPrototype, prototype.key == sortedKey {
                     cell.drawSortIndicator(withFrame: rect, in: self, ascending: sortedAscending, priority: 0)
                 }
-                if isInactive { context.cgContext.endTransparencyLayer() }
                 context.restoreGraphicsState()
             }
             drewPrevious = true
