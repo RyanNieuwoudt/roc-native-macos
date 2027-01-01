@@ -1173,7 +1173,7 @@ enum WindowFrameModelTests {
                 host.apply([0] + AlertTests.remove(2) + element("ui-vstack", 3, 1) + attr("height", "fixed:270", 3))
                 try check(!owner.flexible && owner.state == .zoomed, "Replacing the scroll area should keep the window zoomed.")
                 try check(app.windowShouldZoom(window, toFrame: window.frame), "A zoomed window must let the user restore it after the layout changes.")
-                try MainLoop.wait { reportWords == ["normal", "zoomed", "normal"] }
+                try MainLoop.wait { reportWords == ["normal", "zoomed", "normal"] && host.pending.posted == 0 }
                 try check(owner.state == .normal && reportWords == ["normal", "zoomed", "normal"], "Report both sides of the zoom transition.")
                 try check(window.contentView?.frame.height == owner.page.fit().height,
                           "After restore the now rigid page should fit its new content.")

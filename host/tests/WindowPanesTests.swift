@@ -115,7 +115,7 @@ enum WindowPanesTests {
             }
             owner.window.orderFrontRegardless()
             if let area = owner.window.screen?.visibleFrame, owner.window.frame.maxX + 100 > area.maxX {
-                owner.window.setFrameOrigin(NSPoint(x: area.minX, y: owner.window.frame.minY))
+                owner.window.setFrameOrigin(NSPoint(x: area.minX.rounded(), y: owner.window.frame.minY.rounded()))
             }
             MainLoop.turn()
             try MainLoop.wait { host.pending.posted == 0 && MainActorFIFO.shared.isIdle }

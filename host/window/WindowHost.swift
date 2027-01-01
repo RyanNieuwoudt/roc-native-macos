@@ -711,8 +711,13 @@ final class WindowHost {
                         host?.placeDocument(self)
                     } else if !simulatesPresentation {
                         window.center()
+                        let origin = window.frame.origin
+                        window.setFrameOrigin(NSPoint(x: origin.x.rounded(), y: origin.y.rounded()))
                     }
-                case .centered: window.center()
+                case .centered:
+                    window.center()
+                    let origin = window.frame.origin
+                    window.setFrameOrigin(NSPoint(x: origin.x.rounded(), y: origin.y.rounded()))
                 case .at:
                     if let (requested, visible) = screen {
                         window.setFrameTopLeftPoint(WindowFrame.clampTopLeft(requested, frame: window.frame.size, visible: visible))
