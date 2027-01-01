@@ -545,7 +545,11 @@ extension Host {
     /// How many folders the page can take from what a person gives at `target`: none, unless the
     /// app says that it takes them. A folder counts for no more until a job lists it.
     private func folderRoom(at target: Node) -> Int {
-        target.attrs["folders"] == "take" ? max(0, min(pageHandles.free(of: .folder), FolderEntry.freePlaces)) : 0
+        folderRoom(taking: target.attrs["folders"] == "take")
+    }
+
+    private func folderRoom(taking folders: Bool) -> Int {
+        folders ? max(0, min(pageHandles.free(of: .folder), FolderEntry.freePlaces)) : 0
     }
 
     /// Take what a person dropped on a zone. Its pasteboard is read now, while macOS delivers the drop.
@@ -646,11 +650,12 @@ extension Host {
     /// the job was cancelled. Close an open group of answers first, because it
     /// keeps handles that its handlers let go.
     @discardableResult
-    func openFiles(_ list: @escaping @Sendable () -> [GivenFile?], for owner: WindowHost?, onStall: (@Sendable () -> Void)? = nil,
+    func openFiles(_ list: @escaping @Sendable () -> [GivenFile?], for owner: WindowHost?, onStall: (@Sendable () -> Void)? = nil, folders: Bool = false,
                    _ opened: @escaping @MainActor @Sendable (OpenedFiles, InFlightClaim) -> Void) -> FileJob? {
         let room = pageHandles.free(of: .file)
+        let folderRoom = folderRoom(taking: folders)
         return openGiven(for: owner, onStall: onStall, { job in
-            let result = OpenedFiles(job.next() ? list() : [], room: room, job)
+            let result = OpenedFiles(job.next() ? list() : [], room: room, folderRoom: folderRoom, job)
             return (result, result.opens)
         }, opened)
     }

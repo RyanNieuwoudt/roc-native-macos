@@ -25,7 +25,7 @@ when it shows the file button or the drop zone.
 
 Connect both ways of giving the app files to the same handler. Each event
 carries the accepted files and a count of what was refused, such as a file that can't be read.
-With `folders: Take` a drop zone and a paste take folders too (xref:files.adoc#read-a-folder[Read a folder]).
+With `folders: Take` a picker, drop zone or paste takes folders too (xref:files.adoc#read-a-folder[Read a folder]).
 Show that count, because an event can bring nothing else.
 A drop from Mail, Photos or a browser arrives when the other app has written its files, which can take a while.
 The zone shows that by itself. A drop can bring thousands of files, and a
@@ -236,8 +236,8 @@ list `Grants.workers` beside `Grants.files`. Ask with `Tea.send`, as for files:
 include::../tests/apps/folders/src/main.roc[tag=pick-folder]
 ----
 
-A drop zone and `Ui.paste_files` give folders to an app that asks for them with `folders: Take`. Without it,
-a folder counts in `refused`:
+A picker, drop zone and `Ui.paste_files` give folders to an app that asks for them with `folders: Take`.
+Without it, the panel does not let the user select folders, and a dropped or pasted folder counts in `refused`:
 
 [source,roc]
 ----
@@ -476,6 +476,11 @@ Use an ending for a format of its own, such as `"vcf"` in Contacts, and `Audio`,
 any file, as Checksum does. A user can still choose a file with the right ending and the wrong
 contents, so handle that too. Add `selection: MultipleFiles` if the app
 can use several files at once.
+Add `folders: Take` to either picker to let the user choose files and folders
+together. File packages such as `.app` bundles are treated as directories in this panel.
+The filter applies only to files. The `Received` value separates
+file and folder handles and counts items that could not be opened in `refused`;
+tell the user when that count is nonzero. A single selection may be either kind.
 See xref:services.adoc#effects[Effects] for the rules of a file filter.
 
 [#save-a-report]

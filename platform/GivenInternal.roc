@@ -9,8 +9,8 @@ import ServiceWire
 ## What the user gives the app in one pick, drop or paste, and how it gets to a handler.
 GivenInternal := [].{
 
-	## What the user gave in one pick, drop or paste. `folders` is for a drop zone or a
-	## `Ui.paste_files` with `folders: Take`, and is empty everywhere else. `refused` counts
+	## What the user gave in one pick, drop or paste. `folders` contains folders when
+	## the receiver has `folders: Take`. `refused` counts
 	## the other things that did not arrive: folders where none are taken, files that
 	## cannot be read, pictures that are too large, and what there is no room for: the page may hold 4,096 files and
 	## folders together, and gets folders until the app has 192 open. Tell the user when it is not zero.
@@ -86,18 +86,18 @@ GivenInternal := [].{
 	}
 }
 
-## `multiple:u8 filters:str`, as a file button's attributes.
+## `multiple:u8 filters:str folders:u8`, as a file button's attributes.
 pick_payload : FileInternal.PickFilesProps -> List(U8)
-pick_payload = |FileInternal.PickFilesProps.({ selection, filters })| {
+pick_payload = |FileInternal.PickFilesProps.({ selection, filters, folders })| {
 	several = match selection {
 		SingleFile => 0
 		MultipleFiles => 1
 	}
-	ServiceWire.put_str([several], FileInternal.filter_words(filters))
+	ServiceWire.put_str([several], FileInternal.filter_words(filters)).append(if (folders == Take) 1 else 0)
 }
 
-expect pick_payload({}) == [0, 0, 0, 0, 0]
-expect pick_payload({ selection: MultipleFiles, filters: ["csv", Audio] }) == ServiceWire.put_str([1], ".csv\naudio")
+expect pick_payload({}) == [0, 0, 0, 0, 0, 0]
+expect pick_payload({ selection: MultipleFiles, filters: ["csv", Audio], folders: Take }) == ServiceWire.put_str([1], ".csv\naudio").append(1)
 
 pick_outcome : EngineHost.ServiceOutcome -> Try(GivenInternal.PickFilesResult, GivenInternal.PickFilesError)
 pick_outcome = |outcome| match outcome {

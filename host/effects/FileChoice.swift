@@ -7,12 +7,14 @@ import UniformTypeIdentifiers
 @MainActor
 struct FileChoice {
     let several: Bool
+    let folders: Bool
     /// One of `filter_words` in FileInternal.roc for each filter. None takes every file.
     let filters: [String]
     let types: [UTTypeReference]
 
-    init(several: Bool = false, filters: String = "") {
+    init(several: Bool = false, filters: String = "", folders: Bool = false) {
         self.several = several
+        self.folders = folders
         self.filters = filters.split(separator: "\n").map(String.init)
         types = self.filters.map { filter in
             guard let type = Self.type(of: filter) else { fatal("macOS has no file type for the filter \(filter)") }
@@ -22,7 +24,7 @@ struct FileChoice {
 
     /// The attributes that `Ui.file_button` sends.
     init(of button: Node) {
-        self.init(several: button.attrs["multiple"] == "true", filters: button.attrs["filters"] ?? "")
+        self.init(several: button.attrs["multiple"] == "true", filters: button.attrs["filters"] ?? "", folders: button.attrs["folders"] == "take")
     }
 
     /// macOS makes a type for an ending that it does not know, and only files
@@ -51,8 +53,18 @@ struct FileChoice {
     func refusal(of paths: [String]) -> String? {
         if paths.isEmpty { return "takes at least one file" }
         if !several, paths.count > 1 { return "takes one file, and the step gives it \(paths.count)" }
-        let names = paths.lazy.map { ($0 as NSString).lastPathComponent }
-        guard let name = names.first(where: { !takes($0) }) else { return nil }
+        var refusedName: String?
+        for path in paths {
+            if folders, !types.isEmpty {
+                var directory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue {
+                    continue
+                }
+            }
+            let name = (path as NSString).lastPathComponent
+            if refusedName == nil && !takes(name) { refusedName = name }
+        }
+        guard let name = refusedName else { return nil }
         return "takes only \(filters.joined(separator: ", ")) files, and \(name) is not one"
     }
 
