@@ -5,7 +5,9 @@ import HostCore
 final class PopoverKind: ElementHandler, ElementKind {
     static let names = ["ui-popover"]
 
-    func isPaintOnly(_ attr: String) -> Bool { attr == "label" || attr == "presentation" || attr == "background" }
+    func isPaintOnly(_ attr: String) -> Bool {
+        attr == "label" || attr == "presentation" || attr == "background" || attr == "behavior"
+    }
 
     var refreshesWithoutViewOnRealize: Bool { true }
 
@@ -24,6 +26,11 @@ final class PopoverKind: ElementHandler, ElementKind {
         guard let host else { return false }
         switch name {
         case "background": host.markChildren(n)
+        case "behavior":
+            switch value ?? "transient" {
+            case "transient", "semitransient", "application-defined": host.markChildren(n)
+            case let word: fatal("ui-popover: unknown behavior \(word)")
+            }
         case "presentation":
             switch value ?? "dismissed" {
             case "dismissed": break
