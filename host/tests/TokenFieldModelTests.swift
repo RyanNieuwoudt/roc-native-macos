@@ -1250,10 +1250,9 @@ extension TokenFieldModelTests {
                                                  "requests": .list(f.requests.map { .list($0.map(ItfValue.text)) })]),
                               stopped: stopped)
             }
-            func add(_ request: [String], at place: Int?) throws {
-                guard let at = place, at >= 0, at <= request.count,
-                      request.count >= committed.count else { throw ItfProblem("Invalid native insertion in model trace.") }
-                let additions = Array(request.dropFirst(at).prefix(request.count - committed.count))
+            func add(_ additions: [String], at place: Int?) throws {
+                guard let at = place, at >= 0, at <= committed.count,
+                      !additions.isEmpty else { throw ItfProblem("Invalid native insertion in model trace.") }
                 if draft {
                     let editor = try f.focus()
                     // Replace the draft in the same native edit. Updating the
@@ -1268,6 +1267,15 @@ extension TokenFieldModelTests {
                     try f.read(additions.joined(separator: ","))
                 }
             }
+            func pickedTokens(_ step: ItfTrace.State) throws -> [String] {
+                guard case .list(let items) = step.picks["pending"] else {
+                    throw ItfProblem("Missing pending tokens in \(step.action).")
+                }
+                return try items.map {
+                    guard case .text(let text) = $0 else { throw ItfProblem("A pending token must be text.") }
+                    return text
+                }
+            }
             try report(.step(failure("Swift stopped during \(step.action)", stopped: true).description))
             do {
                 switch step.action {
@@ -1276,8 +1284,7 @@ extension TokenFieldModelTests {
                     f.host.apply([0] + Fixture.tokens(try expected.tokens("engineTokens")))
                 case "hold": gesture = try f.hold()
                 case "addWaiting":
-                    let shown = try expected.tokens("committedTokens")
-                    try add(shown, at: step.picks["at"]?.int)
+                    try add(try pickedTokens(step), at: step.picks["at"]?.int)
                 case "removeWaiting":
                     let editor = try f.focus()
                     editor.setSelectedRange(NSRange(location: try require(step.picks["at"]?.int, "Missing the place."), length: 1))
@@ -1330,7 +1337,7 @@ extension TokenFieldModelTests {
                             }
                         }
                         if edit.action == "shouldAdd" {
-                            try add(request, at: edit.picks["at"]?.int)
+                            try add(try pickedTokens(edit), at: edit.picks["at"]?.int)
                         } else {
                             f.field.request(request, node: f.node, host: f.host)
                         }

@@ -42,6 +42,7 @@ final class TintedRowView: NSTableRowView {
     }
 
     private let tint: NSColor?, shape: SelectionShape, hasGround: Bool
+    private var displayObserver: DisplayOptionsObserver?
 
     /// Lays the row out again once it is in sight.
     weak var pool: RowViewPool?
@@ -54,6 +55,27 @@ final class TintedRowView: NSTableRowView {
     }
 
     required init?(coder: NSCoder) { fatal("TintedRowView is not archived") }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            if displayObserver == nil {
+                displayObserver = DisplayOptionsObserver { [weak self] in self?.displayOptionsChanged() }
+            }
+        } else {
+            displayObserver = nil
+        }
+    }
+
+    private func displayOptionsChanged() {
+        needsDisplay = true
+        if let table = superview as? any RowTable {
+            table.colorLines()
+            table.needsDisplay = true
+        } else {
+            superview?.needsDisplay = true
+        }
+    }
 
     /// The line under a row begins at its text, and stops short of a selected neighbour. AppKit
     /// places it with the row, and does not do so again for a row view that draws its own selection.

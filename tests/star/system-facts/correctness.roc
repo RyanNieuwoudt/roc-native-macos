@@ -15,8 +15,8 @@ target = Star.suite([
 		show: Str.inspect,
 		examples: [
 			Fuzz.example({ name: "default", revision: "1", make: || { initial: 0, changes: [] } }),
-			Fuzz.example({ name: "restore", revision: "1", make: || { initial: 31, changes: [0, 2, 4, 6, 8] } }),
-			Fuzz.example({ name: "last-wins", revision: "1", make: || { initial: 21, changes: [1, 0, 1, 7, 9, 4, 2, 8, 3, 5] } }),
+			Fuzz.example({ name: "restore", revision: "1", make: || { initial: 63, changes: [0, 2, 4, 6, 8, 10] } }),
+			Fuzz.example({ name: "last-wins", revision: "1", make: || { initial: 21, changes: [1, 0, 1, 7, 9, 11, 4, 2, 8, 10, 3, 5] } }),
 		],
 	}),
 ])
@@ -29,16 +29,17 @@ names = [
 	"(prefers-reduced-motion: reduce)",
 	"(prefers-reduced-transparency: reduce)",
 	"(inverted-colors: inverted)",
+	"(prefers-differentiate-without-color: differentiate)",
 ]
 
-## The decoder exposes exactly the five independent declarations above.
+## The decoder exposes exactly the six independent declarations above.
 expect SystemFacts.queries == names
 
-## Decode the five independent bits directly. Compare the entire record
+## Decode the six independent bits directly. Compare the entire record
 ## after every write, including repeated writes and changes back to normal.
 holds : { initial : U8, changes : List(U8) } -> Bool
 holds = |{ initial, changes }| {
-	pairs = names.map_with_index(|name, i| (name, if (initial.to_u64() // ([1.U64, 2, 4, 8, 16].get(i) ?? 1) % 2 == 1) Matches else DoesNotMatch))
+	pairs = names.map_with_index(|name, i| (name, if (initial.to_u64() // ([1.U64, 2, 4, 8, 16, 32].get(i) ?? 1) % 2 == 1) Matches else DoesNotMatch))
 	lookup = |name| pairs.find_first(|(key, _)| key == name).map_ok(|(_, found)| found).map_err(|_| Undeclared)
 	for omitted in names {
 		if SystemFacts.from_matches(|name| if (name == omitted) Err(Undeclared) else lookup(name)) != Err(Undeclared(omitted)) {
@@ -51,6 +52,7 @@ holds = |{ initial, changes }| {
 		motion: if (initial // 4 % 2 == 1) Reduced else Full,
 		transparency: if (initial // 8 % 2 == 1) Reduced else Full,
 		colors: if (initial // 16 % 2 == 1) Inverted else Normal,
+		differentiate: if (initial // 32 % 2 == 1) Differentiate else Standard,
 	}
 	decoded = SystemFacts.from_matches(lookup)
 	if decoded != Ok($expected) {
@@ -58,7 +60,7 @@ holds = |{ initial, changes }| {
 	}
 	var $actual = decoded ?? SystemFacts.usual
 	for byte in changes {
-		which = byte % 10
+		which = byte % 12
 		next : SystemFacts.Change
 		next = match which {
 			0 => Scheme(Light)
@@ -70,7 +72,9 @@ holds = |{ initial, changes }| {
 			6 => Transparency(Full)
 			7 => Transparency(Reduced)
 			8 => Colors(Normal)
-			_ => Colors(Inverted)
+			9 => Colors(Inverted)
+			10 => Differentiate(Standard)
+			_ => Differentiate(Differentiate)
 		}
 		$actual = $actual.apply(next)
 		$expected = match which // 2 {
@@ -78,7 +82,8 @@ holds = |{ initial, changes }| {
 			1 => { ..$expected, contrast: if (which == 3) Increased else Standard }
 			2 => { ..$expected, motion: if (which == 5) Reduced else Full }
 			3 => { ..$expected, transparency: if (which == 7) Reduced else Full }
-			_ => { ..$expected, colors: if (which == 9) Inverted else Normal }
+			4 => { ..$expected, colors: if (which == 9) Inverted else Normal }
+			_ => { ..$expected, differentiate: if (which == 11) Differentiate else Standard }
 		}
 		if $actual != $expected {
 			return False
@@ -88,4 +93,4 @@ holds = |{ initial, changes }| {
 }
 
 ## Exercise all launch settings against the same interleaved trace.
-expect List.repeat({}, 32).map_with_index(|_, i| i.to_u8_wrap()).all(|initial| holds({ initial, changes: [9, 3, 7, 1, 5, 8, 6, 4, 2, 0] }))
+expect List.repeat({}, 64).map_with_index(|_, i| i.to_u8_wrap()).all(|initial| holds({ initial, changes: [11, 9, 3, 7, 1, 5, 10, 8, 6, 4, 2, 0] }))

@@ -62,6 +62,12 @@ Commands := [].{
 							enabled: Queue.can_next(queue),
 							icon: Symbol("forward.fill"),
 						}),
+						Ui.menu_separator(),
+						Ui.menu_action({
+							title: "Sync Test",
+							on_run: ReplaceAsked(SyncTest),
+							key: Key(Ui.command_key("t").with_alt().with_shift()),
+						}),
 					],
 				),
 			],

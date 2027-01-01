@@ -13,6 +13,7 @@ import Look
 import Program
 import ServiceWire
 import StreamRemap
+import Versioned
 import Wire
 import WorkerRuntime
 
@@ -95,13 +96,16 @@ TeaRuntime := [].{
 		children : List(VNode(msg)),
 	}
 
+	## Cache key for a memoized `Lazy` subtree.
+	MemoKey : [StrKey(Str), PairKey(U64, U64)]
+
 	## Declarative virtual node tree produced by a TEA `view`.
 	VNode(msg) :: [
 		Elem(ElemProps(msg)),
 		Text(Str),
 		Empty,
 		Fragment(List(VNode(msg))),
-		Lazy({ key : [NoKey, Key(Str)], memo : Str, thunk : () -> VNode(msg) }),
+		Lazy({ key : [NoKey, Key(Str)], memo : MemoKey, thunk : () -> VNode(msg) }),
 		Island({ key : Str, props : List(U8), mount : IslandMount, on_emit : List(U8) -> msg }),
 	]
 
@@ -183,7 +187,23 @@ TeaRuntime := [].{
 	## Build a memoized subtree keyed by `memo`. When the previous mounted node at
 	## the same slot is `Lazy` with an equal memo key, the thunk is skipped and 0 bytes are emitted.
 	lazy : Str, (() -> VNode(msg)) -> VNode(msg)
-	lazy = |memo, thunk| VNode.Lazy({ key: NoKey, memo, thunk })
+	lazy = |memo_key, thunk| VNode.Lazy({ key: NoKey, memo: StrKey(memo_key), thunk })
+
+	## Build a memoized subtree keyed by an `(id, rev)` integer pair without
+	## allocating a string memo key.
+	memo : U64, U64, (() -> VNode(msg)) -> VNode(msg)
+	memo = |id, rev, thunk| VNode.Lazy({ key: NoKey, memo: PairKey(id, rev), thunk })
+
+	## Build a memoized subtree keyed by a [Versioned] value's `(id, rev)`.
+	## Extracts `id`, `rev`, and `value` before constructing the thunk so the
+	## closure retains only the inner value, not the [Versioned] wrapper.
+	lazy_versioned : Versioned(a), (a -> VNode(msg)) -> VNode(msg)
+	lazy_versioned = |versioned, build| {
+		id = Versioned.id(versioned)
+		rev = Versioned.rev(versioned)
+		value = Versioned.value(versioned)
+		TeaRuntime.memo(id, rev, || build(value))
+	}
 
 	## Embed a live Signals-inside-TEA island with typed `Wire.Sendable` props and emitted messages.
 	island : { key : Str, props : props, mount : Island(props, emit), on_emit : emit -> msg } -> VNode(msg)
@@ -282,7 +302,7 @@ TeaRuntime := [].{
 		VNode.Text(s) => VNode.Text(s)
 		VNode.Empty => VNode.Empty
 		VNode.Fragment(items) => VNode.Fragment(items.map(|child| map_view(child, f)))
-		VNode.Lazy({ key, memo, thunk }) => VNode.Lazy({ key, memo, thunk: || map_view(thunk(), f) })
+		VNode.Lazy({ key, memo: memo_key, thunk }) => VNode.Lazy({ key, memo: memo_key, thunk: || map_view(thunk(), f) })
 		VNode.Island({ key, props, mount, on_emit }) => VNode.Island({ key, props, mount, on_emit: |bytes| f(on_emit(bytes)) })
 		VNode.Elem({ tag, key, attrs, props, listeners, focus_name, children }) =>
 			VNode.Elem({
@@ -477,7 +497,7 @@ Mounted :: [
 	),
 	MText({ id : U32, text : Str }),
 	MEmpty({ id : U32 }),
-	MLazy({ sibling_key : [NoKey, Key(Str)], memo : Str, inner : Mounted }),
+	MLazy({ sibling_key : [NoKey, Key(Str)], memo : TeaRuntime.MemoKey, inner : Mounted }),
 	MIsland({ id : U32, slot : U32, key : Str, props : List(U8) }),
 ]
 
@@ -1809,6 +1829,13 @@ set_focus_name = |focus_map, node_id, old_name, new_name| {
 	}
 }
 
+memo_key_eq : TeaRuntime.MemoKey, TeaRuntime.MemoKey -> Bool
+memo_key_eq = |a, b| match (a, b) {
+	(StrKey(s1), StrKey(s2)) => s1 == s2
+	(PairKey(id1, rev1), PairKey(id2, rev2)) => id1 == id2 and rev1 == rev2
+	_ => Bool.False
+}
+
 diff_node : List(U8), DiffTx, MsgCtx(msg), U32, U32, Mounted, TeaRuntime.VNode(msg) -> (Mounted, List(U8), DiffTx, MsgCtx(msg))
 diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| match (old_node, new_node) {
 	(MText({ id, text: old_text }), TeaRuntime.VNode.Text(new_text)) =>
@@ -1820,7 +1847,7 @@ diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| ma
 		}
 	(MEmpty(_), TeaRuntime.VNode.Empty) => (old_node, bytes, tx, mctx)
 	(MLazy({ sibling_key: _, memo: old_memo, inner: old_inner }), TeaRuntime.VNode.Lazy({ key: new_key, memo: new_memo, thunk: new_thunk })) =>
-		if old_memo == new_memo {
+		if memo_key_eq(old_memo, new_memo) {
 			# O(1) memoized skip: thunk is NOT called and 0 bytes are emitted.
 			(MLazy({ sibling_key: new_key, memo: old_memo, inner: old_inner }), bytes, tx, mctx)
 		} else {
@@ -4205,4 +4232,63 @@ expect {
 	(_s1, b1, _w1) = (d.event)(s0, b0, w0, 1, 1, [])
 	has_opcode_bytes(b1, ServiceWire.put_str([37], "Tea: focus target \"missing-input\" is not mounted"))
 		and has_opcode_bytes(b1, ServiceWire.put_str([37], "Tea: scroll_into_view target \"missing-row\" is not mounted"))
+}
+
+## `PairKey` memoization skips unchanged `memo` and `map_view(lazy_versioned(...))`
+## thunks with 0 emitted bytes, and misses when two distinct `Versioned`
+## instances at the same `rev == 0` are swapped in the same slot.
+expect {
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| ({ tick: 0.U64, item: Versioned.new(1, "alpha") }, TeaRuntime.none()),
+		update: |m, _| {
+			next_tick = m.tick + 1
+			next_item = if (next_tick == 2) Versioned.new(2, "beta") else m.item
+			({ tick: next_tick, item: next_item }, TeaRuntime.none())
+		},
+		view: |m|
+			t_elem(
+				"ui-vstack",
+				NoKey,
+				[],
+				[],
+				[{ event: "tick", kind: 0, policies: 0, handler: Tap(Tick) }],
+				Unnamed,
+				[
+					TeaRuntime.memo(
+						10,
+						0,
+						||
+							if m.tick > 0 {
+								crash "memo PairKey thunk should not re-run when (id, rev) is unchanged"
+							} else {
+								TeaRuntime.text("memo")
+							},
+					),
+					TeaRuntime.map_view(
+						TeaRuntime.lazy_versioned(
+							m.item,
+							|label|
+								if m.tick == 1 {
+									crash "mapped lazy_versioned thunk should not re-run when PairKey is unchanged"
+								} else {
+									t_elem("ui-button", NoKey, [], [], [{ event: "click", kind: 0, policies: 0, handler: Tap(Inner) }], Unnamed, [TeaRuntime.text(label)])
+								},
+						),
+						|_| Tick,
+					),
+				],
+			),
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	# Turn 1: tick 0 -> 1, both PairKey memo and mapped lazy_versioned keep identical keys -> 0 bytes.
+	(s1, b1, w1) = (d.event)(s0, b0, w0, 1, 1, [])
+	# Turn 2: swap Versioned id 1 -> id 2 with both at rev == 0 -> cache miss, SETTEXT node 4 to "beta".
+	(s2, b2, _w2) = (d.event)(s1, b1, w1, 1, 1, [])
+	b1.is_empty()
+		and s1.counters.settexts == s0.counters.settexts
+		and s2.counters.settexts == s1.counters.settexts + 1
+		and has_opcode_bytes(b2, ServiceWire.put_str(ServiceWire.put_u32([12], 4), "beta"))
 }

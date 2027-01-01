@@ -161,7 +161,7 @@ extension Host {
         awaitingPresentation.removeAll { $0 === owner }
         ownership.present(owner, false)
         owner.closePopovers()
-        if let root = owner.root { owner.leaveHover(root) }
+        owner.pointerLeft()
         if wasOpen {
             owner.leaveScreen()
             owner.leftDock()
@@ -210,7 +210,7 @@ extension Host {
     /// The person clicked the app's icon in the Dock or opened the app again. With a
     /// window on the screen or in the Dock, macOS does what is usual.
     func reopen(_ requests: OpenRequests) -> Bool {
-        guard ownership.hidden == documentWindows.count, !documentWindows.isEmpty else { return true }
+        guard ownership.hidden == documentWindows.count, !documentWindows.isEmpty || (isMultiWindow && !lifecycle.quitOnLastClose) else { return true }
         requests.addReopened()
         return false
     }

@@ -140,7 +140,7 @@ enum InputOrderTests {
                         host.primaryWindow.editAnswers.paste(nil)
                     } else {
                         let zone = try require(host.node(71).view as? DropZoneView, "Missing drop zone.")
-                        try check(zone.performDragOperation(DragInfo(from: nil, with: board)), "The drop zone refused a file.")
+                        try check(zone.performDragOperation(DragInfo(from: nil, with: board, operation: .copy)), "The drop zone refused a file.")
                     }
                     try settle(host)
                     try expect([commit, isPaste ? "paste" : "drop"], "Files overtook the text that was being edited.")

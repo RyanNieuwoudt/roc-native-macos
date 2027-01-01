@@ -6,7 +6,7 @@
     (fill (text-field) "Buy milk")
     (submit (text-field))
     (await-work)
-    (expect-visible (text "This version of To-Do can't read one of the tasks, so it changes none. Open them with the version that saved them."))
+    (expect-visible (text "This version of To-Do can’t read one of the tasks, so it changes none. Open them with the version that saved them."))
     (expect-absent (checkbox "Keep first"))
     (expect-absent (text "0 of 0 left"))
     (fill (text-field) "Buy bread")

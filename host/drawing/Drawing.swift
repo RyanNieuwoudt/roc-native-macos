@@ -30,8 +30,425 @@ import AppKit
 import HostCore
 import HostObserve
 import QuartzCore
+import Synchronization
 
 // MARK: - The scene
+
+/// How two segments of a stroked outline meet.
+package enum StrokeJoin: String, Sendable, Equatable {
+    case round
+    case miter
+    case bevel
+}
+
+/// How the ends of an open stroked outline are finished.
+package enum StrokeCap: String, Sendable, Equatable {
+    case round
+    case butt
+    case square
+}
+
+/// Whether lengths and sizes follow the scene's transform or stay points on screen.
+package enum StrokeScaling: String, Sendable, Equatable {
+    case withScene = "with-scene"
+    case constant
+}
+
+/// A validated dash pattern (`1..16` finite non-negative lengths, positive sum, finite phase).
+package struct StrokeDash: Sendable, Equatable {
+    package let lengths: [Double]
+    package let phase: Double
+
+    /// Effective even-length repeating pattern (odd-length arrays repeat once, matching CG/SVG).
+    package var pattern: [Double] {
+        lengths.count.isMultiple(of: 2) ? lengths : lengths + lengths
+    }
+
+    package var period: Double {
+        pattern.reduce(0, +)
+    }
+
+    package var onLength: Double {
+        var total = 0.0
+        for i in stride(from: 0, to: pattern.count, by: 2) { total += pattern[i] }
+        return total
+    }
+
+    /// Number of non-zero `on` runs per full period.
+    package var onRunCount: Int {
+        var count = 0
+        for i in stride(from: 0, to: pattern.count, by: 2) where pattern[i] > 0 { count += 1 }
+        return count
+    }
+}
+
+/// Optional outline properties on a stroke mark.
+package struct PenStyle: Sendable, Equatable {
+    package static let standard = PenStyle()
+    package static let miterLimit: Double = 10.0
+
+    package var join: StrokeJoin = .round
+    package var cap: StrokeCap = .round
+    package var dash: StrokeDash? = nil
+    package var scaling: StrokeScaling = .withScene
+}
+
+/// A fixed symbol figure drawn at one point.
+package enum SymbolShape: String, Sendable, CaseIterable {
+    case circle
+    case square
+    case diamond
+    case triangleUp = "triangle-up"
+    case triangleDown = "triangle-down"
+    case cross
+    case plus
+
+    /// Whether the symbol is defined by open line segments rather than a closed region.
+    package var isOpenStroke: Bool { self == .cross || self == .plus }
+}
+
+/// An axis-aligned rectangle in view points.
+package struct ClipRect: Sendable, Equatable {
+    package let minX: Double
+    package let minY: Double
+    package let maxX: Double
+    package let maxY: Double
+
+    package var width: Double { max(0, maxX - minX) }
+    package var height: Double { max(0, maxY - minY) }
+    package var isEmpty: Bool { !(maxX > minX && maxY > minY) }
+
+    package func intersection(_ other: ClipRect) -> ClipRect {
+        ClipRect(
+            minX: max(minX, other.minX),
+            minY: max(minY, other.minY),
+            maxX: min(maxX, other.maxX),
+            maxY: min(maxY, other.maxY)
+        )
+    }
+}
+
+/// Unit-centered symbol geometry templates built once per `SymbolShape`.
+enum SymbolPath {
+    private static let templates: [SymbolShape: [PathStep]] = {
+        var table: [SymbolShape: [PathStep]] = [:]
+        table[.circle] = Scene.oval(-0.5, -0.5, 1, 1)
+        table[.square] = [.move(-0.5, -0.5), .line(0.5, -0.5), .line(0.5, 0.5), .line(-0.5, 0.5), .close]
+        table[.diamond] = [.move(0, -0.5), .line(0.5, 0), .line(0, 0.5), .line(-0.5, 0), .close]
+        table[.triangleUp] = [.move(0, -0.5), .line(0.5, 0.5), .line(-0.5, 0.5), .close]
+        table[.triangleDown] = [.move(-0.5, -0.5), .line(0.5, -0.5), .line(0, 0.5), .close]
+        table[.cross] = [.move(-0.5, -0.5), .line(0.5, 0.5), .move(0.5, -0.5), .line(-0.5, 0.5)]
+        table[.plus] = [.move(-0.5, 0), .line(0.5, 0), .move(0, -0.5), .line(0, 0.5)]
+        return table
+    }()
+
+    /// Scale the cached unit template to `size` around `(x, y)`.
+    static func steps(kind: SymbolShape, x: Double, y: Double, size: Double) -> [PathStep] {
+        guard let unit = templates[kind] else { return [] }
+        return unit.map { step in
+            switch step {
+            case let .move(px, py): return .move(x + px * size, y + py * size)
+            case let .line(px, py): return .line(x + px * size, y + py * size)
+            case let .quad(cx, cy, px, py): return .quad(x + cx * size, y + cy * size, x + px * size, y + py * size)
+            case let .curve(ax, ay, bx, by, px, py): return .curve(x + ax * size, y + ay * size, x + bx * size, y + by * size, x + px * size, y + py * size)
+            case .close: return .close
+            }
+        }
+    }
+}
+
+/// Result of classifying or splitting a dashed stroke.
+package enum DashResult: Sendable {
+    /// Draw nothing (e.g. all-off pattern with butt caps, or zero visible runs).
+    case skip
+    /// Draw the original path solid with its opacity multiplied by `alphaScale`.
+    case solid(alphaScale: Double)
+    /// Draw these flattened open polylines (each an array of `x, y` pairs) solid.
+    case runs([[Double]], count: Int)
+
+    package var runCount: Int {
+        switch self {
+        case .skip: return 0
+        case .solid: return 1
+        case let .runs(_, count): return count
+        }
+    }
+}
+
+/// Splits flattened polylines into visible dash runs bounded by `clip`.
+package enum DashSplitter {
+    /// Where a whole pattern (or average on-run spacing) is shorter than half a
+    /// pixel, fall back to a solid stroke at the pattern's painted share so a
+    /// segment never emits more than two runs per pixel crossed.
+    package static func split(
+        subpaths: [(points: [Double], closed: Bool)],
+        dash: StrokeDash,
+        cap: StrokeCap,
+        clip: ClipRect?,
+        unitScale: Double
+    ) -> DashResult {
+        let pattern = dash.pattern
+        let period = dash.period
+        guard period.isFinite, period > 0 else { return .skip }
+        let onLength = dash.onLength
+        let share = min(1, max(0, onLength / period))
+        let scale = max(0, unitScale)
+        let onRuns = dash.onRunCount
+
+        if onLength <= 0 {
+            if cap == .butt { return .skip }
+            // Zero-length `on` dots with round/square caps: collapse to solid if too dense.
+            let dotSlots = max(1, pattern.count / 2)
+            if scale > 0, (period * scale < 0.5 || (period / Double(dotSlots)) * scale < 0.5) {
+                return .skip
+            }
+        } else if onLength >= period {
+            return .solid(alphaScale: 1)
+        } else if scale > 0, (period * scale < 0.5 || (period / Double(max(1, onRuns))) * scale < 0.5) {
+            return .solid(alphaScale: share)
+        }
+
+        if let clip, clip.isEmpty { return .skip }
+
+        // Normalize initial phase into [0, period).
+        var basePhase = dash.phase.truncatingRemainder(dividingBy: period)
+        if basePhase < 0 { basePhase += period }
+        if !basePhase.isFinite { basePhase = 0 }
+
+        var runs: [[Double]] = []
+        var runCount = 0
+
+        for subpath in subpaths where subpath.points.count >= 4 {
+            let pts = subpath.points
+            let segCount = pts.count / 2 - 1
+            var dist = 0.0
+            // Track active run across consecutive visible segments.
+            var activeRun: [Double] = []
+
+            func flushRun() {
+                if activeRun.count >= 4 {
+                    runs.append(activeRun)
+                    runCount += 1
+                } else if activeRun.count == 2, cap != .butt {
+                    runs.append([activeRun[0], activeRun[1], activeRun[0], activeRun[1]])
+                    runCount += 1
+                }
+                activeRun = []
+            }
+
+            func appendSegment(x0: Double, y0: Double, x1: Double, y1: Double) {
+                if activeRun.isEmpty {
+                    activeRun = [x0, y0, x1, y1]
+                } else {
+                    let lx = activeRun[activeRun.count - 2], ly = activeRun[activeRun.count - 1]
+                    if abs(lx - x0) <= 1e-9 && abs(ly - y0) <= 1e-9 {
+                        activeRun.append(x1)
+                        activeRun.append(y1)
+                    } else {
+                        flushRun()
+                        activeRun = [x0, y0, x1, y1]
+                    }
+                }
+            }
+
+            for i in 0..<segCount {
+                let x0 = pts[2 * i], y0 = pts[2 * i + 1]
+                let x1 = pts[2 * i + 2], y1 = pts[2 * i + 3]
+                let dx = x1 - x0, dy = y1 - y0
+                let segLen = (dx * dx + dy * dy).squareRoot()
+                guard segLen > 0, segLen.isFinite else { continue }
+
+                // Clip segment to the visible rectangle before emitting dash runs.
+                let tRange: (Double, Double)?
+                if let clip {
+                    tRange = clipSegment(x0, y0, x1, y1, to: clip)
+                } else {
+                    tRange = (0, 1)
+                }
+                guard let (t0, t1) = tRange, t1 >= t0 else {
+                    flushRun()
+                    dist += segLen
+                    continue
+                }
+                if t0 > 0 { flushRun() }
+
+                let visStart = dist + t0 * segLen
+                let visEnd = dist + t1 * segLen
+
+                // Step over the part before visStart by arithmetic.
+                var offset = (basePhase + visStart).truncatingRemainder(dividingBy: period)
+                if offset < 0 { offset += period }
+                var idx = 0
+                var remaining = 0.0
+                for k in 0..<pattern.count {
+                    let len = pattern[k]
+                    if offset < len {
+                        idx = k
+                        remaining = len - offset
+                        break
+                    }
+                    offset -= len
+                }
+                // Guard against floating-point edge where offset == period.
+                if remaining <= 0 {
+                    idx = 0
+                    remaining = pattern[0]
+                    while remaining <= 0 {
+                        idx = (idx + 1) % pattern.count
+                        remaining = pattern[idx]
+                    }
+                }
+
+                var cur = visStart
+                while cur < visEnd || (cur == visEnd && visStart == visEnd) {
+                    let isOn = idx.isMultiple(of: 2)
+                    let step = min(remaining, visEnd - cur)
+                    if isOn {
+                        let sa = (cur - dist) / segLen
+                        let sb = (cur + step - dist) / segLen
+                        let ax = x0 + dx * sa, ay = y0 + dy * sa
+                        let bx = x0 + dx * sb, by = y0 + dy * sb
+                        if step > 0 {
+                            appendSegment(x0: ax, y0: ay, x1: bx, y1: by)
+                        } else if cap != .butt {
+                            flushRun()
+                            runs.append([ax, ay, ax, ay])
+                            runCount += 1
+                        }
+                    } else {
+                        flushRun()
+                    }
+                    let nextCur = cur + step
+                    if nextCur <= cur { break }
+                    cur = nextCur
+                    remaining -= step
+                    if remaining <= 1e-12 {
+                        var advance = 0
+                        repeat {
+                            idx = (idx + 1) % pattern.count
+                            remaining = pattern[idx]
+                            advance += 1
+                        } while remaining <= 0 && advance < pattern.count
+                    }
+                    if visStart == visEnd { break }
+                }
+                if t1 < 1 { flushRun() }
+                dist += segLen
+            }
+            flushRun()
+        }
+
+        return runCount == 0 ? .skip : .runs(runs, count: runCount)
+    }
+
+    /// Liang-Barsky parametric segment clipping against an axis-aligned rectangle.
+    static func clipSegment(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double, to r: ClipRect) -> (Double, Double)? {
+        let dx = x1 - x0, dy = y1 - y0
+        var t0 = 0.0, t1 = 1.0
+        func clip(_ p: Double, _ q: Double) -> Bool {
+            if p == 0 { return q >= 0 }
+            let t = q / p
+            if p < 0 {
+                if t > t1 { return false }
+                if t > t0 { t0 = t }
+            } else {
+                if t < t0 { return false }
+                if t < t1 { t1 = t }
+            }
+            return true
+        }
+        guard clip(-dx, x0 - r.minX),
+              clip(dx, r.maxX - x0),
+              clip(-dy, y0 - r.minY),
+              clip(dy, r.maxY - y0)
+        else { return nil }
+        return (t0, t1)
+    }
+}
+
+/// Caches a stroke's flattened subpaths and clipped dash runs so unchanged frames
+/// do not re-flatten or re-split dashes.
+final class StrokeCache: @unchecked Sendable {
+    struct DashKey: Equatable, Sendable {
+        let scale: Double
+        let clip: ClipRect?
+        let pen: PenStyle
+        var constantTransform: Affine? = nil
+    }
+
+    private struct State {
+        var tolerance: Double = -1
+        var subpaths: [(points: [Double], closed: Bool)] = []
+        var dashKey: DashKey?
+        var dashResult: DashResult?
+    }
+
+    let path: [PathStep]
+    private let state = Mutex(State())
+
+    init(path: [PathStep]) {
+        self.path = path
+    }
+
+    func flattened(tolerance: Double) -> [(points: [Double], closed: Bool)] {
+        state.withLock { s in
+            if s.tolerance == tolerance { return s.subpaths }
+            let made = Tessellation.flattenSubpaths(path, tolerance: tolerance)
+            s.tolerance = tolerance
+            s.subpaths = made
+            s.dashKey = nil
+            s.dashResult = nil
+            return made
+        }
+    }
+
+    func dashRuns(key: DashKey, tolerance: Double, transform: Affine? = nil) -> DashResult {
+        state.withLock { s in
+            if s.dashKey == key, let cached = s.dashResult { return cached }
+            if s.tolerance != tolerance {
+                s.subpaths = Tessellation.flattenSubpaths(path, tolerance: tolerance)
+                s.tolerance = tolerance
+            }
+            guard let dash = key.pen.dash else {
+                let res = DashResult.solid(alphaScale: 1)
+                s.dashKey = key
+                s.dashResult = res
+                return res
+            }
+            let input: [(points: [Double], closed: Bool)]
+            if let transform {
+                input = s.subpaths.map { sub in
+                    var pts: [Double] = []
+                    pts.reserveCapacity(sub.points.count)
+                    for i in stride(from: 0, to: sub.points.count, by: 2) {
+                        let pt = transform.transform(sub.points[i], sub.points[i + 1])
+                        pts.append(pt.0)
+                        pts.append(pt.1)
+                    }
+                    return (points: pts, closed: sub.closed)
+                }
+            } else {
+                input = s.subpaths
+            }
+            let res = DashSplitter.split(
+                subpaths: input,
+                dash: dash,
+                cap: key.pen.cap,
+                clip: key.clip,
+                unitScale: key.scale
+            )
+            s.dashKey = key
+            s.dashResult = res
+            return res
+        }
+    }
+}
+
+/// Error returned by `Scene.parseResult` for invalid scene input.
+package struct SceneParseError: Error, Sendable, Equatable, CustomStringConvertible {
+    package let message: String
+    package var description: String { message }
+}
 
 /// A number of a scene: `offset`, plus `scale` times a source's scalar, or,
 /// with an `index`, times that value of the source's series.
@@ -65,8 +482,10 @@ enum SceneShape {
 }
 
 enum SceneMark {
-    case fill(SceneShape, NSColor, String)
-    case stroke(SceneShape, NSColor, String, SceneNumber)
+    case fill(SceneShape, NSColor, String, evenOdd: Bool)
+    case stroke(SceneShape, NSColor, String, SceneNumber, PenStyle, StrokeCache?)
+    case clip(Double, Double, Double, Double)
+    case symbol(SymbolShape, Double, Double, Double, (NSColor, String)?, (NSColor, String, SceneNumber, PenStyle)?, StrokeScaling)
     case text(SceneText)
     case save
     case restore
@@ -83,60 +502,171 @@ enum Scene {
     static let maxPoints = 65_536
     /// The largest coordinate, in scene units, either side of zero.
     static let maxCoordinate = 1_000_000.0
+    /// The deepest allowed `Save` nesting.
+    static let maxSaveDepth = 64
+    /// The most lengths allowed in a `Dashed` pattern.
+    static let maxDashLengths = 16
 
     @MainActor static func parse(_ text: String) -> [SceneMark] {
+        switch parseResult(text) {
+        case let .success(marks): return marks
+        case let .failure(error): fatal(error.message)
+        }
+    }
+
+    /// Parse a scene without exiting the process on invalid input.
+    @MainActor static func parseResult(_ text: String) -> Result<[SceneMark], SceneParseError> {
         var marks: [SceneMark] = []
         var points = 0
         var depth = 0
-        for (i, line) in text.split(separator: "\n").enumerated() {
-            let isText = line.hasPrefix("text ")
-            let (words, text) = isText ? parts(ofText: String(line)) : (String(line), "")
-            var w = Words(line: words, number: i + 1)
-            let verb = w.word("a mark")
-            switch verb {
-            case "fill":
-                let word = w.word("a colour")
-                marks.append(.fill(w.shape(&points), ColorWords.color(word), word))
-            case "stroke":
-                let word = w.word("a colour")
-                // A constant width is not negative; a bound one below 0
-                // draws as 0.
-                let width = w.sceneNumber()
-                if width.source == nil, width.offset < 0 { w.fail("a line width is not negative") }
-                marks.append(.stroke(w.shape(&points), ColorWords.color(word), word, width))
-            case "text":
-                let x = w.number("x"), y = w.number("y"), size = w.number("a size")
-                if size <= 0 { w.fail("a text's size is more than 0") }
-                let room = w.word("a width")
-                let least = room == "any" ? nil : Double(room)
-                if room != "any", least.map({ $0.isFinite && $0 >= 0 }) != true { w.fail("\(room) is not any or a width that is not negative") }
-                let weight = w.word("a weight"), design = w.word("a design")
-                let place = w.word("an anchor")
-                guard let (across, down) = anchor(place) else { w.fail("\(place) is not an anchor") }
-                let word = w.word("a colour")
-                let mark = SceneText(text: text, x: x, y: y, room: least, size: size, weight: weight, design: design, anchor: place, across: across, down: down, color: ColorWords.color(word), word: word)
-                points += mark.points
-                marks.append(.text(mark))
-            case "save":
-                depth += 1
-                marks.append(.save)
-            case "restore":
-                if depth == 0 { w.fail("restore has no save before it") }
-                depth -= 1
-                marks.append(.restore)
-            case "translate": marks.append(.translate(w.sceneNumber(), w.sceneNumber()))
-            case "rotate": marks.append(.rotate(w.sceneNumber()))
-            case "scale": marks.append(.scale(w.sceneNumber(), w.sceneNumber()))
-            case "matrix":
-                let v = (0..<6).map { _ in w.number("a matrix entry") }
-                marks.append(.matrix(v[0], v[1], v[2], v[3], v[4], v[5]))
-            case "opacity": marks.append(.opacity(w.sceneNumber()))
-            default: w.fail("\(verb) is not a mark")
+        // Each stack frame records whether Rotate or a non-axis-aligned Matrix ran in it.
+        var nonAxisAligned: [Bool] = [false]
+        var clipInFrame: [Bool] = [false]
+        var saveLines: [Int] = []
+        do {
+            for (i, line) in text.split(separator: "\n").enumerated() {
+                let isText = line.hasPrefix("text ")
+                let (words, text) = isText ? parts(ofText: String(line)) : (String(line), "")
+                var w = Words(line: words, number: i + 1)
+                let verb = try w.readWord("a mark")
+                switch verb {
+                case "fill", "fill-evenodd":
+                    let word = try w.readWord("a colour")
+                    let color = try parseColor(word, &w)
+                    marks.append(.fill(try w.readShape(&points), color, word, evenOdd: verb == "fill-evenodd"))
+                case "stroke":
+                    let word = try w.readWord("a colour")
+                    let color = try parseColor(word, &w)
+                    // A constant width is not negative; a bound one below 0
+                    // draws as 0.
+                    let width = try w.readSceneNumber()
+                    if width.source == nil, width.offset < 0 { throw w.error("a line width is not negative") }
+                    let pen = try w.readPenModifiers()
+                    let shape = try w.readShape(&points)
+                    let cache: StrokeCache?
+                    if case let .path(steps) = shape { cache = StrokeCache(path: steps) } else { cache = nil }
+                    marks.append(.stroke(shape, color, word, width, pen, cache))
+                case "clip":
+                    let x = try w.readNumber("x"), y = try w.readNumber("y")
+                    let width = try w.readNumber("a width"), height = try w.readNumber("a height")
+                    if width < 0 || height < 0 { throw w.error("a clip's size is not negative") }
+                    if nonAxisAligned.last == true {
+                        throw w.error("clip cannot follow a rotation or skew in the same save frame")
+                    }
+                    clipInFrame[clipInFrame.count - 1] = true
+                    marks.append(.clip(x, y, width, height))
+                case "symbol":
+                    let kindWord = try w.readWord("a symbol kind")
+                    guard let kind = SymbolShape(rawValue: kindWord) else {
+                        throw w.error("\(kindWord) is not a symbol kind")
+                    }
+                    let x = try w.readNumber("x"), y = try w.readNumber("y"), size = try w.readNumber("a size")
+                    if size < 0 { throw w.error("a symbol's size is not negative") }
+                    let fillWord = try w.readWord("a symbol fill")
+                    let fill: (NSColor, String)?
+                    if fillWord == "none" {
+                        fill = nil
+                    } else {
+                        fill = (try parseColor(fillWord, &w), fillWord)
+                    }
+                    var scaling: StrokeScaling = .constant
+                    var nextWord = try w.readWord("a symbol stroke or scaling")
+                    if nextWord.hasPrefix("scaling=") {
+                        let s = String(nextWord.dropFirst("scaling=".count))
+                        guard let parsed = StrokeScaling(rawValue: s) else {
+                            throw w.error("\(nextWord) is not scaling=constant or scaling=with-scene")
+                        }
+                        scaling = parsed
+                        nextWord = try w.readWord("a symbol stroke")
+                    }
+                    let stroke: (NSColor, String, SceneNumber, PenStyle)?
+                    if nextWord == "none" {
+                        stroke = nil
+                    } else if nextWord == "stroke" {
+                        let colorWord = try w.readWord("a colour")
+                        let color = try parseColor(colorWord, &w)
+                        let width = try w.readSceneNumber()
+                        if width.source == nil, width.offset < 0 { throw w.error("a line width is not negative") }
+                        let pen = try w.readPenModifiers()
+                        stroke = (color, colorWord, width, pen)
+                    } else {
+                        throw w.error("\(nextWord) is not none or stroke")
+                    }
+                    points += 1
+                    marks.append(.symbol(kind, x, y, size, fill, stroke, scaling))
+                case "text":
+                    let x = try w.readNumber("x"), y = try w.readNumber("y"), size = try w.readNumber("a size")
+                    if size <= 0 { throw w.error("a text's size is more than 0") }
+                    let room = try w.readWord("a width")
+                    let least = room == "any" ? nil : Double(room)
+                    if room != "any", least.map({ $0.isFinite && $0 >= 0 }) != true { throw w.error("\(room) is not any or a width that is not negative") }
+                    let weight = try w.readWord("a weight"), design = try w.readWord("a design")
+                    let place = try w.readWord("an anchor")
+                    guard let (across, down) = anchor(place) else { throw w.error("\(place) is not an anchor") }
+                    let word = try w.readWord("a colour")
+                    let color = try parseColor(word, &w)
+                    let mark = SceneText(text: text, x: x, y: y, room: least, size: size, weight: weight, design: design, anchor: place, across: across, down: down, color: color, word: word)
+                    points += mark.points
+                    marks.append(.text(mark))
+                case "save":
+                    depth += 1
+                    if depth > maxSaveDepth { throw w.error("save nesting exceeds \(maxSaveDepth)") }
+                    nonAxisAligned.append(nonAxisAligned.last ?? false)
+                    clipInFrame.append(false)
+                    saveLines.append(i + 1)
+                    marks.append(.save)
+                case "restore":
+                    if depth == 0 { throw w.error("restore has no save before it") }
+                    depth -= 1
+                    nonAxisAligned.removeLast()
+                    clipInFrame.removeLast()
+                    saveLines.removeLast()
+                    marks.append(.restore)
+                case "translate": marks.append(.translate(try w.readSceneNumber(), try w.readSceneNumber()))
+                case "rotate":
+                    nonAxisAligned[nonAxisAligned.count - 1] = true
+                    marks.append(.rotate(try w.readSceneNumber()))
+                case "scale": marks.append(.scale(try w.readSceneNumber(), try w.readSceneNumber()))
+                case "matrix":
+                    let v = try (0..<6).map { _ in try w.readNumber("a matrix entry") }
+                    if v[1] != 0 || v[2] != 0 {
+                        nonAxisAligned[nonAxisAligned.count - 1] = true
+                    }
+                    marks.append(.matrix(v[0], v[1], v[2], v[3], v[4], v[5]))
+                case "opacity": marks.append(.opacity(try w.readSceneNumber()))
+                default: throw w.error("\(verb) is not a mark")
+                }
+                try w.checkEnd()
+                if points > maxPoints { throw w.error("the scene has more than \(maxPoints) points") }
             }
-            w.end()
-            if points > maxPoints { w.fail("the scene has more than \(maxPoints) points") }
+            if depth > 0, let clipIndex = clipInFrame.dropFirst().firstIndex(of: true) {
+                let line = saveLines[max(0, clipIndex - 1)]
+                return .failure(SceneParseError(message: "surface scene line \(line) (save): unclosed save while a clip is active (docs/architecture-media.adoc, \"Drawing surfaces\")"))
+            }
+            return .success(marks)
+        } catch let error as SceneParseError {
+            return .failure(error)
+        } catch {
+            return .failure(SceneParseError(message: String(describing: error)))
         }
-        return marks
+    }
+
+    /// Validate a colour word before resolving it so `parseResult` returns errors cleanly.
+    private static func parseColor(_ word: String, _ w: inout Words) throws -> NSColor {
+        let validNamed: Set<String> = [
+            "label", "secondary-label", "tertiary-label", "quaternary-label",
+            "accent", "link", "placeholder-text", "separator",
+            "window-background", "control-background", "under-page-background",
+            "text-background", "selected-content-background",
+            "red", "orange", "yellow", "green", "mint", "teal", "cyan", "blue",
+            "indigo", "purple", "pink", "brown", "gray", "clear",
+        ]
+        if validNamed.contains(word) { return ColorWords.color(word) }
+        let parts = word.split(separator: ":").map(String.init)
+        guard parts.count == 3, parts[0] == "adaptive", ColorWords.rgb(parts[1]) != nil, ColorWords.rgb(parts[2]) != nil else {
+            throw w.error("colour \(word) is not a semantic colour or adaptive:RRGGBB:RRGGBB")
+        }
+        return ColorWords.color(word)
     }
 
     /// The words of one line of a scene.
@@ -152,40 +682,60 @@ enum Scene {
             words = line.split(separator: " ").map(String.init)
         }
 
-        func fail(_ why: String) -> Never {
-            fatal("surface scene line \(number) (\(words.first ?? "empty")): \(why) (docs/architecture-media.adoc, \"Drawing surfaces\")")
+        func error(_ why: String) -> SceneParseError {
+            SceneParseError(message: "surface scene line \(number) (\(words.first ?? "empty")): \(why) (docs/architecture-media.adoc, \"Drawing surfaces\")")
         }
 
-        mutating func word(_ what: String) -> String {
-            guard at < words.count else { fail("it ends where \(what) belongs") }
+        func fail(_ why: String) -> Never {
+            fatal(error(why).message)
+        }
+
+        mutating func readWord(_ what: String) throws -> String {
+            guard at < words.count else { throw error("it ends where \(what) belongs") }
             defer { at += 1 }
             return words[at]
         }
 
-        mutating func number(_ what: String) -> Double {
-            let text = word(what)
-            guard let v = Double(text), v.isFinite, abs(v) <= Scene.maxCoordinate else { fail("\(text) is not \(what), a finite number within ±\(Int(Scene.maxCoordinate))") }
+        mutating func word(_ what: String) -> String {
+            do { return try readWord(what) } catch let e as SceneParseError { fatal(e.message) } catch { fatal(String(describing: error)) }
+        }
+
+        mutating func readNumber(_ what: String) throws -> Double {
+            let text = try readWord(what)
+            guard let v = Double(text), v.isFinite, abs(v) <= Scene.maxCoordinate else { throw error("\(text) is not \(what), a finite number within ±\(Int(Scene.maxCoordinate))") }
             return v
         }
 
-        mutating func count() -> Int {
-            let text = word("a count")
-            guard let n = Int(text), n >= 0, n <= Scene.maxPoints else { fail("\(text) is not a count up to \(Scene.maxPoints)") }
+        mutating func number(_ what: String) -> Double {
+            do { return try readNumber(what) } catch let e as SceneParseError { fatal(e.message) } catch { fatal(String(describing: error)) }
+        }
+
+        mutating func readCount() throws -> Int {
+            let text = try readWord("a count")
+            guard let n = Int(text), n >= 0, n <= Scene.maxPoints else { throw error("\(text) is not a count up to \(Scene.maxPoints)") }
             return n
         }
 
-        mutating func source() -> String {
-            let name = word("a source name")
-            if !SurfaceSources.valid(name) { fail("\(name) is not a source name") }
+        mutating func count() -> Int {
+            do { return try readCount() } catch let e as SceneParseError { fatal(e.message) } catch { fatal(String(describing: error)) }
+        }
+
+        mutating func readSource() throws -> String {
+            let name = try readWord("a source name")
+            if !SurfaceSources.valid(name) { throw error("\(name) is not a source name") }
             return name
         }
 
+        mutating func source() -> String {
+            do { return try readSource() } catch let e as SceneParseError { fatal(e.message) } catch { fatal(String(describing: error)) }
+        }
+
         /// A constant, `@source:scale:offset`, or `@source[index]:scale:offset`.
-        mutating func sceneNumber() -> SceneNumber {
-            let text = word("a number")
+        mutating func readSceneNumber() throws -> SceneNumber {
+            let text = try readWord("a number")
             guard text.hasPrefix("@") else {
                 at -= 1
-                return SceneNumber(offset: number("a number"), source: nil, scale: 0)
+                return SceneNumber(offset: try readNumber("a number"), source: nil, scale: 0)
             }
             let parts = text.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
             let name = parts.first?.split(separator: "@").map(String.init) ?? []
@@ -193,79 +743,148 @@ enum Scene {
             let element = name.first?.split(separator: "[", omittingEmptySubsequences: false).map(String.init) ?? []
             guard parts.count == 3, name.count == 1, element.count == 1 || element.count == 2, SurfaceSources.valid(element[0]),
                   let scale = Double(parts[1]), let offset = Double(parts[2]), scale.isFinite, offset.isFinite
-            else { fail("\(text) is not @source:scale:offset or @source[index]:scale:offset") }
+            else { throw error("\(text) is not @source:scale:offset or @source[index]:scale:offset") }
             guard element.count == 2 else { return SceneNumber(offset: offset, source: element[0], scale: scale) }
             let digits = element[1].split(separator: "]", omittingEmptySubsequences: false).map(String.init)
             guard digits.count == 2, digits[1].isEmpty, let index = Int(digits[0]), index >= 0, index < SurfaceSample.maxSeries
-            else { fail("\(text) does not index its source from 0 below \(SurfaceSample.maxSeries)") }
+            else { throw error("\(text) does not index its source from 0 below \(SurfaceSample.maxSeries)") }
             return SceneNumber(offset: offset, source: element[0], scale: scale, index: index)
         }
 
-        mutating func shape(_ points: inout Int) -> SceneShape {
-            let kind = word("a shape")
+        mutating func sceneNumber() -> SceneNumber {
+            do { return try readSceneNumber() } catch let e as SceneParseError { fatal(e.message) } catch { fatal(String(describing: error)) }
+        }
+
+        /// Parse optional `join=`, `cap=`, `dash=`, `scaling=` words on a stroke.
+        mutating func readPenModifiers() throws -> PenStyle {
+            var pen = PenStyle()
+            var seenJoin = false, seenCap = false, seenDash = false, seenScaling = false
+            while at < words.count, words[at].utf8.contains(UInt8(ascii: "=")) {
+                let token = words[at]
+                at += 1
+                let parts = token.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                let key = parts[0], value = parts.count > 1 ? parts[1] : ""
+                switch key {
+                case "join":
+                    if seenJoin { throw error("duplicate join modifier") }
+                    seenJoin = true
+                    guard let j = StrokeJoin(rawValue: value) else { throw error("\(token) is not join=round, join=miter or join=bevel") }
+                    pen.join = j
+                case "cap":
+                    if seenCap { throw error("duplicate cap modifier") }
+                    seenCap = true
+                    guard let c = StrokeCap(rawValue: value) else { throw error("\(token) is not cap=round, cap=butt or cap=square") }
+                    pen.cap = c
+                case "dash":
+                    if seenDash { throw error("duplicate dash modifier") }
+                    seenDash = true
+                    let dashParts = value.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+                    guard dashParts.count == 2, let phase = Double(dashParts[0]), phase.isFinite else {
+                        throw error("\(token) is not dash=PHASE:L1,L2,... with a finite phase")
+                    }
+                    let rawLengths = dashParts[1].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+                    guard !dashParts[1].isEmpty, rawLengths.count >= 1, rawLengths.count <= Scene.maxDashLengths else {
+                        throw error("a dash pattern must have 1 to \(Scene.maxDashLengths) lengths")
+                    }
+                    var lengths: [Double] = []
+                    lengths.reserveCapacity(rawLengths.count)
+                    var sum = 0.0
+                    for raw in rawLengths {
+                        guard let l = Double(raw), l.isFinite, l >= 0 else {
+                            throw error("\(raw) is not a finite non-negative dash length")
+                        }
+                        lengths.append(l)
+                        sum += l
+                    }
+                    guard sum.isFinite, sum > 0 else {
+                        throw error("a dash pattern must have a positive finite sum")
+                    }
+                    pen.dash = StrokeDash(lengths: lengths, phase: phase)
+                case "scaling":
+                    if seenScaling { throw error("duplicate scaling modifier") }
+                    seenScaling = true
+                    guard let s = StrokeScaling(rawValue: value) else { throw error("\(token) is not scaling=with-scene or scaling=constant") }
+                    pen.scaling = s
+                default:
+                    throw error("\(token) is not a pen modifier (join=, cap=, dash= or scaling=)")
+                }
+            }
+            return pen
+        }
+
+        mutating func readShape(_ points: inout Int) throws -> SceneShape {
+            let kind = try readWord("a shape")
             switch kind {
             case "rect", "oval":
-                let x = number("x"), y = number("y"), width = number("a width"), height = number("a height")
-                if width < 0 || height < 0 { fail("a \(kind)'s size is not negative") }
+                let x = try readNumber("x"), y = try readNumber("y"), width = try readNumber("a width"), height = try readNumber("a height")
+                if width < 0 || height < 0 { throw error("a \(kind)'s size is not negative") }
                 points += kind == "rect" ? 4 : 13
                 if kind == "rect" { return .path([.move(x, y), .line(x + width, y), .line(x + width, y + height), .line(x, y + height), .close]) }
                 return .path(Scene.oval(x, y, width, height))
             case "line", "polygon":
-                let n = count()
+                let n = try readCount()
                 var steps: [PathStep] = []
                 steps.reserveCapacity(n + 1)
                 for i in 0..<n {
-                    let x = number("x"), y = number("y")
+                    let x = try readNumber("x"), y = try readNumber("y")
                     steps.append(i == 0 ? .move(x, y) : .line(x, y))
                 }
                 if kind == "polygon", n > 0 { steps.append(.close) }
                 points += n
                 return .path(steps)
             case "path":
-                let n = count()
+                let n = try readCount()
                 var steps: [PathStep] = []
                 for _ in 0..<n {
-                    let op = word("a path step")
+                    let op = try readWord("a path step")
                     switch op {
-                    case "M": steps.append(.move(number("x"), number("y"))); points += 1
-                    case "L": steps.append(.line(number("x"), number("y"))); points += 1
-                    case "Q": steps.append(.quad(number("x"), number("y"), number("x"), number("y"))); points += 2
-                    case "C": steps.append(.curve(number("x"), number("y"), number("x"), number("y"), number("x"), number("y"))); points += 3
+                    case "M": steps.append(.move(try readNumber("x"), try readNumber("y"))); points += 1
+                    case "L": steps.append(.line(try readNumber("x"), try readNumber("y"))); points += 1
+                    case "Q": steps.append(.quad(try readNumber("x"), try readNumber("y"), try readNumber("x"), try readNumber("y"))); points += 2
+                    case "C": steps.append(.curve(try readNumber("x"), try readNumber("y"), try readNumber("x"), try readNumber("y"), try readNumber("x"), try readNumber("y"))); points += 3
                     case "Z": steps.append(.close)
-                    default: fail("\(op) is not a path step (M, L, Q, C or Z)")
+                    default: throw error("\(op) is not a path step (M, L, Q, C or Z)")
                     }
                 }
-                if case .move = steps.first {} else if !steps.isEmpty { fail("a path starts with M") }
+                if case .move = steps.first {} else if !steps.isEmpty { throw error("a path starts with M") }
                 return .path(steps)
             case "lissajous":
-                let across = source(), down = source()
-                var v = (0..<4).map { _ in number("x, y, width or height") }
-                v.append(number("low"))
-                v.append(number("high"))
-                if v[2] < 0 || v[3] < 0 { fail("a lissajous's size is not negative") }
-                if v[4] == v[5] { fail("low and high are different numbers") }
+                let across = try readSource(), down = try readSource()
+                var v = try (0..<4).map { _ in try readNumber("x, y, width or height") }
+                v.append(try readNumber("low"))
+                v.append(try readNumber("high"))
+                if v[2] < 0 || v[3] < 0 { throw error("a lissajous's size is not negative") }
+                if v[4] == v[5] { throw error("low and high are different numbers") }
                 return .lissajous(across, down, v)
             case "wave", "bars":
-                let name = source()
-                var v = (0..<4).map { _ in number("x, y, width or height") }
-                v.append(number("low"))
-                v.append(number("high"))
-                if kind == "bars" { v.append(number("a gap")) }
-                if v[2] < 0 || v[3] < 0 { fail("a \(kind)'s size is not negative") }
-                if v[4] == v[5] { fail("low and high are different numbers") }
+                let name = try readSource()
+                var v = try (0..<4).map { _ in try readNumber("x, y, width or height") }
+                v.append(try readNumber("low"))
+                v.append(try readNumber("high"))
+                if kind == "bars" { v.append(try readNumber("a gap")) }
+                if v[2] < 0 || v[3] < 0 { throw error("a \(kind)'s size is not negative") }
+                if v[4] == v[5] { throw error("low and high are different numbers") }
                 return kind == "wave" ? .wave(name, v) : .bars(name, v)
             case "ring":
-                let name = source()
-                let v = ["x", "y", "a radius", "a depth", "low", "high"].map { number($0) }
-                if v[4] == v[5] { fail("low and high are different numbers") }
+                let name = try readSource()
+                let v = try ["x", "y", "a radius", "a depth", "low", "high"].map { try readNumber($0) }
+                if v[4] == v[5] { throw error("low and high are different numbers") }
                 return .ring(name, v)
             default:
-                fail("\(kind) is not a shape")
+                throw error("\(kind) is not a shape")
             }
         }
 
+        mutating func shape(_ points: inout Int) -> SceneShape {
+            do { return try readShape(&points) } catch let e as SceneParseError { fatal(e.message) } catch { fatal(String(describing: error)) }
+        }
+
+        func checkEnd() throws {
+            if at < words.count { throw error("\(words[at]) is left over") }
+        }
+
         func end() {
-            if at < words.count { fail("\(words[at]) is left over") }
+            do { try checkEnd() } catch let e as SceneParseError { fatal(e.message) } catch { fatal(String(describing: error)) }
         }
     }
 
@@ -289,7 +908,9 @@ enum Scene {
 /// One drawing step of a resolved frame: every number read, every source
 /// sampled.
 enum DrawStep: Sendable {
-    case figure(fill: Bool, color: NSColor, word: String, width: Double, path: [PathStep])
+    case figure(fill: Bool, evenOdd: Bool = false, color: NSColor, word: String, width: Double, pen: PenStyle = .standard, path: [PathStep], cache: StrokeCache? = nil)
+    case clip(x: Double, y: Double, width: Double, height: Double)
+    case symbol(kind: SymbolShape, x: Double, y: Double, size: Double, fill: (color: NSColor, word: String)?, stroke: (color: NSColor, word: String, width: Double, pen: PenStyle)?, scaling: StrokeScaling)
     case text(SceneText)
     case save
     case restore
@@ -389,14 +1010,21 @@ extension DrawingSurface {
         }
         for mark in marks {
             switch mark {
-            case let .fill(shape, color, word):
+            case let .fill(shape, color, word, evenOdd):
                 let p = path(shape)
                 points += p.count
-                if !p.isEmpty { steps.append(.figure(fill: true, color: color, word: word, width: 0, path: p)) }
-            case let .stroke(shape, color, word, width):
+                if !p.isEmpty { steps.append(.figure(fill: true, evenOdd: evenOdd, color: color, word: word, width: 0, pen: .standard, path: p, cache: nil)) }
+            case let .stroke(shape, color, word, width, pen, cache):
                 let p = path(shape)
                 points += p.count
-                if !p.isEmpty { steps.append(.figure(fill: false, color: color, word: word, width: max(0, value(width)), path: p)) }
+                if !p.isEmpty { steps.append(.figure(fill: false, evenOdd: false, color: color, word: word, width: max(0, value(width)), pen: pen, path: p, cache: cache)) }
+            case let .clip(x, y, width, height):
+                steps.append(.clip(x: x, y: y, width: width, height: height))
+            case let .symbol(kind, x, y, size, fill, stroke, scaling):
+                points += 1
+                let resolvedFill = fill.map { (color: $0.0, word: $0.1) }
+                let resolvedStroke = stroke.map { (color: $0.0, word: $0.1, width: max(0, value($0.2)), pen: $0.3) }
+                steps.append(.symbol(kind: kind, x: x, y: y, size: size, fill: resolvedFill, stroke: resolvedStroke, scaling: scaling))
             case let .text(text):
                 points += text.points
                 steps.append(.text(text))
@@ -419,14 +1047,18 @@ extension DrawingSurface {
     /// appearance, so any thread can draw with them.
     static func colours(of steps: [DrawStep]) -> [String: NSColor] {
         var colours: [String: NSColor] = [:]
-        for step in steps {
-            let (color, word): (NSColor, String)
-            switch step {
-            case let .figure(_, itsColor, itsWord, _, _): (color, word) = (itsColor, itsWord)
-            case let .text(text): (color, word) = (text.color, text.word)
-            case .save, .restore, .transform, .opacity: continue
-            }
+        func add(_ color: NSColor, _ word: String) {
             if colours[word] == nil { colours[word] = NSColor(cgColor: color.cgColor) ?? color }
+        }
+        for step in steps {
+            switch step {
+            case let .figure(_, _, itsColor, itsWord, _, _, _, _): add(itsColor, itsWord)
+            case let .symbol(_, _, _, _, fill, stroke, _):
+                if let fill { add(fill.color, fill.word) }
+                if let stroke { add(stroke.color, stroke.word) }
+            case let .text(text): add(text.color, text.word)
+            case .clip, .save, .restore, .transform, .opacity: continue
+            }
         }
         return colours
     }
@@ -435,46 +1067,243 @@ extension DrawingSurface {
     /// transform is the scene's space. Without `colours`, they resolve in the
     /// current drawing appearance. False when `goes` ended it before the last.
     @discardableResult
-    nonisolated static func render(_ steps: [DrawStep], _ colours: [String: NSColor] = [:], in c: CGContext, while goes: () -> Bool = { true }) -> Bool {
+    nonisolated static func render(
+        _ steps: [DrawStep],
+        _ colours: [String: NSColor] = [:],
+        in c: CGContext,
+        mapping: Mapping = Mapping(scale: 1, dx: 0, dy: 0),
+        viewClip: ClipRect? = nil,
+        while goes: () -> Bool = { true }
+    ) -> Bool {
+        let base = Affine(a: mapping.scale, b: 0, c: 0, d: mapping.scale, tx: mapping.dx, ty: mapping.dy)
+        var localCTM = Affine()
         var alpha = 1.0
-        var saved: [Double] = []
+        var activeClip: ClipRect? = viewClip
+        var emptyClip = viewClip?.isEmpty == true
+        var saved: [(alpha: Double, ctm: Affine, clip: ClipRect?, empty: Bool)] = []
+
+        func bezier(from path: [PathStep], transform m: Affine?) -> NSBezierPath {
+            let shape = NSBezierPath()
+            for p in path {
+                switch p {
+                case let .move(x, y):
+                    let pt = m.map { $0.transform(x, y) } ?? (x, y)
+                    shape.move(to: NSPoint(x: pt.0, y: pt.1))
+                case let .line(x, y):
+                    let pt = m.map { $0.transform(x, y) } ?? (x, y)
+                    shape.line(to: NSPoint(x: pt.0, y: pt.1))
+                case let .quad(cx, cy, x, y):
+                    let cpt = m.map { $0.transform(cx, cy) } ?? (cx, cy)
+                    let pt = m.map { $0.transform(x, y) } ?? (x, y)
+                    shape.curve(to: NSPoint(x: pt.0, y: pt.1), controlPoint: NSPoint(x: cpt.0, y: cpt.1))
+                case let .curve(ax, ay, bx, by, x, y):
+                    let pa = m.map { $0.transform(ax, ay) } ?? (ax, ay)
+                    let pb = m.map { $0.transform(bx, by) } ?? (bx, by)
+                    let pt = m.map { $0.transform(x, y) } ?? (x, y)
+                    shape.curve(to: NSPoint(x: pt.0, y: pt.1), controlPoint1: NSPoint(x: pa.0, y: pa.1), controlPoint2: NSPoint(x: pb.0, y: pb.1))
+                case .close:
+                    shape.close()
+                }
+            }
+            return shape
+        }
+
+        func bezier(fromRuns runs: [[Double]]) -> NSBezierPath {
+            let shape = NSBezierPath()
+            for run in runs where run.count >= 4 {
+                shape.move(to: NSPoint(x: run[0], y: run[1]))
+                for i in stride(from: 2, to: run.count, by: 2) {
+                    shape.line(to: NSPoint(x: run[i], y: run[i + 1]))
+                }
+            }
+            return shape
+        }
+
+        func applyPen(_ shape: NSBezierPath, width: Double, pen: PenStyle) {
+            shape.lineWidth = width
+            shape.miterLimit = PenStyle.miterLimit
+            switch pen.join {
+            case .round: shape.lineJoinStyle = .round
+            case .miter: shape.lineJoinStyle = .miter
+            case .bevel: shape.lineJoinStyle = .bevel
+            }
+            switch pen.cap {
+            case .round: shape.lineCapStyle = .round
+            case .butt: shape.lineCapStyle = .butt
+            case .square: shape.lineCapStyle = .square
+            }
+        }
+
+        func strokePath(_ path: [PathStep], color: NSColor, width: Double, pen: PenStyle, cache: StrokeCache?) {
+            guard width > 0 else { return }
+            let worldCTM = base.concat(localCTM)
+            let isConstant = pen.scaling == .constant
+            if isConstant, worldCTM.inverted == nil { return }
+            let unitScale = isConstant ? 1.0 : max(worldCTM.scale, 1e-6)
+            let tolerance = isConstant ? 0.25 : 0.25 / max(worldCTM.scale, 1e-6)
+
+            let strokeClip: ClipRect?
+            if let activeClip {
+                if isConstant {
+                    strokeClip = activeClip
+                } else if let inv = worldCTM.inverted {
+                    strokeClip = inv.transform(activeClip)
+                } else {
+                    strokeClip = nil
+                }
+            } else {
+                strokeClip = nil
+            }
+
+            let drawShape: NSBezierPath
+            var drawAlpha = alpha
+            if pen.dash != nil {
+                let effectiveCache = cache ?? StrokeCache(path: path)
+                let key = StrokeCache.DashKey(scale: unitScale, clip: strokeClip, pen: pen, constantTransform: isConstant ? worldCTM : nil)
+                let dashResult = effectiveCache.dashRuns(key: key, tolerance: isConstant ? 0.25 / max(worldCTM.scale, 1e-6) : tolerance, transform: isConstant ? worldCTM : nil)
+                switch dashResult {
+                case .skip:
+                    return
+                case let .solid(alphaScale):
+                    drawAlpha *= alphaScale
+                    if drawAlpha <= 0 { return }
+                    drawShape = bezier(from: path, transform: isConstant ? worldCTM : nil)
+                case let .runs(runs, _):
+                    drawShape = bezier(fromRuns: runs)
+                }
+            } else {
+                drawShape = bezier(from: path, transform: isConstant ? worldCTM : nil)
+            }
+
+            c.setAlpha(drawAlpha)
+            applyPen(drawShape, width: width, pen: pen)
+            color.setStroke()
+            if isConstant, let inv = worldCTM.inverted {
+                c.saveGState()
+                c.concatenate(CGAffineTransform(a: inv.a, b: inv.b, c: inv.c, d: inv.d, tx: inv.tx, ty: inv.ty))
+                drawShape.stroke()
+                c.restoreGState()
+            } else {
+                drawShape.stroke()
+            }
+        }
+
         for step in steps {
             guard goes() else { return false }
             switch step {
-            case let .figure(fill, named, word, width, path):
+            case let .figure(fill, evenOdd, named, word, width, pen, path, cache):
+                guard !emptyClip else { continue }
                 let color = colours[word] ?? named
-                let shape = NSBezierPath()
-                for p in path {
-                    switch p {
-                    case let .move(x, y): shape.move(to: NSPoint(x: x, y: y))
-                    case let .line(x, y): shape.line(to: NSPoint(x: x, y: y))
-                    case let .quad(cx, cy, x, y): shape.curve(to: NSPoint(x: x, y: y), controlPoint: NSPoint(x: cx, y: cy))
-                    case let .curve(ax, ay, bx, by, x, y): shape.curve(to: NSPoint(x: x, y: y), controlPoint1: NSPoint(x: ax, y: ay), controlPoint2: NSPoint(x: bx, y: by))
-                    case .close: shape.close()
-                    }
-                }
-                c.setAlpha(alpha)
                 if fill {
+                    let shape = bezier(from: path, transform: nil)
+                    if evenOdd { shape.windingRule = .evenOdd }
+                    c.setAlpha(alpha)
                     color.setFill()
                     shape.fill()
                 } else {
-                    shape.lineWidth = width
-                    shape.lineJoinStyle = .round
-                    shape.lineCapStyle = .round
-                    color.setStroke()
-                    shape.stroke()
+                    strokePath(path, color: color, width: width, pen: pen, cache: cache)
                 }
+            case let .symbol(kind, x, y, size, fill, stroke, scaling):
+                guard !emptyClip, size > 0 else { continue }
+                let worldCTM = base.concat(localCTM)
+                if scaling == .constant {
+                    guard let inv = worldCTM.inverted else { continue }
+                    let pt = worldCTM.transform(x, y)
+                    let symPath = SymbolPath.steps(kind: kind, x: pt.0, y: pt.1, size: size)
+                    c.saveGState()
+                    c.concatenate(CGAffineTransform(a: inv.a, b: inv.b, c: inv.c, d: inv.d, tx: inv.tx, ty: inv.ty))
+                    if let fill {
+                        let color = colours[fill.word] ?? fill.color
+                        let shape = bezier(from: symPath, transform: nil)
+                        c.setAlpha(alpha)
+                        if kind.isOpenStroke {
+                            shape.lineWidth = max(1, size * 0.2)
+                            shape.lineCapStyle = .butt
+                            color.setStroke()
+                            shape.stroke()
+                        } else {
+                            color.setFill()
+                            shape.fill()
+                        }
+                    }
+                    if let stroke, stroke.width > 0 {
+                        let color = colours[stroke.word] ?? stroke.color
+                        let shape: NSBezierPath
+                        var drawAlpha = alpha
+                        if let dash = stroke.pen.dash {
+                            let sub = Tessellation.flattenSubpaths(symPath, tolerance: 0.25)
+                            switch DashSplitter.split(subpaths: sub, dash: dash, cap: stroke.pen.cap, clip: activeClip, unitScale: 1.0) {
+                            case .skip:
+                                c.restoreGState()
+                                continue
+                            case let .solid(alphaScale):
+                                drawAlpha *= alphaScale
+                                shape = bezier(from: symPath, transform: nil)
+                            case let .runs(runs, _):
+                                shape = bezier(fromRuns: runs)
+                            }
+                        } else {
+                            shape = bezier(from: symPath, transform: nil)
+                        }
+                        c.setAlpha(drawAlpha)
+                        applyPen(shape, width: stroke.width, pen: stroke.pen)
+                        color.setStroke()
+                        shape.stroke()
+                    }
+                    c.restoreGState()
+                } else {
+                    let symPath = SymbolPath.steps(kind: kind, x: x, y: y, size: size)
+                    if let fill {
+                        let color = colours[fill.word] ?? fill.color
+                        let shape = bezier(from: symPath, transform: nil)
+                        c.setAlpha(alpha)
+                        if kind.isOpenStroke {
+                            shape.lineWidth = max(1, size * 0.2)
+                            shape.lineCapStyle = .butt
+                            color.setStroke()
+                            shape.stroke()
+                        } else {
+                            color.setFill()
+                            shape.fill()
+                        }
+                    }
+                    if let stroke {
+                        let color = colours[stroke.word] ?? stroke.color
+                        strokePath(symPath, color: color, width: stroke.width, pen: stroke.pen, cache: nil)
+                    }
+                }
+            case let .clip(x, y, width, height):
+                let rect = CGRect(x: x, y: y, width: width, height: height)
+                let worldCTM = base.concat(localCTM)
+                let mapped = worldCTM.transform(ClipRect(minX: x, minY: y, maxX: x + width, maxY: y + height))
+                activeClip = activeClip.map { $0.intersection(mapped) } ?? mapped
+                if width == 0 || height == 0 || mapped.isEmpty || activeClip?.isEmpty == true {
+                    emptyClip = true
+                }
+                c.clip(to: rect)
             case let .text(text):
+                guard !emptyClip else { continue }
                 c.setAlpha(alpha)
                 (colours[text.word] ?? text.color).setFill()
                 text.draw(in: c)
             case .save:
-                saved.append(alpha)
+                saved.append((alpha: alpha, ctm: localCTM, clip: activeClip, empty: emptyClip))
                 c.saveGState()
             case .restore:
-                alpha = saved.popLast() ?? 1
+                if let prev = saved.popLast() {
+                    alpha = prev.alpha
+                    localCTM = prev.ctm
+                    activeClip = prev.clip
+                    emptyClip = prev.empty
+                } else {
+                    alpha = 1
+                    localCTM = Affine()
+                    activeClip = viewClip
+                    emptyClip = viewClip?.isEmpty == true
+                }
                 c.restoreGState()
             case let .transform(a, b, cc, d, tx, ty):
+                localCTM = localCTM.concat(Affine(a: a, b: b, c: cc, d: d, tx: tx, ty: ty))
                 c.concatenate(CGAffineTransform(a: a, b: b, c: cc, d: d, tx: tx, ty: ty))
             case let .opacity(amount):
                 alpha *= amount
@@ -799,9 +1628,25 @@ package final class DrawingSurface: NSView {
     }
 
     package override func setAccessibilityHelp(_ accessibilityHelp: String?) {
-        // A tooltip wrapper also supplies help. Keep the graphic's own
-        // description in the tree and leave the visual tooltip in place.
-        super.setAccessibilityHelp(descriptionDetails ?? accessibilityHelp)
+        // A tooltip wrapper also supplies help. Combine the graphic's own
+        // description with the tooltip help instead of erasing either one.
+        let details = descriptionDetails?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let help = accessibilityHelp?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let combined: String?
+        switch (details?.isEmpty == false ? details : nil, help?.isEmpty == false ? help : nil) {
+        case let (d?, h?) where d == h:
+            combined = d
+        case let (d?, h?):
+            let separator = d.hasSuffix(".") || d.hasSuffix("!") || d.hasSuffix("?") ? " " : ". "
+            combined = "\(d)\(separator)\(h)"
+        case let (d?, nil):
+            combined = d
+        case let (nil, h?):
+            combined = h
+        case (nil, nil):
+            combined = nil
+        }
+        super.setAccessibilityHelp(combined)
     }
 
     package func postAccessibilityLayoutChanged() {
@@ -1009,7 +1854,7 @@ package final class DrawingSurface: NSView {
             let m = mapping()
             c.translateBy(x: m.dx, y: m.dy)
             c.scaleBy(x: m.scale, y: m.scale)
-            DrawingSurface.render(steps, in: c)
+            DrawingSurface.render(steps, in: c, mapping: m, viewClip: ClipRect(minX: 0, minY: 0, maxX: width, maxY: height))
             c.restoreGState()
             c.restoreGState()
         }
@@ -1040,10 +1885,11 @@ package final class DrawingSurface: NSView {
             fade = pow(0.5, dt * 1000 / trail.halfLifeMs)
         }
         let m = mapping()
+        let viewClip = ClipRect(minX: 0, minY: 0, maxX: Double(bounds.width), maxY: Double(bounds.height))
         var scene = Tessellation([], base: Affine())
         var paint: [Float] = [0, 0, 0, 0]
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            scene = Tessellation(steps, base: Affine(a: m.scale, d: m.scale, tx: m.dx, ty: m.dy))
+            scene = Tessellation(steps, base: Affine(a: m.scale, d: m.scale, tx: m.dx, ty: m.dy), viewClip: viewClip)
             if let c = background.usingColorSpace(.sRGB) {
                 let a = Double(c.alphaComponent)
                 paint = [Float(Double(c.redComponent) * a), Float(Double(c.greenComponent) * a), Float(Double(c.blueComponent) * a), Float(a)]
@@ -1500,7 +2346,7 @@ package final class DrawingSurface: NSView {
         c.saveGState()
         c.translateBy(x: m.dx, y: m.dy)
         c.scaleBy(x: m.scale, y: m.scale)
-        DrawingSurface.render(last, in: c)
+        DrawingSurface.render(last, in: c, mapping: m, viewClip: ClipRect(minX: 0, minY: 0, maxX: Double(bounds.width), maxY: Double(bounds.height)))
         c.restoreGState()
         if !displayPaced { host?.countMarks(last.count, drawnIn: self) }
     }
@@ -1629,11 +2475,12 @@ package final class DrawingSurface: NSView {
         if shaders.params.contains(where: { number($0.1) }) { return true }
         return marks.contains { mark in
             switch mark {
-            case let .fill(s, _, _): return shape(s)
-            case let .stroke(s, _, _, width): return shape(s) || number(width)
+            case let .fill(s, _, _, _): return shape(s)
+            case let .stroke(s, _, _, width, _, _): return shape(s) || number(width)
+            case let .symbol(_, _, _, _, _, stroke, _): return stroke.map { number($0.2) } ?? false
             case let .translate(x, y), let .scale(x, y): return number(x) || number(y)
             case let .rotate(n), let .opacity(n): return number(n)
-            case .text, .save, .restore, .matrix: return false
+            case .clip, .text, .save, .restore, .matrix: return false
             }
         }
     }
@@ -1670,7 +2517,7 @@ package final class DrawingSurface: NSView {
                 let m = mapping()
                 c.translateBy(x: m.dx, y: m.dy)
                 c.scaleBy(x: m.scale, y: m.scale)
-                DrawingSurface.render(last, in: c)
+                DrawingSurface.render(last, in: c, mapping: m, viewClip: ClipRect(minX: 0, minY: 0, maxX: width, maxY: height))
             }
         }
         let col = Int(x * scale), row = Int(y * scale)
@@ -1714,7 +2561,7 @@ package final class DrawingSurface: NSView {
         }
         for step in last {
             switch step {
-            case let .figure(fill, _, word, width, path):
+            case let .figure(fill, evenOdd, _, word, width, pen, path, _):
                 var ends: [String] = []
                 for p in path {
                     switch p {
@@ -1723,8 +2570,28 @@ package final class DrawingSurface: NSView {
                     case .close: ends.append("close")
                     }
                 }
-                let paint = fill ? "fill \(SpecSteps.atom(word))" : "stroke \(SpecSteps.atom(word)) \(SpecSteps.decimal(width))"
+                let paint: String
+                if fill {
+                    paint = "\(evenOdd ? "fill-evenodd" : "fill") \(SpecSteps.atom(word))"
+                } else {
+                    var mods = ""
+                    if pen.join != .round { mods += " :join \(pen.join.rawValue)" }
+                    if pen.cap != .round { mods += " :cap \(pen.cap.rawValue)" }
+                    if let dash = pen.dash {
+                        let ls = dash.lengths.map { SpecSteps.decimal($0) }.joined(separator: ",")
+                        mods += " :dash \(SpecSteps.decimal(dash.phase)):\(ls)"
+                    }
+                    if pen.scaling != .withScene { mods += " :scaling \(pen.scaling.rawValue)" }
+                    paint = "stroke \(SpecSteps.atom(word)) \(SpecSteps.decimal(width))\(mods)"
+                }
                 lines.append("(\(paint) \(ends.joined(separator: " ")))")
+            case let .clip(x, y, width, height):
+                lines.append("(clip \(SpecSteps.decimal(x)) \(SpecSteps.decimal(y)) \(SpecSteps.decimal(width)) \(SpecSteps.decimal(height)))")
+            case let .symbol(kind, x, y, size, fill, stroke, scaling):
+                let f = fill.map { SpecSteps.atom($0.word) } ?? "none"
+                let s = stroke.map { "\(SpecSteps.atom($0.word)):\(SpecSteps.decimal($0.width))" } ?? "none"
+                let sc = scaling == .constant ? "" : " :scaling \(scaling.rawValue)"
+                lines.append("(symbol \(kind.rawValue) \(SpecSteps.decimal(x)),\(SpecSteps.decimal(y)) \(SpecSteps.decimal(size)) :fill \(f) :stroke \(s)\(sc))")
             case let .text(text):
                 let room = text.room.map { " :max-width \(SpecSteps.decimal($0))" } ?? ""
                 let look = [("anchor", text.anchor, "center"), ("weight", text.weight, "regular"), ("design", text.design, "proportional")]

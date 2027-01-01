@@ -39,7 +39,7 @@ final class OutlineTable: NSOutlineView, RowTable {
 
     override func keyDown(with event: NSEvent) {
         if (event.keyCode == 36 || event.keyCode == 76), outline?.activateSelection() == true { return }
-        if outline?.hasColumns == true, handleColumnArrow(event) { return }
+        if outline?.hasColumns == true, outline?.columnKeyDown(event) == true { return }
         super.keyDown(with: event)
     }
 
@@ -72,14 +72,19 @@ final class OutlineTable: NSOutlineView, RowTable {
         if event.modifierFlags.contains(.control), menuDeclaration(ofRow: row(at: convert(event.locationInWindow, from: nil))) != nil { return showMenu(for: event) }
         outline?.tookPress()
         let index = row(at: convert(event.locationInWindow, from: nil))
-        if index < 0 || (index == selectedRow && event.modifierFlags.contains(.command)) {
-            outline?.deselectAll()
+        if index < 0 || (!allowsMultipleSelection && index == selectedRow && event.modifierFlags.contains(.command)) {
+            if allowsEmptySelection { outline?.deselectAll() }
             return
         }
         if let outline { outline.whileTracking(from: index, event) { super.mouseDown(with: event) } } else { super.mouseDown(with: event) }
     }
 
-    override func selectAll(_ sender: Any?) {}
+    override func selectAll(_ sender: Any?) { outline?.selectAllFromResponder() }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSText.selectAll(_:)) { return outline?.handlesSelectAll == true }
+        return super.validateUserInterfaceItem(item)
+    }
 }
 
 /// AppKit can detach a cell before reflecting a scroll in the clip view.
@@ -117,6 +122,7 @@ final class OutlineBox: Box, RowPresenter, RowContainer, NSOutlineViewDataSource
     private var children: [ObjectIdentifier?: [Node]] = [:]
     private var cells: [ObjectIdentifier: [NSTableCellView]] = [:]
     private var quiet = false
+    private var selectable = true
     private var focusSyncQueued = false
     private var focusViewport = 0..<0
 
@@ -182,7 +188,25 @@ final class OutlineBox: Box, RowPresenter, RowContainer, NSOutlineViewDataSource
     var rowCount: Int { table.numberOfRows }
     var selectedRow: Int { table.selectedRow }
     var selectedRows: IndexSet { table.selectedRowIndexes }
-    let allowsMultipleSelection = false
+    var allowsMultipleSelection: Bool { table.allowsMultipleSelection }
+
+    func configureSelection(_ mode: String) {
+        let many: Bool
+        switch mode {
+        case "none", "one": many = false
+        case "many": many = true
+        default: fatal("ui-outline: selection must be none, one or many, got \(mode)")
+        }
+        selectable = mode != "none"
+        guard many != allowsMultipleSelection else { return }
+        quiet = true
+        defer { quiet = false }
+        table.allowsMultipleSelection = many
+    }
+
+    func configureAllowsEmptySelection(_ word: String?) {
+        table.applyAllowsEmptySelection(word, owner: "ui-outline")
+    }
 
     init(host: Host) {
         self.host = host
@@ -239,7 +263,7 @@ final class OutlineBox: Box, RowPresenter, RowContainer, NSOutlineViewDataSource
             hasHorizontalScroller = true
             for (index, spec) in columns.enumerated() {
                 declaredIndex[spec.identifier] = index
-                table.addTableColumn(spec.makeColumn(allowSort: false))
+                table.addTableColumn(spec.makeColumn(allowSort: true))
             }
             table.outlineTableColumn = table.tableColumns[1]
             table.removeTableColumn(placeholder)
@@ -262,7 +286,113 @@ final class OutlineBox: Box, RowPresenter, RowContainer, NSOutlineViewDataSource
         default: fatal("\(name): unknown style")
         }
         joinPane(table, showing: background)
+        switch owner.attrs["column-order"] ?? "fixed" {
+        case "fixed": table.allowsColumnReordering = false
+        case "reorderable": table.allowsColumnReordering = hasColumns
+        default: fatal("\(name): unknown column order")
+        }
         table.showRows(owner, name)
+        configureSelection(owner.attrs["selection"] ?? "one")
+        table.applyAllowsEmptySelection(owner.attrs["allows-empty-selection"], owner: name)
+        if owner.attrs["sort"] != nil { applySort(owner) }
+    }
+
+    var displayedSort: (key: String, direction: String)? {
+        guard let first = table.sortDescriptors.first, let key = first.key else { return nil }
+        return (key, first.ascending ? "ascending" : "descending")
+    }
+
+    func applySort(_ owner: Node) {
+        let word = owner.attrs["sort"] ?? "none"
+        guard self.owner != nil else {
+            if word != "none" { host?.markChildren(owner) }
+            return
+        }
+        defer {
+            table.updateAccessibleSort()
+            host?.applyHeadFont(table, owner)
+        }
+        var descriptors: [NSSortDescriptor] = []
+        if word != "none" {
+            let parts = word.utf8.split(separator: 58, maxSplits: 1, omittingEmptySubsequences: false)
+            let name = "ui-outline \(owner.id ?? 0)"
+            guard parts.count == 2 else { fatal("\(name): malformed sort state \(Host.quote(word))") }
+            let direction = String(decoding: parts[0], as: UTF8.self)
+            guard direction == "ascending" || direction == "descending" else {
+                fatal("\(name): malformed sort state \(Host.quote(word))")
+            }
+            let key = String(decoding: parts[1], as: UTF8.self)
+            guard let index = declaredIndex[ListColumn.identifier(for: key)], columns[index].sortable else {
+                fatal("\(name): cannot sort by column \(Host.quote(key))")
+            }
+            let ascending = direction == "ascending"
+            let shown = table.sortDescriptors
+            if shown.count == 1, let first = shown[0].key,
+               first.utf8.elementsEqual(key.utf8), shown[0].ascending == ascending { return }
+            descriptors = [NSSortDescriptor(key: key, ascending: ascending)]
+        } else if table.sortDescriptors.isEmpty {
+            return
+        }
+        let previous = quiet
+        quiet = true
+        defer { quiet = previous }
+        table.sortDescriptors = descriptors
+    }
+
+    func pressColumn(at index: Int) {
+        guard let prototype = table.tableColumns[index].sortDescriptorPrototype,
+              let key = prototype.key else { return }
+        let current = table.sortDescriptors.first
+        let sameKey = current?.key?.utf8.elementsEqual(key.utf8) == true
+        let next = sameKey && current?.ascending == true
+            ? NSSortDescriptor(key: key, ascending: false) : prototype
+        table.sortDescriptors = [next]
+    }
+
+    fileprivate func columnKeyDown(_ event: NSEvent) -> Bool {
+        guard hasColumns else { return false }
+        let modifiers = event.modifierFlags.intersection([.option, .control, .shift, .command])
+        let selected = table.highlightedTableColumn
+        let current = selected.map { table.column(withIdentifier: $0.identifier) }
+        if event.keyCode == 49, modifiers == .option,
+           let current, current >= 0, selected?.sortDescriptorPrototype != nil {
+            if !event.isARepeat { pressColumn(at: current) }
+            return true
+        }
+        return table.handleColumnArrow(event)
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        guard !quiet, let host, let owner else { return }
+        let requested = displayedSort
+        // Restore first because dispatch can synchronously apply the new order.
+        applySort(owner)
+        guard !host.turnQueue.applying, owner.listeners["sort"] != nil, let requested,
+              let index = declaredIndex[ListColumn.identifier(for: requested.key)], columns[index].sortable else { return }
+        host.dispatch("sort", at: owner, text: "\(requested.direction) \(requested.key)")
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, nextTypeSelectMatchFromItem startItem: Any, toItem endItem: Any, for searchString: String) -> Any? {
+        let count = outlineView.numberOfRows
+        guard count > 0, !searchString.isEmpty else { return nil }
+        let startRow = outlineView.row(forItem: startItem)
+        let endRow = outlineView.row(forItem: endItem)
+        let first = startRow >= 0 ? startRow : 0
+        let sortedColumn = hasColumns
+            ? table.sortDescriptors.first?.key.flatMap { declaredIndex[ListColumn.identifier(for: $0)] }
+            : nil
+        let steps = startRow >= 0 && endRow >= 0 ? (endRow - startRow + count) % count : count
+        let total = steps == 0 ? count : steps
+        for offset in 0..<total {
+            let index = (first + offset) % count
+            guard let row = outlineView.item(atRow: index) as? Node, isSelectable(row) else { continue }
+            let text = sortedColumn.flatMap { row.columnText(at: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? row.firstText
+            guard let text,
+                  (text as NSString).range(of: searchString, options: [.anchored, .caseInsensitive, .diacriticInsensitive]).location == 0
+            else { continue }
+            return row
+        }
+        return nil
     }
 
     override func viewDidMoveToWindow() {
@@ -529,7 +659,7 @@ final class OutlineBox: Box, RowPresenter, RowContainer, NSOutlineViewDataSource
 
     func reportWindow(_ window: RowWindow?, for owner: Node) {}
 
-    func isSelectable(_ row: Node) -> Bool { target(of: row)?.listeners["select"] != nil }
+    func isSelectable(_ row: Node) -> Bool { selectable && target(of: row)?.listeners["select"] != nil }
     func selectionWord(for row: Node) -> String? { rowAttribute("selected", for: row) }
     func selectionTarget(for row: Node) -> Node? { isSelectable(row) ? target(of: row) : nil }
 
@@ -592,10 +722,26 @@ final class OutlineBox: Box, RowPresenter, RowContainer, NSOutlineViewDataSource
 
     func activate(_ row: Node) { dispatchActivation(row) }
 
-    func requestSelectAll() {}
+    var handlesSelectAll: Bool { selectable && allowsMultipleSelection }
+
+    func requestSelectAll() { table.selectAll(nil) }
+
+    fileprivate func selectAllFromResponder() {
+        guard selectable, allowsMultipleSelection, !quiet, let host, !host.turnQueue.applying else { return }
+        var all = IndexSet()
+        for index in 0..<rowCount {
+            if let row = table.item(atRow: index) as? Node, isSelectable(row) {
+                all.insert(index)
+            }
+        }
+        guard !all.isEmpty else { return }
+        quiet = true
+        defer { quiet = false }
+        table.selectRowIndexes(all, byExtendingSelection: false)
+    }
 
     func deselectAll() {
-        guard !quiet, let host, !host.turnQueue.applying, let owner, selectedRow >= 0,
+        guard table.allowsEmptySelection, !quiet, let host, !host.turnQueue.applying, let owner, selectedRow >= 0,
               owner.listeners["deselect"] != nil else { return }
         host.dispatch("deselect", at: owner)
     }

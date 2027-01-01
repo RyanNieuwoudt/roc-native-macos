@@ -114,6 +114,12 @@ enum WindowPanesTests {
                 [sideField, contentField].contains(event.node) ? [0] + AlertTests.attr("value", String(decoding: event.payload, as: UTF8.self), at: event.node) : []
             }
             owner.window.orderFrontRegardless()
+            if let area = owner.window.screen?.visibleFrame, owner.window.frame.maxX + 100 > area.maxX {
+                owner.window.setFrameOrigin(NSPoint(x: area.minX.rounded(), y: owner.window.frame.minY.rounded()))
+            }
+            MainLoop.turn()
+            try MainLoop.wait { host.pending.posted == 0 && MainActorFIFO.shared.isIdle }
+            owner.window.syncWindowServerFrame()
             let panes = try require(owner.panes, "The window has no panes.")
             move(panes, for: moving)
             try body(host, owner, panes)
@@ -871,7 +877,8 @@ enum WindowPanesTests {
             let refusal = Refusal(app), size = owner.usableContentSize, width = Int(size.width)
             if natively { window.contentMaxSize.width = size.width } else { window.delegate = refusal }
             let stopped = owner.dragCorner(to: NSSize(width: size.width + 60, height: size.height))
-            try check(stopped == "the window stopped at a width of \(width) points, not \(width + 60)", "The drag said \(stopped ?? "nothing").")
+            try check(stopped == "the window stopped at a width of \(width) points, not \(width + 60)",
+                      "The drag said \(stopped ?? "nothing") (frame \(window.frame), max \(window.contentMaxSize), dragged \(String(describing: owner.dragged)), screen \(String(describing: window.screen?.visibleFrame))).")
             try check(natively || refusal.drags == 1, "The hand dragged \(refusal.drags) times.")
         } }
         let drags = notes.filter { $0.contains("the window kept its size") }

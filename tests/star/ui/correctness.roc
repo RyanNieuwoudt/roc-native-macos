@@ -3,6 +3,7 @@ app [target] {
 	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst",
 }
 
+import pf.Look
 import pf.Signals
 import pf.Program
 import pf.ProgramCore
@@ -12,6 +13,27 @@ import star.Fuzz
 import star.Star
 
 target = Star.suite([
+	Fuzz.target_with({
+		name: "surface-mark-wire",
+		generator: Fuzz.list(Fuzz.u8, 24),
+		test: |sample| if (surface_marks_ok(sample)) Fuzz.keep else crash "A surface mark failed to encode defaults cleanly or round-trip its wire words.",
+		show: Str.inspect,
+		examples: [
+			Fuzz.example({ name: "plain-defaults", revision: "1", make: || [0, 1, 2] }),
+			Fuzz.example({ name: "all-variants", revision: "1", make: || [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] }),
+		],
+	}),
+	Fuzz.target_with({
+		name: "surface-scene-bounds",
+		generator: Fuzz.list(Fuzz.u8, 32),
+		test: |sample| if (surface_bounds_ok(sample)) Fuzz.keep else crash "Surface dash or scene validation disagreed with the bounds.",
+		show: Str.inspect,
+		examples: [
+			Fuzz.example({ name: "empty", revision: "1", make: || [] }),
+			Fuzz.example({ name: "rotate-clip", revision: "1", make: || [4, 5, 6] }),
+			Fuzz.example({ name: "deep-save", revision: "1", make: || List.repeat(0, 32) }),
+		],
+	}),
 	Fuzz.target_with({
 		name: "region-text",
 		generator: Fuzz.list(
@@ -201,4 +223,114 @@ decode_field = |encoded| {
 	} else {
 		Str.from_utf8($bytes).map_err(|_| InvalidRegion)
 	}
+}
+
+surface_marks_ok : List(U8) -> Bool
+surface_marks_ok = |sample| {
+	marks = sample.map(gen_mark)
+	lines = Look.scene_text(marks).split_on("\n")
+	if marks.is_empty() {
+		return Look.scene_text(marks).is_empty()
+	}
+	if lines.len() != marks.len() {
+		return Bool.False
+	}
+	for (mark, i) in marks.map_with_index(|m, i| (m, i)) {
+		line = lines.get(i) ?? ""
+		ok = match mark {
+			Stroke(_, pen) => {
+				has_join = line.contains("join=")
+				has_cap = line.contains("cap=")
+				has_dash = line.contains("dash=")
+				has_scaling = line.contains("scaling=")
+				line.starts_with("stroke ")
+					and has_join == (pen.join != RoundJoin)
+					and has_cap == (pen.cap != RoundCap)
+					and has_dash == (pen.dash != Solid)
+					and has_scaling == (pen.scaling != WithScene)
+			}
+			FillEvenOdd(_, _) => line.starts_with("fill-evenodd ")
+			Clip(_) => line.starts_with("clip ")
+			Symbol(props) => {
+				has_scaling = line.contains("scaling=with-scene")
+				line.starts_with("symbol ") and has_scaling == (props.scaling == WithScene)
+			}
+			_ => Bool.True
+		}
+		if !ok {
+			return Bool.False
+		}
+	}
+	Bool.True
+}
+
+gen_mark : U8 -> Look.Mark
+gen_mark = |b| {
+	join = match b % 3 {
+		0 => RoundJoin
+		1 => MiterJoin
+		_ => BevelJoin
+	}
+	cap = match (b // 3) % 3 {
+		0 => RoundCap
+		1 => ButtCap
+		_ => SquareCap
+	}
+	scaling = if (b % 2 == 0) WithScene else Constant
+	dash = if (b // 6 % 2 == 0) Solid else Dashed({ lengths: [5.0, 3.0], phase: 0.5 })
+	kind = match b % 7 {
+		0 => Circle
+		1 => Square
+		2 => Diamond
+		3 => TriangleUp
+		4 => TriangleDown
+		5 => Cross
+		_ => Plus
+	}
+	match b % 5 {
+		0 => Stroke(Polyline([{ x: 0, y: 0 }, { x: 10, y: 0 }]), { color: Blue, width: Value(1.5), join, cap, dash, scaling })
+		1 => FillEvenOdd(Rect({ x: 0, y: 0, width: 10, height: 10 }), Green)
+		2 => Clip({ x: 0, y: 0, width: 20, height: 20 })
+		3 => Symbol({ at: { x: 4, y: 8 }, size: 6, kind, fill: Fill(Red), stroke: if (b % 2 == 0) NoStroke else Stroke({ color: Blue, width: Value(1), join, cap }), scaling })
+		_ => Stroke(Rect({ x: 1, y: 2, width: 3, height: 4 }), { color: Red, width: Value(2) })
+	}
+}
+
+## Empty dash list is rejected.
+expect Look.validate_dash(Dashed({ lengths: [], phase: 0 })) == Err(EmptyDash)
+
+## Dash lists longer than 16 segments are rejected.
+expect Look.validate_dash(Dashed({ lengths: List.repeat(1.0, 17), phase: 0 })) == Err(TooManyDashLengths)
+
+## Negative dash segment lengths are rejected.
+expect Look.validate_dash(Dashed({ lengths: [1.0, -0.5], phase: 0 })) == Err(NegativeDashLength)
+
+## Dash lists whose segment lengths sum to zero are rejected.
+expect Look.validate_dash(Dashed({ lengths: [0.0, 0.0], phase: 0 })) == Err(ZeroDashSum)
+
+## Clip after a balanced Save/Rotate/Restore is valid.
+expect Look.validate_scene([Save, Rotate(Value(0.5)), Restore, Clip({ x: 0, y: 0, width: 10, height: 10 })]) == Ok({})
+
+## Clip after an un-restored Rotate is rejected.
+expect Look.validate_scene([Rotate(Value(0.5)), Clip({ x: 0, y: 0, width: 10, height: 10 })]) == Err(ClipAfterNonAxisAlignedTransform)
+
+## Clip inside an unclosed Save is rejected.
+expect Look.validate_scene([Save, Clip({ x: 0, y: 0, width: 10, height: 10 })]) == Err(UnclosedSaveWithClip)
+
+## Save nesting of 64 is accepted while 65 is rejected.
+expect Look.validate_scene(List.repeat(Save, 64).concat(List.repeat(Restore, 64))) == Ok({})
+	and Look.validate_scene(List.repeat(Save, 65).concat(List.repeat(Restore, 65))) == Err(SaveDepthExceeded)
+
+surface_bounds_ok : List(U8) -> Bool
+surface_bounds_ok = |sample| {
+	valid_len = (sample.len() % 16) + 1
+	step = ((sample.first() ?? 1).to_f64() + 1.0) / 16.0
+	valid_dash = Dashed({ lengths: List.repeat(step, valid_len), phase: step })
+	if Look.validate_dash(valid_dash) != Ok({}) {
+		return Bool.False
+	}
+	depth = sample.len() % 65
+	balanced = List.repeat(Save, depth).concat(List.repeat(Restore, depth))
+	over = List.repeat(Save, 65 + (sample.len() % 8)).concat(List.repeat(Restore, 65 + (sample.len() % 8)))
+	Look.validate_scene(balanced) == Ok({}) and Look.validate_scene(over) == Err(SaveDepthExceeded)
 }

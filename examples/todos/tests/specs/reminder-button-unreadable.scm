@@ -8,7 +8,7 @@
     (click-notification "task-4" "done"))
   (steps
     (await-work)
-    (expect-notification "unsaved" "To-Do can’t read your tasks" "This version of To-Do can't read one of the tasks, so it changes none. Open them with the version that saved them.")
+    (expect-notification "unsaved" "To-Do can’t read your tasks" "This version of To-Do can’t read one of the tasks, so it changes none. Open them with the version that saved them.")
     (quit)
     (click (within (alert "Do you want to quit To-Do?") (button "Quit Anyway")))
     (expect-exit)))

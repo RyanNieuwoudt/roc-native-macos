@@ -3,12 +3,34 @@ app [target] {
 	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst",
 }
 
+import pf.Look
 import pf.Signals
 import pf.SignalsUi as Ui
 import star.Bench
 import star.Star
 
 target = Star.suite([
+	Bench.workload({
+		name: "dashed scene text",
+		cases: [64, 256, 1024, 4096, 16384, 65536],
+		setup: |size| List.repeat({}, size).map_with_index(
+			|_, i| {
+				x = i.to_f64()
+				Stroke(
+					Polyline([{ x, y: 0 }, { x: x + 10, y: 5 }]),
+					Look.Pen.{
+						color: Blue,
+						width: Value(1.5),
+						join: MiterJoin,
+						cap: ButtCap,
+						dash: Dashed({ lengths: [5, 3], phase: 0 }),
+					},
+				)
+			},
+		),
+		run: Look.scene_text,
+		max_growth: Linear,
+	}),
 	Bench.workload({
 		name: "region text",
 		cases: [64, 128, 256, 512, 1024],

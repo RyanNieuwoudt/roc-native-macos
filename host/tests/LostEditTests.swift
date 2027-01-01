@@ -155,20 +155,22 @@ enum LostEditTests {
         },
         Case("LostEditTests.itsKeysGoBeforeTheMenus") {
             var menu = AlertTests.elem("ui-menu-bar", 30, in: content) + AlertTests.elem("ui-menu", 31, in: 30) + AlertTests.attr("title", "Edit Tests", at: 31)
-            for (item, keymap) in [(UInt32(32), "pa----P1:d"), (33, "pa--S-P1:c")] {
+            for (item, keymap) in [(UInt32(32), "pa----P1:d"), (33, "pa----P5:Enter")] {
                 menu += AlertTests.elem("ui-menu-item", item, in: 31) + AlertTests.attr("title", "Item \(item)", at: item)
                 menu += AlertTests.attr("keymap-down", keymap, at: item) + InputOrderTests.listen("select", at: item)
             }
-            for (key, code, flags, item) in [("d", UInt16(2), UInt8(8), UInt32(32)), ("c", 8, 12, 33)] {
+            for (key, name, eventCode, code, flags, item) in [
+                ("d", "d", "KeyD", UInt16(2), UInt8(8), UInt32(32)),
+                ("\r", "Enter", "Enter", 36, 8, 33),
+            ] {
                 try withDraft(extra: menu) { host, _, _ in
                     let board = Clipboard.ownBoard()
                     host.clipboard = Clipboard(board)
                     defer { board.releaseGlobally() }
                     let native = try require(host.menuMirror.item(host.node(item))?.menu, "Missing native menu.")
                     @MainActor func press(in owner: WindowHost) throws -> Host.KeyDelivery {
-                        let modifiers: NSEvent.ModifierFlags = flags == 12 ? [.command, .shift] : .command
-                        let event = try keyDown(flags == 12 ? key.uppercased() : key, code, modifiers, in: owner.window)
-                        return host.routeKey(event, name: key, code: "Key\(key.uppercased())", flags: flags, in: owner, from: owner.window,
+                        let event = try keyDown(key, code, .command, in: owner.window)
+                        return host.routeKey(event, name: name, code: eventCode, flags: flags, in: owner, from: owner.window,
                                              modal: owner.sheetOwner != nil, menu: native.supermenu ?? native, using: AppKitMenuCommands())
                     }
                     try check(try press(in: host.primaryWindow) == .menu && AlertTests.events.map(\.node) == [row, item],

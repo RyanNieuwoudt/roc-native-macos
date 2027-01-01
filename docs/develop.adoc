@@ -281,6 +281,78 @@ too, give its bundle URL to `--platform`. To switch the app permanently,
 update the platform URL in `src/main.roc` and the tool's install URL in the
 release workflow.
 
+[stage=star]
+[#tea-performance]
+== Keep TEA updates fast
+
+TEA rebuilds the `View(msg)` tree after each turn and diffs it against the
+mounted tree. Two habits keep large TEA apps fast: memoize unchanged subtrees
+with `Tea.lazy` (using sound `O(1)` keys), and keep `model` collections uniquely
+owned (`rc == 1`) during `update` so Roc mutates them in place instead of
+copying them.
+
+=== How `Tea.lazy` works
+
+* `Tea.lazy(memo, || ...)` builds a `VNode.Lazy` whose memo key is compared
+  before calling the thunk. If the previous mounted node at the same slot is
+  `MLazy` with an equal `memo`, the runtime skips the thunk and emits 0 bytes.
+* `Mounted.MLazy` stores only `{ sibling_key, memo, inner }` and drops `thunk`
+  as soon as diffing finishes. Collections captured inside the thunk return to
+  refcount `1` before the next turn.
+* `Tea.map_view` preserves both `key` and `memo` outside the wrapped thunk, so
+  transforming a child view's message type never defeats memoization.
+
+=== Avoid memo key traps
+
+* **Missing dependencies:** every field read inside the thunk that can change
+  its output must contribute to `memo`, or the UI shows stale values.
+* **`O(N)` key construction:** avoid calling `Str.inspect` on a collection or
+  mapping a list into a joined string (`list.map(...).join_with(...)`) on every
+  `view` call. Keep a plain `U64` revision counter on your model (as
+  `todos_rev` does in `examples/todos`), bump it when the collection mutates,
+  and put that counter in the memo key.
+* **Cross-instance collisions:** two tabs or panes rendered in the same slot
+  both starting at revision `0` share the same memo key when you switch between
+  them. Include the instance identifier in `memo`, or attach a sibling key with
+  `Tea.keyed(instance_id, Tea.lazy(rev.to_str(), || ...))`.
+
+=== Avoid string memo keys with `Versioned(a)`
+
+`Versioned(a)` pairs a value with a stable `id : U64` and a monotonic
+`rev : U64`, so `Tea.memo(id, rev, || ...)` and
+`Tea.lazy_versioned(versioned, |value| ...)` compare a `PairKey(U64, U64)`
+instead of allocating a string key on every turn. `Tea.lazy_versioned` extracts
+`id`, `rev`, and `value` before building the thunk, so the closure retains only
+the inner value. When updating a `Versioned(a)` in place—especially under
+`--opt=dev`, where polymorphic closures in `update` or `update_try` can copy
+captured values—call `Versioned.take` to get `(value, tok)` where the opaque
+`Token` carries only `(id, rev)` and holds no reference to `value`, mutate
+`value` at `rc == 1`, and rewrap it with `Versioned.commit(tok, next)`.
+
+=== Preserve `rc == 1` in-place updates
+
+Roc updates a `List`, `Dict`, or table in place when its reference count is `1`
+at the call site, and copies the whole backing buffer when a second reference is
+live (`rc >= 2`). For a single edit on an 80 KB `List(I64)` (10,000 elements),
+an in-place update allocates roughly **1–2 KB**, while a retained second
+reference forces a full copy of roughly **82 KB**.
+
+1. **Do not retain the old `Model` across `update`.** Passing both `before` and
+   `after` to an effect-diffing helper (`sync_effects(before, after)`) or
+   pushing full `Model` snapshots onto an undo stack holds every collection at
+   `rc >= 2` while `update` runs. Extract only the scalar fields or flags you
+   need before mutating `model`, and store inverse deltas for undo/redo.
+2. **Do not fall back to the mutated collection.** Writing
+   `items.set(i, value) ?? items` keeps a live reference to `items` across
+   `List.set`, forcing a copy. Use `?? []` or an explicit
+   `match items.set(i, value) { Ok(next) => next, Err(OutOfBounds) => [] }`
+   so `items` is never referenced after the mutating call.
+3. **Check allocations at `--opt=speed`.** Higher-order polymorphic wrappers
+   can stay uninlined under `--opt=dev`, and `--opt=size` or `--specialize=no`
+   use boxy lowering (see xref:tool.adoc#build-profiles[Build profiles]).
+   Verify hot-path allocation counts with `roc run macos test --profile speed`
+   (xref:develop.adoc#choose-a-build-profile[Choose a build profile]).
+
 [stage=test]
 [#gotchas]
 == Recover from common mistakes

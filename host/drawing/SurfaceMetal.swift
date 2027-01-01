@@ -218,6 +218,7 @@ package final class MetalRenderer: @unchecked Sendable {
     let cover: MTLRenderPipelineState
     let always: MTLDepthStencilState
     let winding: MTLDepthStencilState
+    let evenOdd: MTLDepthStencilState
     let union: MTLDepthStencilState
     let paint: MTLDepthStencilState
     /// The full-surface quad a shader stage draws (SurfaceShaders.swift).
@@ -265,14 +266,16 @@ package final class MetalRenderer: @unchecked Sendable {
         image = try pipeline("image_vertex", "image_fragment", writes: true)
         mark = try pipeline("shape_vertex", "solid_fragment", writes: false)
         cover = try pipeline("shape_vertex", "solid_fragment", writes: true)
-        func state(_ compare: MTLCompareFunction, front: MTLStencilOperation, back: MTLStencilOperation) throws -> MTLDepthStencilState {
+        func state(_ compare: MTLCompareFunction, front: MTLStencilOperation, back: MTLStencilOperation, writeMask: UInt32 = 0xFFFF_FFFF) throws -> MTLDepthStencilState {
             let d = MTLDepthStencilDescriptor()
             let f = MTLStencilDescriptor()
             f.stencilCompareFunction = compare
             f.depthStencilPassOperation = front
+            f.writeMask = writeMask
             let b = MTLStencilDescriptor()
             b.stencilCompareFunction = compare
             b.depthStencilPassOperation = back
+            b.writeMask = writeMask
             d.frontFaceStencil = f
             d.backFaceStencil = b
             guard let s = device.makeDepthStencilState(descriptor: d) else { throw Failure("the Metal device made no stencil state") }
@@ -280,6 +283,7 @@ package final class MetalRenderer: @unchecked Sendable {
         }
         always = try state(.always, front: .keep, back: .keep)
         winding = try state(.always, front: .incrementWrap, back: .decrementWrap)
+        evenOdd = try state(.always, front: .invert, back: .invert, writeMask: 0x01)
         union = try state(.always, front: .replace, back: .replace)
         paint = try state(.notEqual, front: .zero, back: .zero)
     }
@@ -326,7 +330,7 @@ package final class MetalRenderer: @unchecked Sendable {
 // MARK: - Tessellation
 
 /// A 2D affine transform: `x' = a x + c y + tx`, `y' = b x + d y + ty`.
-struct Affine {
+struct Affine: Equatable, Sendable {
     var a = 1.0, b = 0.0, c = 0.0, d = 1.0, tx = 0.0, ty = 0.0
 
     /// This transform after `m` (as a canvas's concatenation).
@@ -335,17 +339,54 @@ struct Affine {
                tx: a * m.tx + c * m.ty + tx, ty: b * m.tx + d * m.ty + ty)
     }
 
+    var determinant: Double { a * d - b * c }
+
     /// How much it scales lengths, on average.
-    var scale: Double { abs(a * d - b * c).squareRoot() }
+    var scale: Double { abs(determinant).squareRoot() }
+
+    /// The inverse transform, or nil if singular or non-finite.
+    var inverted: Affine? {
+        let det = determinant
+        guard det.isFinite, abs(det) > 1e-12 else { return nil }
+        let inv = Affine(
+            a: d / det,
+            b: -b / det,
+            c: -c / det,
+            d: a / det,
+            tx: (c * ty - d * tx) / det,
+            ty: (b * tx - a * ty) / det
+        )
+        guard inv.a.isFinite, inv.b.isFinite, inv.c.isFinite, inv.d.isFinite, inv.tx.isFinite, inv.ty.isFinite else { return nil }
+        return inv
+    }
+
+    func transform(_ x: Double, _ y: Double) -> (Double, Double) {
+        (a * x + c * y + tx, b * x + d * y + ty)
+    }
+
+    func transform(_ r: ClipRect) -> ClipRect {
+        let p0 = transform(r.minX, r.minY)
+        let p1 = transform(r.maxX, r.minY)
+        let p2 = transform(r.minX, r.maxY)
+        let p3 = transform(r.maxX, r.maxY)
+        return ClipRect(
+            minX: min(p0.0, min(p1.0, min(p2.0, p3.0))),
+            minY: min(p0.1, min(p1.1, min(p2.1, p3.1))),
+            maxX: max(p0.0, max(p1.0, max(p2.0, p3.0))),
+            maxY: max(p0.1, max(p1.1, max(p2.1, p3.1)))
+        )
+    }
 }
 
 /// One figure of a frame: its triangles' place in the vertex list, the
-/// quad over its bounds, its rule and its colour (premultiplied sRGB).
+/// quad over its bounds, its rule, its clip rect and its colour (premultiplied sRGB).
 struct Figure {
     let fill: Bool
+    let evenOdd: Bool
     let start: Int
     let count: Int
     let cover: Int
+    let clip: ClipRect?
     let red: Float, green: Float, blue: Float, alpha: Float
 }
 
@@ -356,49 +397,184 @@ struct Tessellation {
 
     /// `steps` mapped by `base` (the scene's space in points). Colours
     /// resolve in the current drawing appearance.
-    init(_ steps: [DrawStep], base: Affine) {
+    init(_ steps: [DrawStep], base: Affine, viewClip: ClipRect? = nil) {
         var ctm = base
         var alpha = 1.0
-        var saved: [Affine] = []
-        var savedAlpha: [Double] = []
-        for step in steps {
-            switch step {
-            case let .figure(fill, color, _, width, path):
-                let start = vertices.count / 2
-                var box = Bounds()
-                let paths = Tessellation.flatten(path, tolerance: 0.25 / max(ctm.scale, 1e-6))
-                if fill {
-                    for p in paths where p.count >= 6 {
-                        for i in stride(from: 2, to: p.count - 2, by: 2) {
-                            add(ctm, p[0], p[1], &box)
-                            add(ctm, p[i], p[i + 1], &box)
-                            add(ctm, p[i + 2], p[i + 3], &box)
+        var activeClip: ClipRect? = nil
+        var emptyClip = viewClip?.isEmpty == true
+        var saved: [(ctm: Affine, alpha: Double, clip: ClipRect?, empty: Bool)] = []
+
+        func emitFigure(fill: Bool, evenOdd: Bool, color: NSColor, alpha effectiveAlpha: Double, build: (inout Bounds) -> Void) {
+            guard !emptyClip, effectiveAlpha > 0 else { return }
+            let start = vertices.count / 2
+            var box = Bounds()
+            build(&box)
+            let count = vertices.count / 2 - start
+            guard count > 0, box.valid else { return }
+            let cover = vertices.count / 2
+            for (x, y) in [(box.minX, box.minY), (box.maxX, box.minY), (box.minX, box.maxY), (box.maxX, box.minY), (box.maxX, box.maxY), (box.minX, box.maxY)] {
+                vertices.append(Float(x))
+                vertices.append(Float(y))
+            }
+            let rgb = color.usingColorSpace(.sRGB)
+            let a = Double(rgb?.alphaComponent ?? 0) * effectiveAlpha
+            figures.append(Figure(
+                fill: fill, evenOdd: evenOdd, start: start, count: count, cover: cover, clip: activeClip,
+                red: Float(Double(rgb?.redComponent ?? 0) * a), green: Float(Double(rgb?.greenComponent ?? 0) * a),
+                blue: Float(Double(rgb?.blueComponent ?? 0) * a), alpha: Float(a)))
+        }
+
+        func emitStroke(path: [PathStep], color: NSColor, width: Double, pen: PenStyle, cache: StrokeCache?, m: Affine, alpha baseAlpha: Double) {
+            guard width > 0 else { return }
+            let isConstant = pen.scaling == .constant
+            if isConstant, m.inverted == nil { return }
+            let unitScale = isConstant ? 1.0 : max(m.scale, 1e-6)
+            let tolerance = 0.25 / max(m.scale, 1e-6)
+            let effectiveCache = cache ?? StrokeCache(path: path)
+            let boundClip = activeClip.flatMap { c in viewClip.map { c.intersection($0) } ?? c } ?? viewClip
+
+            if pen.dash != nil {
+                let dashResult: DashResult
+                if isConstant {
+                    let key = StrokeCache.DashKey(scale: 1.0, clip: boundClip, pen: pen, constantTransform: m)
+                    dashResult = effectiveCache.dashRuns(key: key, tolerance: tolerance, transform: m)
+                } else {
+                    let localClip = boundClip.flatMap { c in m.inverted.map { $0.transform(c) } }
+                    let key = StrokeCache.DashKey(scale: unitScale, clip: localClip, pen: pen)
+                    dashResult = effectiveCache.dashRuns(key: key, tolerance: tolerance)
+                }
+                switch dashResult {
+                case .skip:
+                    return
+                case let .solid(alphaScale):
+                    let subpaths = effectiveCache.flattened(tolerance: tolerance)
+                    emitFigure(fill: false, evenOdd: false, color: color, alpha: baseAlpha * alphaScale) { box in
+                        if isConstant {
+                            let transformed = Tessellation.transform(subpaths, by: m)
+                            strokeSubpaths(transformed, width / 2, pen: pen, Affine(), &box)
+                        } else {
+                            strokeSubpaths(subpaths, width / 2, pen: pen, m, &box)
                         }
                     }
-                } else if width > 0 {
-                    stroke(paths, width / 2, ctm, &box)
+                case let .runs(runs, _):
+                    let runSubpaths = runs.map { (points: $0, closed: false) }
+                    emitFigure(fill: false, evenOdd: false, color: color, alpha: baseAlpha) { box in
+                        strokeSubpaths(runSubpaths, width / 2, pen: pen, isConstant ? Affine() : m, &box)
+                    }
                 }
-                let count = vertices.count / 2 - start
-                guard count > 0, box.valid else { continue }
-                let cover = vertices.count / 2
-                for (x, y) in [(box.minX, box.minY), (box.maxX, box.minY), (box.minX, box.maxY), (box.maxX, box.minY), (box.maxX, box.maxY), (box.minX, box.maxY)] {
-                    vertices.append(Float(x))
-                    vertices.append(Float(y))
+            } else {
+                let subpaths = effectiveCache.flattened(tolerance: tolerance)
+                emitFigure(fill: false, evenOdd: false, color: color, alpha: baseAlpha) { box in
+                    if isConstant {
+                        let transformed = Tessellation.transform(subpaths, by: m)
+                        strokeSubpaths(transformed, width / 2, pen: pen, Affine(), &box)
+                    } else {
+                        strokeSubpaths(subpaths, width / 2, pen: pen, m, &box)
+                    }
                 }
-                let rgb = color.usingColorSpace(.sRGB)
-                let a = Double(rgb?.alphaComponent ?? 0) * alpha
-                figures.append(Figure(
-                    fill: fill, start: start, count: count, cover: cover,
-                    red: Float(Double(rgb?.redComponent ?? 0) * a), green: Float(Double(rgb?.greenComponent ?? 0) * a),
-                    blue: Float(Double(rgb?.blueComponent ?? 0) * a), alpha: Float(a)))
+            }
+        }
+
+        for step in steps {
+            switch step {
+            case let .figure(fill, evenOdd, color, _, width, pen, path, cache):
+                guard !emptyClip else { continue }
+                if fill {
+                    let subpaths = (cache ?? StrokeCache(path: path)).flattened(tolerance: 0.25 / max(ctm.scale, 1e-6))
+                    emitFigure(fill: true, evenOdd: evenOdd, color: color, alpha: alpha) { box in
+                        for sub in subpaths where sub.points.count >= 6 {
+                            let p = sub.points
+                            for i in stride(from: 2, to: p.count - 2, by: 2) {
+                                add(ctm, p[0], p[1], &box)
+                                add(ctm, p[i], p[i + 1], &box)
+                                add(ctm, p[i + 2], p[i + 3], &box)
+                            }
+                        }
+                    }
+                } else {
+                    emitStroke(path: path, color: color, width: width, pen: pen, cache: cache, m: ctm, alpha: alpha)
+                }
+            case let .symbol(kind, x, y, size, fill, stroke, scaling):
+                guard !emptyClip, size > 0 else { continue }
+                if scaling == .constant {
+                    guard ctm.inverted != nil else { continue }
+                    let pt = ctm.transform(x, y)
+                    let symPath = SymbolPath.steps(kind: kind, x: pt.0, y: pt.1, size: size)
+                    let subpaths = Tessellation.flattenSubpaths(symPath, tolerance: 0.25)
+                    if let fill {
+                        if kind.isOpenStroke {
+                            var openPen = PenStyle()
+                            openPen.cap = .butt
+                            emitFigure(fill: false, evenOdd: false, color: fill.color, alpha: alpha) { box in
+                                strokeSubpaths(subpaths, max(0.5, size * 0.1), pen: openPen, Affine(), &box)
+                            }
+                        } else {
+                            emitFigure(fill: true, evenOdd: false, color: fill.color, alpha: alpha) { box in
+                                for sub in subpaths where sub.points.count >= 6 {
+                                    let p = sub.points
+                                    for i in stride(from: 2, to: p.count - 2, by: 2) {
+                                        add(Affine(), p[0], p[1], &box)
+                                        add(Affine(), p[i], p[i + 1], &box)
+                                        add(Affine(), p[i + 2], p[i + 3], &box)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let stroke {
+                        var strokePen = stroke.pen
+                        strokePen.scaling = .constant
+                        emitStroke(path: symPath, color: stroke.color, width: stroke.width, pen: strokePen, cache: nil, m: Affine(), alpha: alpha)
+                    }
+                } else {
+                    let symPath = SymbolPath.steps(kind: kind, x: x, y: y, size: size)
+                    let subpaths = Tessellation.flattenSubpaths(symPath, tolerance: 0.25 / max(ctm.scale, 1e-6))
+                    if let fill {
+                        if kind.isOpenStroke {
+                            var openPen = PenStyle()
+                            openPen.cap = .butt
+                            emitFigure(fill: false, evenOdd: false, color: fill.color, alpha: alpha) { box in
+                                strokeSubpaths(subpaths, max(0.5, size * 0.1), pen: openPen, ctm, &box)
+                            }
+                        } else {
+                            emitFigure(fill: true, evenOdd: false, color: fill.color, alpha: alpha) { box in
+                                for sub in subpaths where sub.points.count >= 6 {
+                                    let p = sub.points
+                                    for i in stride(from: 2, to: p.count - 2, by: 2) {
+                                        add(ctm, p[0], p[1], &box)
+                                        add(ctm, p[i], p[i + 1], &box)
+                                        add(ctm, p[i + 2], p[i + 3], &box)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let stroke {
+                        emitStroke(path: symPath, color: stroke.color, width: stroke.width, pen: stroke.pen, cache: nil, m: ctm, alpha: alpha)
+                    }
+                }
+            case let .clip(x, y, width, height):
+                let mapped = ctm.transform(ClipRect(minX: x, minY: y, maxX: x + width, maxY: y + height))
+                activeClip = activeClip.map { $0.intersection(mapped) } ?? mapped
+                if width == 0 || height == 0 || mapped.isEmpty || activeClip?.isEmpty == true {
+                    emptyClip = true
+                }
             // A surface that holds text draws with Core Graphics.
             case .text: break
             case .save:
-                saved.append(ctm)
-                savedAlpha.append(alpha)
+                saved.append((ctm: ctm, alpha: alpha, clip: activeClip, empty: emptyClip))
             case .restore:
-                ctm = saved.popLast() ?? base
-                alpha = savedAlpha.popLast() ?? 1
+                if let prev = saved.popLast() {
+                    ctm = prev.ctm
+                    alpha = prev.alpha
+                    activeClip = prev.clip
+                    emptyClip = prev.empty
+                } else {
+                    ctm = base
+                    alpha = 1
+                    activeClip = nil
+                    emptyClip = viewClip?.isEmpty == true
+                }
             case let .transform(a, b, c, d, tx, ty):
                 ctm = ctm.concat(Affine(a: a, b: b, c: c, d: d, tx: tx, ty: ty))
             case let .opacity(amount):
@@ -413,6 +589,19 @@ struct Tessellation {
         var valid: Bool { minX <= maxX && minY <= maxY }
     }
 
+    private static func transform(_ subpaths: [(points: [Double], closed: Bool)], by m: Affine) -> [(points: [Double], closed: Bool)] {
+        subpaths.map { sub in
+            var out: [Double] = []
+            out.reserveCapacity(sub.points.count)
+            for i in stride(from: 0, to: sub.points.count, by: 2) {
+                let pt = m.transform(sub.points[i], sub.points[i + 1])
+                out.append(pt.0)
+                out.append(pt.1)
+            }
+            return (points: out, closed: sub.closed)
+        }
+    }
+
     private mutating func add(_ m: Affine, _ x: Double, _ y: Double, _ box: inout Bounds) {
         let px = m.a * x + m.c * y + m.tx, py = m.b * x + m.d * y + m.ty
         vertices.append(Float(px))
@@ -423,28 +612,118 @@ struct Tessellation {
         box.maxY = max(box.maxY, py)
     }
 
-    /// A quad per segment and a disk per point, `half` either side, in the
-    /// figure's own units (so its transform scales the width as a canvas does).
-    private mutating func stroke(_ paths: [[Double]], _ half: Double, _ m: Affine, _ box: inout Bounds) {
-        let sides = min(48, max(8, Int((half * m.scale * 2).rounded(.up))))
-        for p in paths where p.count >= 2 {
-            let n = p.count / 2
-            for i in 0..<n {
-                let x = p[2 * i], y = p[2 * i + 1]
-                // A disk: round joins and caps.
-                for k in 0..<sides {
-                    let a0 = 2 * Double.pi * Double(k) / Double(sides), a1 = 2 * Double.pi * Double(k + 1) / Double(sides)
-                    add(m, x, y, &box)
-                    add(m, x + half * cos(a0), y + half * sin(a0), &box)
-                    add(m, x + half * cos(a1), y + half * sin(a1), &box)
+    private mutating func addDisk(_ m: Affine, _ x: Double, _ y: Double, _ half: Double, _ sides: Int, _ box: inout Bounds) {
+        for k in 0..<sides {
+            let a0 = 2 * Double.pi * Double(k) / Double(sides), a1 = 2 * Double.pi * Double(k + 1) / Double(sides)
+            add(m, x, y, &box)
+            add(m, x + half * cos(a0), y + half * sin(a0), &box)
+            add(m, x + half * cos(a1), y + half * sin(a1), &box)
+        }
+    }
+
+    private mutating func addCap(_ m: Affine, _ x: Double, _ y: Double, _ dx: Double, _ dy: Double, _ half: Double, _ cap: StrokeCap, _ sides: Int, _ box: inout Bounds) {
+        switch cap {
+        case .butt:
+            return
+        case .round:
+            addDisk(m, x, y, half, sides, &box)
+        case .square:
+            let nx = -dy * half, ny = dx * half
+            let ex = dx * half, ey = dy * half
+            add(m, x + nx, y + ny, &box); add(m, x + ex + nx, y + ey + ny, &box); add(m, x + ex - nx, y + ey - ny, &box)
+            add(m, x + nx, y + ny, &box); add(m, x + ex - nx, y + ey - ny, &box); add(m, x - nx, y - ny, &box)
+        }
+    }
+
+    private mutating func addJoin(_ m: Affine, _ x: Double, _ y: Double, _ ux: Double, _ uy: Double, _ vx: Double, _ vy: Double, _ half: Double, _ join: StrokeJoin, _ sides: Int, _ box: inout Bounds) {
+        let cross = ux * vy - uy * vx
+        let dot = ux * vx + uy * vy
+        if abs(cross) < 1e-9 {
+            if dot <= 0, join == .round { addDisk(m, x, y, half, sides, &box) }
+            return
+        }
+        switch join {
+        case .round:
+            addDisk(m, x, y, half, sides, &box)
+        case .bevel, .miter:
+            let sn = cross > 0 ? -1.0 : 1.0
+            let nux = -uy * sn * half, nuy = ux * sn * half
+            let nvx = -vy * sn * half, nvy = vx * sn * half
+            let ax = x + nux, ay = y + nuy
+            let bx = x + nvx, by = y + nvy
+            if join == .miter {
+                let dx = bx - ax, dy = by - ay
+                let t = (dx * vy - dy * vx) / cross
+                let mx = ax + t * ux, my = ay + t * uy
+                let miterLength = ((mx - x) * (mx - x) + (my - y) * (my - y)).squareRoot()
+                if miterLength.isFinite, miterLength / half <= PenStyle.miterLimit {
+                    add(m, x, y, &box); add(m, ax, ay, &box); add(m, mx, my, &box)
+                    add(m, x, y, &box); add(m, mx, my, &box); add(m, bx, by, &box)
+                    return
                 }
-                guard i + 1 < n else { continue }
-                let qx = p[2 * i + 2], qy = p[2 * i + 3]
-                let dx = qx - x, dy = qy - y, length = (dx * dx + dy * dy).squareRoot()
-                guard length > 0 else { continue }
-                let nx = -dy / length * half, ny = dx / length * half
-                add(m, x + nx, y + ny, &box); add(m, qx + nx, qy + ny, &box); add(m, qx - nx, qy - ny, &box)
-                add(m, x + nx, y + ny, &box); add(m, qx - nx, qy - ny, &box); add(m, x - nx, y - ny, &box)
+            }
+            add(m, x, y, &box); add(m, ax, ay, &box); add(m, bx, by, &box)
+        }
+    }
+
+    /// Stroke flattened subpaths with the requested join, cap, and miter limit.
+    private mutating func strokeSubpaths(_ subpaths: [(points: [Double], closed: Bool)], _ half: Double, pen: PenStyle, _ m: Affine, _ box: inout Bounds) {
+        let sides = min(48, max(8, Int((half * max(m.scale, 1e-6) * 2).rounded(.up))))
+        for sub in subpaths where sub.points.count >= 2 {
+            let p = sub.points
+            var pts: [(Double, Double)] = []
+            pts.reserveCapacity(p.count / 2)
+            for i in stride(from: 0, to: p.count, by: 2) {
+                let pt = (p[i], p[i + 1])
+                if let last = pts.last, abs(last.0 - pt.0) <= 1e-12 && abs(last.1 - pt.1) <= 1e-12 {
+                    continue
+                }
+                pts.append(pt)
+            }
+            let isClosed = sub.closed && pts.count >= 2
+            if isClosed, pts.count >= 2,
+               let first = pts.first, let last = pts.last,
+               abs(first.0 - last.0) <= 1e-12 && abs(first.1 - last.1) <= 1e-12 {
+                pts.removeLast()
+            }
+            guard !pts.isEmpty else { continue }
+            if pts.count == 1 {
+                addCap(m, pts[0].0, pts[0].1, 1, 0, half, pen.cap, sides, &box)
+                continue
+            }
+            let segCount = isClosed ? pts.count : pts.count - 1
+            var dirs: [(Double, Double)] = []
+            dirs.reserveCapacity(segCount)
+            for i in 0..<segCount {
+                let a = pts[i], b = pts[(i + 1) % pts.count]
+                let dx = b.0 - a.0, dy = b.1 - a.1
+                let len = (dx * dx + dy * dy).squareRoot()
+                guard len > 0 else { dirs.append((0, 0)); continue }
+                let ux = dx / len, uy = dy / len
+                dirs.append((ux, uy))
+                let nx = -uy * half, ny = ux * half
+                add(m, a.0 + nx, a.1 + ny, &box); add(m, b.0 + nx, b.1 + ny, &box); add(m, b.0 - nx, b.1 - ny, &box)
+                add(m, a.0 + nx, a.1 + ny, &box); add(m, b.0 - nx, b.1 - ny, &box); add(m, a.0 - nx, a.1 - ny, &box)
+            }
+            if isClosed {
+                for i in 0..<pts.count {
+                    let prev = dirs[(i + segCount - 1) % segCount]
+                    let curr = dirs[i]
+                    guard prev != (0, 0), curr != (0, 0) else { continue }
+                    addJoin(m, pts[i].0, pts[i].1, prev.0, prev.1, curr.0, curr.1, half, pen.join, sides, &box)
+                }
+            } else {
+                if let first = dirs.first, first != (0, 0) {
+                    addCap(m, pts[0].0, pts[0].1, -first.0, -first.1, half, pen.cap, sides, &box)
+                }
+                if let last = dirs.last, last != (0, 0) {
+                    addCap(m, pts[pts.count - 1].0, pts[pts.count - 1].1, last.0, last.1, half, pen.cap, sides, &box)
+                }
+                for i in 1..<(pts.count - 1) {
+                    let prev = dirs[i - 1], curr = dirs[i]
+                    guard prev != (0, 0), curr != (0, 0) else { continue }
+                    addJoin(m, pts[i].0, pts[i].1, prev.0, prev.1, curr.0, curr.1, half, pen.join, sides, &box)
+                }
             }
         }
     }
@@ -452,14 +731,19 @@ struct Tessellation {
     /// A path's subpaths as points (x, y pairs), curves flattened to within
     /// `tolerance` units; a closed subpath ends where it began.
     static func flatten(_ path: [PathStep], tolerance: Double) -> [[Double]] {
-        var paths: [[Double]] = []
+        flattenSubpaths(path, tolerance: tolerance).map(\.points)
+    }
+
+    /// Like `flatten`, preserving whether each subpath was explicitly closed.
+    static func flattenSubpaths(_ path: [PathStep], tolerance: Double) -> [(points: [Double], closed: Bool)] {
+        var paths: [(points: [Double], closed: Bool)] = []
         var current: [Double] = []
         var x = 0.0, y = 0.0, startX = 0.0, startY = 0.0
         func pieces(_ length: Double) -> Int { min(128, max(2, Int((length / max(tolerance, 1e-6)).squareRoot().rounded(.up)))) }
         for step in path {
             switch step {
             case let .move(px, py):
-                if current.count >= 2 { paths.append(current) }
+                if current.count >= 2 { paths.append((points: current, closed: false)) }
                 current = [px, py]
                 x = px; y = py; startX = px; startY = py
             case let .line(px, py):
@@ -486,13 +770,13 @@ struct Tessellation {
             case .close:
                 if current.count >= 2 {
                     current += [startX, startY]
-                    paths.append(current)
+                    paths.append((points: current, closed: true))
                 }
                 current = []
                 x = startX; y = startY
             }
         }
-        if current.count >= 2 { paths.append(current) }
+        if current.count >= 2 { paths.append((points: current, closed: false)) }
         return paths
     }
 
@@ -645,9 +929,31 @@ final class MetalTarget {
             var view: [Float] = [Float(2 / pointsWide), Float(-2 / pointsHigh)]
             encoder.setVertexBuffer(buffer, offset: 0, index: 0)
             view.withUnsafeMutableBytes { encoder.setVertexBytes($0.baseAddress!, length: 8, index: 1) }
+            let fullScissor = MTLScissorRect(x: 0, y: 0, width: width, height: height)
+            var currentScissor = fullScissor
             for f in scene.figures {
+                let scissor: MTLScissorRect
+                if let clip = f.clip {
+                    let minX = max(0, min(width, Int((clip.minX * scale).rounded(.down))))
+                    let minY = max(0, min(height, Int((clip.minY * scale).rounded(.down))))
+                    let maxX = max(0, min(width, Int((clip.maxX * scale).rounded(.up))))
+                    let maxY = max(0, min(height, Int((clip.maxY * scale).rounded(.up))))
+                    let w = maxX - minX, h = maxY - minY
+                    if w <= 0 || h <= 0 { continue }
+                    scissor = MTLScissorRect(x: minX, y: minY, width: w, height: h)
+                } else {
+                    scissor = fullScissor
+                }
+                if scissor.x != currentScissor.x || scissor.y != currentScissor.y || scissor.width != currentScissor.width || scissor.height != currentScissor.height {
+                    encoder.setScissorRect(scissor)
+                    currentScissor = scissor
+                }
                 encoder.setRenderPipelineState(renderer.mark)
-                encoder.setDepthStencilState(f.fill ? renderer.winding : renderer.union)
+                if f.fill {
+                    encoder.setDepthStencilState(f.evenOdd ? renderer.evenOdd : renderer.winding)
+                } else {
+                    encoder.setDepthStencilState(renderer.union)
+                }
                 encoder.setStencilReferenceValue(1)
                 encoder.drawPrimitives(type: .triangle, vertexStart: f.start, vertexCount: f.count)
                 var rgba: [Float] = [f.red, f.green, f.blue, f.alpha]
@@ -656,6 +962,9 @@ final class MetalTarget {
                 encoder.setStencilReferenceValue(0)
                 rgba.withUnsafeMutableBytes { encoder.setFragmentBytes($0.baseAddress!, length: 16, index: 0) }
                 encoder.drawPrimitives(type: .triangle, vertexStart: f.cover, vertexCount: 6)
+            }
+            if currentScissor.x != fullScissor.x || currentScissor.y != fullScissor.y || currentScissor.width != fullScissor.width || currentScissor.height != fullScissor.height {
+                encoder.setScissorRect(fullScissor)
             }
         }
         encoder.endEncoding()
@@ -1250,8 +1559,8 @@ extension DrawingSurface {
             bars += [.move(x, 500), .line(x + w, 500), .line(x + w, 500 - h), .line(x, 500 - h), .close]
         }
         let steps: [DrawStep] = [
-            .figure(fill: false, color: .systemGreen, word: "green", width: 4, path: wave),
-            .figure(fill: true, color: NSColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 0.6), word: "orange", width: 0, path: bars),
+            .figure(fill: false, evenOdd: false, color: .systemGreen, word: "green", width: 4, pen: .standard, path: wave, cache: nil),
+            .figure(fill: true, evenOdd: false, color: NSColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 0.6), word: "orange", width: 0, pen: .standard, path: bars, cache: nil),
         ]
         for size in [[800, 500], [1600, 1000], [2880, 1800]] {
             let px = size[0], py = size[1]

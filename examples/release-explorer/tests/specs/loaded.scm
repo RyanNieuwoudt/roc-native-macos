@@ -15,7 +15,7 @@
     (expect-visible (text "roc-macos_apple_silicon-0.1.0.tar.gz"))
     (window-size 870 510)
     (screenshot "readme")
-    (click (button "0.1.0-RC2"))
+    (select (list-row "0.1.0-RC2"))
     (expect-visible (text "Prerelease"))
     (expect-visible (text "Second release candidate. Try a compiler build for your system."))
     (expect-visible (text "roc-macos_apple_silicon-0.1.0-RC2.tar.gz"))

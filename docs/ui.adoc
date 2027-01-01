@@ -12,10 +12,13 @@ default value and wire encoder through `Look`:
 * **`pf.TeaUi`** (with `pf.Tea`) — The Elm Architecture (TEA), recommended
   for most apps. Every builder takes plain values and message callbacks
   and returns `Tea.View(msg)`. Includes `TeaUi.lazy` memoization,
+  `Tea.keyed(key, view)` for sibling reconciliation,
   `TeaUi.surface_scene` (with pre-encoded `Look.Scene` / `Look.scene`),
   `gestures: Gestures(ListGestures(msg))` on `TeaUi.list`, `focus_name` on
   `row` and `tile`, and `Tea.island` / `Tea.island_store` for embedding
-  fine-grained Signals islands inside a TEA view.
+  fine-grained Signals islands inside a TEA view. See
+  xref:develop.adoc#tea-performance[Keep TEA updates fast] for `Tea.lazy`
+  memoization and keeping `update` collections uniquely owned (`rc == 1`).
 * **`pf.SignalsUi`** (with `pf.Signals`, backed by the
   https://github.com/lukewilliamboswell/roc-signals[roc-signals engine]) —
   fine-grained reactive cells, signals and windowed cell-table views
@@ -171,8 +174,8 @@ Follow a builder's name to its exact Roc type in the API reference.
 | `paste_text` | `PasteTextProps(ctx) -> Elem(ctx)` | none: takes the text of *Edit > Paste* when no editable text has the focus. It needs no grant
 | https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.command_key[`command_key`] | `Str -> Look.Chord` | the chord of Command and a key
 | https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.plain_key[`plain_key`] | `Str -> Look.Chord` | a key with no modifiers, such as `"Escape"`
-| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.file_button[`file_button`] | `Signal(ctx, Str), FileButtonProps(ctx) -> Elem(ctx)` | `NSButton` opening an `NSOpenPanel`, as in xref:files.adoc#work-with-files[Checksum]. For a menu command or a key, xref:files.adoc#open-files-from-a-command[use `Files.pick_files`]. Requires xref:services.adoc#grants[`Grants.files`]
-| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.drop_zone[`drop_zone`] | `DropZoneProps(ctx), Elem(ctx) -> Elem(ctx)` | a dashed drop target around one child, highlighted when files are over it. It also takes files that another app writes only after the drop, and with `folders: Take` xref:files.adoc#read-a-folder[folders]. Requires xref:services.adoc#grants[`Grants.files`]. See xref:files.adoc#work-with-files[Work with files]
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.file_button[`file_button`] | `Signal(ctx, Str), FileButtonProps(ctx) -> Elem(ctx)` | `NSButton` opening an `NSOpenPanel`, as in xref:files.adoc#work-with-files[Checksum]. With `folders: Take` it accepts folders as well as files; filters apply only to files. For a menu command or a key, xref:files.adoc#open-files-from-a-command[use `Files.pick_files`]. Requires xref:services.adoc#grants[`Grants.files`]
+| https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.drop_zone[`drop_zone`] | `DropZoneProps(ctx), Elem(ctx) -> Elem(ctx)` | a dashed drop target around one child, highlighted when files are over it. The host validates `folders` and `filters` before accepting a drag (promises without a declared UTI pass pre-drop). It also takes files that another app writes only after the drop, and with `folders: Take` xref:files.adoc#read-a-folder[folders]. Requires xref:services.adoc#grants[`Grants.files`]. See xref:files.adoc#work-with-files[Work with files]
 | https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.drag_source[`drag_source`] | `DragSourceProps(ctx), Elem(ctx) -> Elem(ctx)` | lets the user drag its child out of the app as a file. Requires xref:services.adoc#grants[`Grants.files`]. See xref:files.adoc#drag-files-out[Let the user drag a file out]
 | https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.hover[`hover`] | `HoverProps(ctx), Elem(ctx) -> Elem(ctx)` | none: its child's own view, which hears the pointer enter and leave
 | https://lukewilliamboswell.github.io/roc-native-macos/api/TeaUi/#TeaUi.popover[`popover`] | `PopoverProps(ctx), Elem(ctx) -> Elem(ctx)` | shows a native popover beside the anchor
@@ -455,7 +458,7 @@ the table gives a different default. Sizes are in points.
 | `OrderedListView(ctx, q, k, v)` | `query : Signal(ctx, q)` and `keep : (q -> (k, v -> Bool))` (both required), `initial_rows : U64 ?? 40`
 | `OrderedRows(ctx, st, k, v)` | `[Rows(Signals.Cell(st, Signals.OrderedTable(k, v))), SelectOne(SelectingOrdered(ctx, st, k, v)), SelectMany(SelectingOrdered(ctx, st, k, v))]`
 | `SelectingOrdered(ctx, st, k, v)` | the fields of `Selecting`, with a `Signals.SelectableOrderedTable(st, k, v)`, and `on_move : [Ignored, Handled(HandlerOf(ctx, Signals.Moved(k)))] ?? Ignored`, which lets the user drag rows
-| `ListProps(ctx)` | `label : Signal(ctx, Str)` (required), `columns : Columns ?? OneColumn, column_order : [Fixed, Reorderable] ?? Fixed, section_headers : SectionHeaders ?? Auto, sort : Signal(ctx, ColumnSort) ?? Signals.const(Unsorted), on_sort : [Ignored, Handled(HandlerOf(ctx, ColumnSort))] ?? Ignored, filter : Signal(ctx, Str) ?? Signals.const(""), remember : [Forget, Remember(Str)] ?? Forget, style : ListStyle ?? Inset, stripes : [Plain, Striped] ?? Plain, grid : GridLines ?? {}, min_row_height : U32 ?? 16, tint : Tint ?? Standard, selection_shape : SelectionShape ?? Automatic, border : AreaBorder ?? Bezel, background : Color ?? ControlBackground, opening_height : U32 ?? 320, height : Length ?? AtLeast(120), width : Length ?? FillAtLeast(240), focus_name : FocusName(ctx) ?? Unnamed, on_deselect : [Ignored, Handled(Handler(ctx))] ?? Ignored`
+| `ListProps(ctx)` | `label : Signal(ctx, Str)` (required), `columns : Columns ?? OneColumn, column_order : [Fixed, Reorderable] ?? Fixed, section_headers : SectionHeaders ?? Auto, sort : Signal(ctx, ColumnSort) ?? Signals.const(Unsorted), on_sort : [Ignored, Handled(HandlerOf(ctx, ColumnSort))] ?? Ignored, filter : Signal(ctx, Str) ?? Signals.const(""), remember : [Forget, Remember(Str)] ?? Forget, style : ListStyle ?? Inset, stripes : [Plain, Striped] ?? Plain, grid : GridLines ?? {}, min_row_height : U32 ?? 16, tint : Tint ?? Standard, selection_shape : SelectionShape ?? Automatic, border : AreaBorder ?? Bezel, background : Color ?? ControlBackground, opening_height : U32 ?? 320, height : Length ?? AtLeast(120), width : Length ?? FillAtLeast(240), allows_empty_selection : Bool ?? Bool.True, focus_name : FocusName(ctx) ?? Unnamed, on_deselect : [Ignored, Handled(Handler(ctx))] ?? Ignored`
 | `FocusName(ctx)` | `[Unnamed, Named(Signal(ctx, Str))]`
 | `TableRows(ctx, st, k, v)` | `[Rows(Signals.Cell(st, Signals.Table(k, v))), SelectOne(Selecting(ctx, st, k, v)), SelectMany(Selecting(ctx, st, k, v))]`
 | `Selecting(ctx, st, k, v)` | `table : Signals.SelectableTable(st, k, v)` (required), `on_change : [Ignored, Handled(HandlerOf(ctx, Signals.Chosen(k)))] ?? Ignored, on_activate : [Ignored, Handled(HandlerOf(ctx, k))] ?? Ignored, menu : (Signal(ctx, List(k)) -> List(Elem(ctx)))`, without items by default
@@ -472,7 +475,7 @@ the table gives a different default. Sizes are in points.
 | `RowSelection` | `[Selected, Unselected]`
 | `Disclosure` | `[Leaf, Collapsed, Expanded]`
 | `DiscloseRequest` | `[Expand, Collapse]`
-| `OutlineProps(ctx)` | `label : Signal(ctx, Str)` (required), `columns : Columns ?? OneColumn, style : ListStyle ?? Automatic, stripes : [Plain, Striped] ?? Plain, grid : GridLines ?? {}, min_row_height : U32 ?? 16, tint : Tint ?? Standard, selection_shape : SelectionShape ?? Automatic, border : AreaBorder ?? Bezel, background : Color ?? ControlBackground, on_deselect : [Ignored, Handled(Handler(ctx))] ?? Ignored, opening_height : U32 ?? 320, height : Length ?? AtLeast(120), width : Length ?? FillAtLeast(240)`
+| `OutlineProps(ctx)` | `label : Signal(ctx, Str)` (required), `columns : Columns ?? OneColumn, column_order : [Fixed, Reorderable] ?? Fixed, style : ListStyle ?? Automatic, stripes : [Plain, Striped] ?? Plain, grid : GridLines ?? {}, min_row_height : U32 ?? 16, tint : Tint ?? Standard, selection : OutlineSelection ?? SelectOne, allows_empty_selection : Bool ?? Bool.True, selection_shape : SelectionShape ?? Automatic, border : AreaBorder ?? Bezel, background : Color ?? ControlBackground, sort : Signal(ctx, ColumnSort) ?? Signals.const(Unsorted), on_sort : [Ignored, Handled(HandlerOf(ctx, ColumnSort))] ?? Ignored, on_deselect : [Ignored, Handled(Handler(ctx))] ?? Ignored, opening_height : U32 ?? 320, height : Length ?? AtLeast(120), width : Length ?? FillAtLeast(240)`
 | `OutlineRowProps(ctx)` | `depth : Signal(ctx, U32)`, `disclosure : Signal(ctx, Disclosure)`, `on_disclose : HandlerOf(ctx, DiscloseRequest)`, `selected : Signal(ctx, RowSelection)` and `on_select : Handler(ctx)` (all required), `on_activate : [Ignored, Handled(Handler(ctx))] ?? Ignored`
 | `RowProps(ctx)` | `kind : Signal(ctx, RowKind) ?? Signals.const(Item)`, `selected : Signal(ctx, RowSelection)` and `on_select : Handler(ctx)` (both required), `on_activate : [Ignored, Handled(Handler(ctx))] ?? Ignored`, `spacing : U32 ?? 8, padding : Insets ?? Zero, align : VerticalAlign ?? Center`
 | `FontProps(ctx)` | `design : Signal(ctx, Design) ?? Signals.const(Inherited)`
@@ -511,13 +514,13 @@ the table gives a different default. Sizes are in points.
 | `Progress` | `[Idle, Indeterminate, Determinate({ completed : U64, total : U64 })]`
 | `ProgressBarProps(ctx)` | `label : Signal(ctx, Str)` (required), `size : ControlSize ?? Regular, tint : Tint ?? Standard, width : Length ?? FillAtLeast(160)`
 | `ProgressSpinnerProps(ctx)` | `label : Signal(ctx, Str)` (required), `size : ControlSize ?? Regular`
-| `ToolbarProps` | `style : ToolbarStyle ?? Automatic`, `display : ToolbarDisplay ?? Standard`
+| `ToolbarProps` | `style : ToolbarStyle ?? Automatic`, `display : ToolbarDisplay ?? Standard`, `id : Str ?? ""`, `customizable : Bool ?? Bool.False`
 | `ToolbarButtonProps` | `key : Str` (required)
 | `ToolbarMenuProps(ctx)` | `key : Str` and `items : List(Elem(ctx))` (required), `icon : Icon ?? NoIcon`, `enabled : Signal(ctx, Bool)` (defaults to true)
 | `ToolbarSearchProps(ctx)` | `label : Signal(ctx, Str)` and `on_input : Handler(ctx)` (required), `on_submit : [Ignored, Handled(Handler(ctx))] ?? Ignored`, `placeholder : Signal(ctx, Str) ?? "Search"`
-| `MenuBarProps(ctx)` | `application`, `file`, `edit`, `view`, `window`, `help` each default to an empty `List(Elem(ctx))`
-| `Command(ctx)` | `title : Signal(ctx, Str), on_run : Handler(ctx)`, `key : KeyEquivalent ?? NoKey, icon : Icon ?? NoIcon, enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True)`
-| `MenuToggleProps(ctx)` | `checked : Signal(ctx, Bool), on_toggle : HandlerOf(ctx, Bool)`, `key : KeyEquivalent ?? NoKey, enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True)`
+| `MenuBarProps(ctx)` | `application`, `settings`, `file`, `edit`, `view`, `window`, `help` each default to an empty `List(Elem(ctx))`
+| `Command(ctx)` | `title : Signal(ctx, Str), on_run : Handler(ctx)`, `key : KeyEquivalent ?? NoKey, icon : Icon ?? NoIcon, enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), always_enabled : Bool ?? Bool.False`
+| `MenuToggleProps(ctx)` | `checked : Signal(ctx, Bool), on_toggle : HandlerOf(ctx, Bool)`, `key : KeyEquivalent ?? NoKey, enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), always_enabled : Bool ?? Bool.False`
 | `MenuButtonProps(ctx)` | `items : List(Elem(ctx))` (required), `enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), bezel : Bezel ?? Push, tint : Tint ?? Standard, icon : Icon ?? NoIcon, title_display : TitleDisplay ?? Visible, size : ControlSize ?? Regular, width : Length ?? Auto, squeeze : Squeeze ?? Standard, focus_name : FocusName(ctx) ?? Unnamed`
 | `EditCommandProps(ctx)` | `on_run : Handler(ctx)` (required), `enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True), title : EditTitle(ctx) ?? StandardTitle`
 | `EditCommand` | `[Undo, Redo, Cut, Copy, Delete]`
@@ -526,10 +529,11 @@ the table gives a different default. Sizes are in points.
 | `EditTitle(ctx)` | `[StandardTitle, Titled(Signal(ctx, Str))]`
 | `ShortcutProps(ctx)` | `on_key : HandlerOf(ctx, Look.Key)` (required)
 | `FileButtonProps(ctx)` | `on_files : Signals.FilesHandler(ctx)` (required), `selection : [SingleFile, MultipleFiles] ?? SingleFile, filters : List(Files.FileFilter) ?? [], bezel, tint, icon, title_display, size, width, squeeze, focus_name : FocusName(ctx) ?? Unnamed`
-| `DropZoneProps(ctx)` | `label : Signal(ctx, Str) ?? Signals.const(""), on_drop : Signals.FilesHandler(ctx)` (required), `folders : [Refuse, Take] ?? Refuse`, `padding : Insets ?? All(16), radius : U32 ?? 10, outline : DropOutline ?? Always, width : Length ?? Fill, height`
-| `PopoverProps(ctx)` | `presentation : Signal(ctx, PopoverPresentation), on_dismiss : HandlerOf(ctx, {}), label : Signal(ctx, Str), content : () -> Elem(ctx)` (required), `edge : PopoverEdge ?? Below, background : PaneBackground ?? Standard`
+| `DropZoneProps(ctx)` | `label : Signal(ctx, Str) ?? Signals.const(""), on_drop : Signals.FilesHandler(ctx)` (required), `filters : List(Files.FileFilter) ?? [], folders : [Refuse, Take] ?? Refuse`, `padding : Insets ?? All(16), radius : U32 ?? 10, outline : DropOutline ?? Always, width : Length ?? Fill, height`
+| `PopoverProps(ctx)` | `presentation : Signal(ctx, PopoverPresentation), on_dismiss : HandlerOf(ctx, {}), label : Signal(ctx, Str), content : () -> Elem(ctx)` (required), `edge : PopoverEdge ?? Below, behavior : PopoverBehavior ?? Transient, background : PaneBackground ?? Standard`
 | `PopoverPresentation` | `[Presented, Dismissed]`
 | `PopoverEdge` | `[Above, Below, Leading, Trailing]`
+| `PopoverBehavior` | `[Transient, Semitransient, ApplicationDefined]`
 | `HoverProps(ctx)` | `on_hover : HandlerOf(ctx, Bool)` (required); `hover` has no frame of its own, its child's is used
 | `SurfaceProps(ctx)` | `description : GraphicDescription(ctx)` (required), `regions : Signal(ctx, List(Region)) ?? Signals.const([])`, `space : Signal(ctx, Space) ?? Signals.const(Points), background : Signal(ctx, Color) ?? Signals.const(Clear), pacing : Signal(ctx, Pacing) ?? Signals.const(OnDemand), trail : Signal(ctx, Trail) ?? Signals.const(NoTrail), reset : Signal(ctx, U64) ?? Signals.const(0)` (a new value clears the trail), `shader : Signal(ctx, Shader) ?? Signals.const(NoShader)` and `on_shader : [Ignored, Handled(HandlerOf(ctx, ShaderStatus))] ?? Ignored` (xref:ui.adoc#shaders[Shaders]), `on_pointer, on_scroll, on_zoom` and `on_hover` (xref:ui.adoc#drawing[Drawing]), `on_size : [Ignored, Handled(HandlerOf(ctx, Layout.Size))] ?? Ignored` (Size, in the same section), `width : Length ?? Fill, height : Length ?? Fixed(160), squeeze`
 | `OverlayProps` | `sized_by : [Background, Foreground] ?? Background, horizontal : HorizontalAlign ?? Fill, vertical : [Top, Center, Bottom, Fill] ?? Bottom, padding : Insets ?? All(16)` (between the background's edges and the foreground), `width : Length ?? Fill, height, squeeze`
@@ -604,10 +608,12 @@ xref:accessibility.adoc#describe-a-picture[Describe a picture].
 
 *Marks*, drawn in order:
 
-* `Fill(shape, color)` and `Stroke(shape, { color, width })` draw a shape.
-  Strokes have round joins and caps. The width is a number
-  (xref:ui.adoc#surface-sources[Native sources]), `Value(2)` or one a source
-  drives; a width below 0 draws nothing.
+* `Fill(shape, color)`, `FillEvenOdd(shape, color)` and `Stroke(shape, pen)` draw a shape.
+  `Pen` takes `color`, `width : Number` (xref:ui.adoc#surface-sources[Native sources]; below 0 draws nothing),
+  and optional `join` (`RoundJoin`, `MiterJoin`, `BevelJoin`), `cap` (`RoundCap`, `ButtCap`, `SquareCap`),
+  `dash` (`Solid`, `Dashed({ lengths, phase })`) and `scaling` (`WithScene`, `Constant`).
+* `Clip(area)` intersects the current clip rectangle with `area` until the matching `Restore`.
+* `Symbol({ at, size, kind, fill, stroke, scaling })` draws a marker (`Circle`, `Square`, `Diamond`, `TriangleUp`, `TriangleDown`, `Cross`, `Plus`) centred at `at`.
 * `Text({ text, at, color, size, weight, design, digits, anchor, max_width })` draws one line of text
   in the system font. The `anchor` is the part of the text that is at `at`: `Center`, a side such as
   `Top`, or a corner such as `BottomLeft`. The `size` is 11 unless you give one. Like `max_width` it is in the scene's
@@ -617,7 +623,7 @@ xref:accessibility.adoc#describe-a-picture[Describe a picture].
 * `Translate(x, y), Rotate(radians), Scale(x, y)` and
   `Matrix({ a, b, c, d, tx, ty })` move everything drawn after them.
   `Opacity(amount)` multiplies its opacity.
-* `Save` keeps the current transform and opacity, and the matching `Restore`
+* `Save` keeps the current transform, clip and opacity, and the matching `Restore`
   returns to them.
 
 *Shapes:* `Rect` and `Oval` of an `Area` (`{ x, y, width, height }`),
@@ -647,7 +653,9 @@ each new view draws all of its marks on the main thread.
 `TeaUi.surface_scene : Look.Scene, SurfaceProps(msg) -> Tea.View(msg)` takes a
 pre-encoded `Look.Scene` built once with `Look.scene(marks)` so high-frequency
 viewport (`space`) updates do not re-serialize unchanged marks. In `TeaUi`,
-`TeaUi.list` also accepts `gestures : [StandardSelection, Gestures(ListGestures(msg))]`
+wrap any sibling view or `Tea.lazy` subtree with `Tea.keyed(key, view)` when
+reconciliation needs a stable identity; individual `TeaUi` builders do not
+take a keying prop. `TeaUi.list` also accepts `gestures : [StandardSelection, Gestures(ListGestures(msg))]`
 for drag-reordering, multi-selection gestures and row context menus, and both
 `TeaUi.row` and `TeaUi.tile` accept `focus_name : FocusName ?? Unnamed`.
 
@@ -1197,7 +1205,7 @@ Ui.button("Publish", { on_press: publish, tint: Tinted(Purple) })
 | `segmented`, `tabs` | `NSSegmentedControl.selectedSegmentBezelColor` | The selected segment
 | `level_indicator` | `NSLevelIndicator.fillColor` | The bar or the stars. From `warning` and `critical` on, the bar has the system's colours. `Relevancy` stays as it is
 | `text_field`, `caret_field`, `secure_field`, `search_field`, `combo_box`, `token_field`, `text_area`, `editable_text` | `NSTextView.insertionPointColor` and `selectedTextAttributes` | The caret and, in a pale form, the ground of selected text, with any `border`. The tokens and the arrows of a combo box keep the accent colour
-| `progress_bar` | None. The host puts the colour in the place of the accent colour in what AppKit draws | The filled part. With the accent colour Graphite the bar stays grey
+| `progress_bar` | None. The host draws determinate tinted bars and rings directly as vectors | The filled part, preserving wide-gamut colours (such as Display P3), Increase Contrast, Reduce Transparency and inactive-window dimming, including when the accent colour is Graphite
 | `disclosure` | None. The host gives AppKit's triangle the colour | The triangle, which is grey without a tint. The title keeps the colour of a title, and fades with the triangle while the disclosure is disabled
 |===
 
@@ -1710,6 +1718,7 @@ described below.
 | `title` | A `Signal(ctx, WindowTitle)`. `AppTitle` (the default) reads the bundle’s display name or the process name when run bare. `Title(text)` sets a literal title. The native window exposes this name to accessibility.
 | `appearance` | A signal of <<window-appearance,`WindowAppearance`>>. Set a colour scheme, material or title bar style. The default is `Signals.const({})`.
 | `subtitle` | A text signal. An empty string (the default) clears the subtitle.
+| `represented_url` | A text signal holding an absolute path or URL with a scheme for the window's proxy icon. Defaults to `""`.
 | `startup` | A `WindowStartup` record with `position`, `size` and `state`. The host applies placement and size before showing the window, then applies the opening state once. Reload keeps a single window’s frame within the current limits. A `Ui.windows` group reopens its windows using their startup settings or remembered frames.
 | `frame` | A `WindowFrame`. The default, `Forget`, starts each launch with the app's placement. `Remember(name)` saves the window's position and size between launches.
 | `visibility` | A signal of `WindowVisibility`, `Visible` (the default) or `Hidden`. See <<hidden-window,Hide a window>>.
@@ -1781,8 +1790,9 @@ maximum, the minimum wins, within the room on screen. Changes to either
 limit apply during the same turn. Zero dimensions count as one point.
 
 The status bar stays in view as the page scrolls. AppKit draws a one-point
-separator above it and insets the contents eight points horizontally and
-four points vertically. The bar and page share the window's available
+separator above it and insets the contents 16 points horizontally, 5 points
+on top and 6 points on the bottom (expanded for window safe areas and rounded
+corners). The bar and page share the window's available
 width. Each contributes its natural size to the window's sizing limits.
 Controls in the bar keep their usual accessibility roles and keyboard
 behavior. `Ui.sheet` has no status bar. See
@@ -1995,7 +2005,10 @@ that is in the menu bar too runs once for its key.
 * `Press(handler)` runs a handler for a click.
 
 An item belongs to the app and not to a window, as the menu bar does. While the window in
-front has a sheet or an alert, the entries of the menu are dimmed and a click does nothing.
+front has a sheet or an alert, a click on a press-only item does nothing, and
+normal entries of a status item menu are dimmed (the menu itself stays clickable
+so actions and toggles with `always_enabled: Bool.True` remain reachable). Set
+`enabled` on `StatusItemProps` to enable or disable the status item itself.
 A sheet or a panel that a choice opens belongs to the window that was in front last.
 
 Using an item doesn't bring the app forward by itself, so *Start* or *Pause* leaves the person
@@ -2023,10 +2036,20 @@ and takes no space in the layout. `message` is a string signal.
 * `detail` is a string signal that defaults to an empty string.
 * `style` is `Informational` (the default), `Warning` or `Critical`.
 
-Return chooses the first button. Escape chooses the `Cancel` button,
-if supplied. A list can have at most one `Cancel` button. Invalid lists
-crash when `Ui.alert` builds the element. Call `Ui.validate_alert_buttons`
-to check a dynamically assembled list before building the alert.
+Return chooses the button with role `Default` if supplied (at most one per
+alert). Otherwise Return chooses the first button only if its role
+is not `Destructive`, so Return never triggers a destructive action by
+default. Escape chooses the `Cancel` button, if supplied. A list can have at
+most one `Cancel` button and at most one `Default` button. Invalid lists crash
+when `Ui.alert` builds the element. Call `Ui.validate_alert_buttons` to check a
+dynamically assembled list before building the alert.
+
+Both `TeaUi.AlertProps` and `SignalsUi.AlertProps` expose `suppression`
+(`NoSuppression`, `DefaultLabel`, or `Label(Str)`) and `suppressed` (`Bool`).
+`TeaUi.AlertProps` also exposes `on_suppress : [Ignored, Handled(Bool -> msg)]`
+to receive the suppression checkbox state before the button click arrives.
+`SignalsUi.AlertProps` does not yet expose `on_suppress` because `Signals`
+lacks a generic boolean event listener helper for the `"suppress"` event kind.
 
 An open alert shows each change of `message` and `detail`, so the detail can
 count down. If its buttons change, it opens again with the new ones. If the
@@ -2054,6 +2077,9 @@ Escape and clicks outside request dismissal. Set `presentation` to
 `Dismissed` in `on_dismiss` to accept the request. Leave it at `Presented`
 to keep the popover open. Closing disposes `content()` and its local
 state. Keep data you need on reopening in a longer-lived cell or row.
+Set `behavior` on `Ui.PopoverProps` to `Transient` (the default),
+`Semitransient`, or `ApplicationDefined`; updates apply live on an open
+popover.
 
 For keyboard access, use a button as the anchor and open it with Space.
 Tab moves through the popover's controls while it has focus, and focus
@@ -2114,8 +2140,12 @@ takes no layout space. `Ui.SheetProps(ctx)` has these fields.
 * `label` is a string signal for accessibility and spec locators. It
   defaults to an empty string.
 
-The sheet fits its content within the owner's screen and scrolls when
-the content needs more room. Its owner stays visible, with the owner's
+The sheet uses 20 points of padding on all sides by default and fits its content
+within the owner's screen, scrolling when the content needs more room. If
+`label` is empty, the host falls back to the sheet's first heading or text (or
+`"Sheet"`) for accessibility. Set `resizable` (`Bool`, default `Bool.False`)
+on `Ui.SheetProps` to allow resizing the sheet window. Its owner stays visible,
+with the owner's
 controls and shortcuts blocked. Other windows remain responsive.
 A sheet that the person has not changed does not stop Quit. When they have typed or
 changed something in it, or picked or dropped a file, Quit is refused, with or without a leave guard. The app and the
@@ -2725,8 +2755,14 @@ The rows of a `table_list` or an `ordered_list` can't be dragged out.
 
 ==== Every list
 
-Typing searches the rows the list holds, not the whole collection. Offer a
-search field for that.
+Typing searches the rows the list holds, not the whole collection. In a
+sorted multi-column list or outline, type-to-select searches the sorted
+column's text (falling back to the row's first text). Offer a search field for
+the full collection.
+
+Set `allows_empty_selection: Bool.False` on `Ui.list`, `Ui.ordered_list`,
+`Ui.table_list`, `Ui.paged_list`, or `Ui.outline` props to keep a row selected
+once one has been chosen (default `Bool.True`).
 
 VoiceOver reads the list’s `label` and its native table rows, including their selected
 state. Tab can focus the list, and Return opens the selected row while the list
@@ -2785,8 +2821,9 @@ edited has no background.
 === Text in a control that the app removes
 
 If the app removes an editable label or its row during an edit, the window shows a
-changed draft in a sheet, where typing goes on. *Copy Text* (Shift-Command-C)
-puts it on the clipboard and *Discard* (Command-D) lets it go. Until then the
+changed draft in a sheet, where typing goes on. *Copy Text* (Command-Return)
+puts it on the clipboard (showing inline feedback and an assertive announcement
+if the write is overtaken or refused) and *Discard* (Command-D) lets it go. Until then the
 window does not close and the app does not quit. A spec finds the sheet by its
 label, "The row that you were editing is no longer in the list." or, outside
 a list, "The text that you were editing is no longer in the window." The same sheet
@@ -2854,14 +2891,21 @@ or `Expand`. Option-click makes the same single request. To accept it,
 update the parent's disclosure and insert or remove its descendants
 in the same turn. To decline it, leave both unchanged.
 
-The app owns a single selection. Set the chosen row's `selected` signal
-to `Selected` and the others to `Unselected`. Collapsing a branch silently
-clears the native highlight of a hidden row. With `columns: Columns(…)`,
+The app owns a single selection by default. Set the chosen row's `selected`
+signal to `Selected` and the others to `Unselected`. Collapsing a branch
+silently clears the native highlight of a hidden row. With `columns: Columns(…)`,
 give each row one element per column in declaration order. The first
 column carries the disclosure triangle. With the outline focused,
 Option-Left and Option-Right highlight a column. Use
 Option-Command-Left or Option-Command-Right to change a resizable
-column's width by eight points within its limits. Column order is fixed. `width: Fill` works as in a list.
+column's width by eight points within its limits. `width: Fill` works as in a list.
+
+`Ui.outline` accepts these `Ui.list` parity props: `selection` (`Unselectable`,
+`SelectOne` by default, or `SelectMany` with Select All enabled),
+`allows_empty_selection` (`Bool.True` by default), `column_order` (`Fixed` by
+default, or `Reorderable`), and `sort` / `on_sort` (updating the accessible
+header sort direction). Type-to-select searches the sorted column's text,
+falling back to the row's first text.
 
 Supply all visible rows, including the ones below the viewport.
 Every supplied row needs a node. Only the rows in view need native
@@ -3248,9 +3292,11 @@ the same `Ui.Command` to `Ui.menu_action` and set its key equivalent.
 The Notes fixture uses Command-N to create a note.
 
 People can hide or show the key window's toolbar with View > Show Toolbar
-or Option-Command-T. The app controls the item order and contents.
-Customization is off. When space runs out, AppKit moves items into its
-overflow menu, keeping their labels and actions.
+or Option-Command-T. The host preserves toolbar visibility when a declaration
+is replaced. Set `id` and `customizable: Bool.True` on `Ui.toolbar` props to
+enable user customization (with autosaving when both are set). When space runs
+out, AppKit moves items into
+its overflow menu, keeping their labels and actions.
 
 See xref:commands.adoc#share-a-command[Share a command with the toolbar].
 

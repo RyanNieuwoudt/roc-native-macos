@@ -17,7 +17,7 @@
                             (scroll-area
                               (static-text :value "Music")
                               (static-text :value "Polymorphic Defunctionalization Through Lambda Set Specialization")
-                              (button "Add lyrics…")
+                              (button "Add Lyrics…")
                               (check-box "Lyrics" :value 0)
                               (image "Visualizer, Orb Garden")
                               (static-text :value "Presets")
@@ -41,6 +41,8 @@
                                     (static-text :value "Flux Streaks"))
                                   (unknown :enabled #f
                                     (static-text :value "Phase Scope"))
+                                  (unknown :enabled #f
+                                    (static-text :value "Peak Meter"))
                                   (more))
                                 (scroll-bar :value 0
                                   (value-indicator :value 0 :enabled #f)
@@ -69,7 +71,7 @@
                               (static-text :value "Press Play for the default song. Choose File > Open… or drop songs here, with their .lrc or .txt lyrics."))))
     (expect-dump (window :width 760 :height 539 :title _
                    (vstack :views 1
-                     (vstack :views 7
+                     (vstack :views 6
                        (hstack :views 6
                          (asset-image icon.png :pixels 1024x1024 :width 30 :height 30)
                          (text "Music" :text-style title2 :weight bold)
@@ -77,7 +79,7 @@
                          (spacer)
                          (hstack :views 2
                            (text "" :color red :text-style caption1)
-                           (file-button "Add lyrics…"))
+                           (file-button "Add Lyrics…"))
                          (checkbox "Lyrics" :checked #f))
                        (hstack :views 2
                          (drop-zone
@@ -115,7 +117,7 @@
                              (spacer)
                              (text "Simple visuals" :color secondary-label :text-style caption1))
                            (text "Using Orb Garden" :color secondary-label :text-style caption1)
-                           (list :rows 16 :with-views 8 :selected 14 :height 190 :visible-from 0 :visible-to 7
+                           (list :rows 16 :with-views 9 :selected 14 :height 214 :visible-from 0 :visible-to 8
                              (row :views 1
                                (text "Scope"))
                              (row :views 1
@@ -143,7 +145,6 @@
                            (level "Signal level in decibels" :value -60 :min -60 :max 0 :style continuous)))
                        (segmented :items ("Hide Panels" "Queue" "EQ" "Editor") :selected "Hide Panels")
                        (status-text "Press Play for the default song. Choose File > Open… or drop songs here, with their .lrc or .txt lyrics." :color secondary-label :text-style callout)
-                       (shortcut)
                        (shortcut)))))
     (toggle (checkbox "Lyrics"))
     (click (button "Play"))

@@ -17,18 +17,37 @@ extension ListBox {
     /// The table whose rows this list moves. Lists with the same one take each other's rows.
     private var movedTable: String? { selectionOwner?.attrs["moves"] }
 
-    func takesDrags(_ on: Bool) {
-        guard on else { return table.unregisterDraggedTypes() }
-        table.registerForDraggedTypes([LiftedRow.type])
-        table.setDraggingSourceOperationMask(.move, forLocal: true)
-        table.setDraggingSourceOperationMask([], forLocal: false)
+    static func draggingSourceMasks(moves: Bool, exportsFile: Bool) -> (local: NSDragOperation, external: NSDragOperation) {
+        var local: NSDragOperation = []
+        var external: NSDragOperation = []
+        if moves { local.insert(.move) }
+        if exportsFile {
+            local.insert(.copy)
+            external.insert(.copy)
+        }
+        return (local, external)
     }
 
-    /// A list whose rows can be dragged out as one file doesn't move them.
+    var draggingSourceMasks: (local: NSDragOperation, external: NSDragOperation) {
+        Self.draggingSourceMasks(moves: movedTable != nil, exportsFile: fileName != nil)
+    }
+
+    private func updateDraggingSourceMasks(moves: Bool) {
+        let masks = Self.draggingSourceMasks(moves: moves, exportsFile: fileName != nil)
+        table.setDraggingSourceOperationMask(masks.local, forLocal: true)
+        table.setDraggingSourceOperationMask(masks.external, forLocal: false)
+    }
+
+    func takesDrags(_ on: Bool) {
+        if on { table.registerForDraggedTypes([LiftedRow.type] + IncomingPromise.types) } else { table.unregisterDraggedTypes() }
+        updateDraggingSourceMasks(moves: on)
+    }
+
+    /// Combine local reordering (`.move`) with external file drag-out (`.copy`).
     func givesFile(_ name: String?) {
         if name != nil, host?.grants.contains(.files) != true { fatal("drag_out of Ui.paged_list needs Grants.files in the app's grants") }
         fileName = name
-        for isLocal in [true, false] { table.setDraggingSourceOperationMask(name == nil ? [] : .copy, forLocal: isLocal) }
+        updateDraggingSourceMasks(moves: movedTable != nil)
     }
 
     func canLift(_ row: Int) -> Bool { (movedTable != nil || fileName != nil) && acceptsSelection && canSelect(row) }
@@ -69,15 +88,12 @@ extension ListBox {
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
         // AppKit still counts the row where it was pressed, if rows came or went since.
-        let place = pressedPlace ?? ListPlace(row, in: rowModel)
+        let place = liftedRow == nil ? (pressedPlace ?? ListPlace(row, in: rowModel)) : ListPlace(row, in: rowModel)
         guard let index = place.index(in: rowModel), canLift(index) else { return nil }
+        if liftedRow == nil { liftedRow = place }
         if let fileName {
-            // One drag is one file, however many rows AppKit asks about.
-            guard liftedRow == nil else { return nil }
-            liftedRow = place
             return promise(fileName)
         }
-        liftedRow = place
         return LiftedRow()
     }
 

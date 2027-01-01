@@ -44,7 +44,8 @@ start : App.Boot -> Signals.Store(_, _)
 start = |boot| State.store.with_initial(State.cells.book, U64.from_str(App.boot_storage(boot, "book") ?? "") ?? 1).sending(senders(boot.region))
 
 view : Format.Region -> Elem(Signals.StoreRoot(_))
-view = |region| Ui.windows(
+view = |region| Ui.windows_with(
+	{},
 	[
 		# The directory has the whole menu bar. Without it, an open card can still be printed.
 		Signals.when(State.cells.directory_open.signal(), || directory_window(region), || Ui.menu_bar({ file: [print_item()] }, [])),
@@ -66,6 +67,8 @@ directory_window = |region|
 			focus_name: Named("directory"),
 			on_activate: Handle(Signals.handle(|_| [State.cells.cards.update(|cards| cards.step(Leave))])),
 			startup: { size: Size({ width: 1080, height: 620 }) },
+			frame: Remember("main"),
+			min_size: Signals.const(Constrained({ width: Points(720), height: Points(440) })),
 			status_bar: StatusBar(status_bar(region)),
 			edited: open_questions().map2(State.has_changes(), |questions, typed| !questions.is_empty() and !typed),
 			close: Handle(

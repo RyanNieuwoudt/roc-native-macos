@@ -1,5 +1,6 @@
 import pf.Files exposing [File]
 import pf.Format
+import pf.Tea
 import pf.TeaUi as Ui
 import pf.Worker
 import logic.Library
@@ -32,7 +33,7 @@ Editor := [].{
 				style: Warning,
 				buttons: [
 					{ title: "Save", role: Normal, on_press: CloseSaved },
-					{ title: "Don't Save", role: Destructive, on_press: CloseDiscarded },
+					{ title: "Don’t Save", role: Destructive, on_press: CloseDiscarded },
 					{ title: "Cancel", role: Cancel, on_press: CloseCancelled },
 				],
 			},
@@ -53,7 +54,7 @@ Editor := [].{
 					[
 						Ui.text("Preset", { style: Headline }),
 						Ui.text_field(editor.name, { label: "Preset name", placeholder: "Name", on_input: |v| NamedAs(v), bezel: Rounded, width: Fill }),
-						Ui.button("Save As", { on_press: Saved, role: Default }),
+						Ui.button("Save As…", { on_press: Saved }),
 						Ui.button(
 							"Delete…",
 							{
@@ -69,7 +70,7 @@ Editor := [].{
 							},
 							{
 								presentation: if (to_delete == Keeping) Dismissed else Presented,
-								detail: "You can't undo this.",
+								detail: "You can’t undo this.",
 								style: Warning,
 								buttons: [
 									{ title: "Cancel", role: Cancel, on_press: DeletePromptCancelled },
@@ -138,30 +139,33 @@ Editor := [].{
 		key = "editor-layer-${index.to_str()}"
 		Widgets.section(
 			{ title: "Layer ${(index + 1).to_str()}", expanded: Store.section_open(model, key), on_toggle: |open| SectionToggled(key, open) },
-			|| Ui.vstack(
-				{ spacing: 4, align: Fill, width: Fill, key: Key(key) },
-				[
-					Ui.hstack(
-						{ spacing: 8 },
-						[
-							Ui.dropdown(Preset.kind_key(l.kind), { label: "Layer kind", choices: Editor.layer_kinds, on_change: |k| LayerKindSet(index, k) }),
-							Ui.dropdown(Library.palette_name(l.colors), { label: "Layer palette", choices: Ui.choices(Library.palettes.map(|p| p.name).append("Custom")), on_change: |name| LayerPaletteSet(index, name) }),
-							Ui.spacer(),
-							{
-								remove_title = "Remove Layer ${(index + 1).to_str()}"
-								Ui.tooltip(
-									remove_title,
-									Ui.button(remove_title, { on_press: LayerRemoved(index), icon: Symbol("trash"), title_display: Hidden, bezel: Borderless }),
-								)
-							},
-						],
-					),
-					Editor.layer_colors(index, l),
-					Editor.property_slider("Size", l.size, Size, |value| LayerSizeSet(index, value)),
-					Widgets.labelled_slider("Thickness", l.thickness, Preset.thickness_range, |value| LayerThicknessSet(index, value), l.thickness.to_str()),
-					Editor.property_slider("Opacity", l.opacity, Opacity, |value| LayerOpacitySet(index, value)),
-					Editor.mappings(index, l),
-				],
+			|| Tea.keyed(
+				key,
+				Ui.vstack(
+					{ spacing: 4, align: Fill, width: Fill },
+					[
+						Ui.hstack(
+							{ spacing: 8 },
+							[
+								Ui.dropdown(Preset.kind_key(l.kind), { label: "Layer kind", choices: Editor.layer_kinds, on_change: |k| LayerKindSet(index, k) }),
+								Ui.dropdown(Library.palette_name(l.colors), { label: "Layer palette", choices: Ui.choices(Library.palettes.map(|p| p.name).append("Custom")), on_change: |name| LayerPaletteSet(index, name) }),
+								Ui.spacer(),
+								{
+									remove_title = "Remove Layer ${(index + 1).to_str()}"
+									Ui.tooltip(
+										remove_title,
+										Ui.button(remove_title, { on_press: LayerRemoved(index), icon: Symbol("trash"), title_display: Hidden, bezel: Borderless }),
+									)
+								},
+							],
+						),
+						Editor.layer_colors(index, l),
+						Editor.property_slider("Size", l.size, Size, |value| LayerSizeSet(index, value)),
+						Widgets.labelled_slider("Thickness", l.thickness, Preset.thickness_range, |value| LayerThicknessSet(index, value), l.thickness.to_str()),
+						Editor.property_slider("Opacity", l.opacity, Opacity, |value| LayerOpacitySet(index, value)),
+						Editor.mappings(index, l),
+					],
+				),
 			),
 		)
 	}
@@ -170,7 +174,7 @@ Editor := [].{
 	layer_colors = |layer_index, l|
 		Ui.hstack(
 			{ spacing: 6 },
-			[Ui.text("Colours", { color: SecondaryLabel })].concat(
+			[Ui.text("Colors", { color: SecondaryLabel })].concat(
 				l.colors.map_with_index(
 					|c, index| {
 						rgb = c.r.to_u32() * 0x10000 + c.g.to_u32() * 0x100 + c.b.to_u32()
@@ -186,7 +190,7 @@ Editor := [].{
 		Ui.color_well(
 			rgb,
 			{
-				label: "Layer ${(layer_index + 1).to_str()} colour ${(index + 1).to_str()}",
+				label: "Layer ${(layer_index + 1).to_str()} color ${(index + 1).to_str()}",
 				on_change: |next_rgb| LayerColorSet(layer_index, index, next_rgb),
 			},
 		)
@@ -203,12 +207,15 @@ Editor := [].{
 		Ui.vstack(
 			{ spacing: 4, align: Fill },
 			l.mappings.map_with_index(|m, i| Editor.mapping(layer_index, i, m)).append(
-				Ui.dropdown(
+				Ui.menu_button(
 					"Add Mapping",
 					{
-						label: "Add mapping",
-						choices: Ui.choices(["Add Mapping"].concat(Editor.mapping_choices)),
-						on_change: |choice| LayerMappingAdded(layer_index, choice),
+						items: Editor.mapping_choices.map(
+							|choice| Ui.menu_action({
+								title: choice,
+								on_run: LayerMappingAdded(layer_index, choice),
+							}),
+						),
 					},
 				),
 			),
@@ -217,26 +224,29 @@ Editor := [].{
 	## One mapping: what it maps, its range as two sliders, and Remove.
 	mapping : U64, U64, Preset.Mapping -> Ui.View(Store.Msg)
 	mapping = |layer_index, at, mp|
-		Ui.vstack(
-			{ spacing: 2, align: Fill, key: Key("map-${layer_index.to_str()}-${at.to_str()}") },
-			[
-				Ui.hstack(
-					{},
-					[
-						Ui.text("${Preset.feature_name(mp.feature)} → ${Preset.property_name(mp.property)}, ${mp.from.to_str()} to ${mp.to.to_str()}", { style: Caption1 }),
-						Ui.spacer(),
-						{
-							remove_title = "Remove Mapping ${(layer_index + 1).to_str()}.${(at + 1).to_str()}"
-							Ui.tooltip(
-								remove_title,
-								Ui.button(remove_title, { on_press: MappingRemoved(layer_index, at), icon: Symbol("minus.circle"), title_display: Hidden, bezel: Borderless }),
-							)
-						},
-					],
-				),
-				Widgets.labelled_slider("From", mp.from, Editor.mapping_range, |value| MappingFromSet(layer_index, at, value), mp.from.to_str()),
-				Widgets.labelled_slider("To", mp.to, Editor.mapping_range, |value| MappingToSet(layer_index, at, value), mp.to.to_str()),
-			],
+		Tea.keyed(
+			"map-${layer_index.to_str()}-${at.to_str()}",
+			Ui.vstack(
+				{ spacing: 2, align: Fill },
+				[
+					Ui.hstack(
+						{},
+						[
+							Ui.text("${Preset.feature_name(mp.feature)} → ${Preset.property_name(mp.property)}, ${mp.from.to_str()} to ${mp.to.to_str()}", { style: Caption1 }),
+							Ui.spacer(),
+							{
+								remove_title = "Remove Mapping ${(layer_index + 1).to_str()}.${(at + 1).to_str()}"
+								Ui.tooltip(
+									remove_title,
+									Ui.button(remove_title, { on_press: MappingRemoved(layer_index, at), icon: Symbol("minus.circle"), title_display: Hidden, bezel: Borderless }),
+								)
+							},
+						],
+					),
+					Widgets.labelled_slider("From", mp.from, Editor.mapping_range, |value| MappingFromSet(layer_index, at, value), mp.from.to_str()),
+					Widgets.labelled_slider("To", mp.to, Editor.mapping_range, |value| MappingToSet(layer_index, at, value), mp.to.to_str()),
+				],
+			),
 		)
 
 	## The range a mapping's sliders cover: every property's, end to end. A
@@ -306,26 +316,29 @@ Editor := [].{
 	param : Format.Region, U64, Preset.Param -> Ui.View(Store.Msg)
 	param = |region, index, p| {
 		shown = Editor.value_text(p, region)
-		Ui.vstack(
-			{ spacing: 2, align: Fill, key: Key("param-${index.to_str()}") },
-			[
-				Ui.hstack(
-					{ spacing: 8 },
-					[
-						Ui.text(p.name, { style: Caption1, weight: Semibold, design: Monospaced }),
-						Ui.text(p.about, { style: Caption1, color: SecondaryLabel, squeeze: Yield, overflow: TruncateTail }),
-						Ui.spacer(),
-						Ui.dropdown(Editor.follow_name(p.follows), { label: "${p.name} source", choices: Ui.choices(Editor.follow_choices), on_change: |chosen| ParamFollowSet(index, chosen), size: Small }),
-					],
-				),
-				Ui.hstack(
-					{ spacing: 8 },
-					[
-						Ui.slider(Editor.thousandths(p), { label: "${p.name} value", range: { min: 0, max: 1000 }, spoken: shown, on_input: |value| ParamValueSet(index, value), enabled: p.follows == Fixed, width: Fill }),
-						Ui.text(shown, { style: Caption1, digits: Monospaced, width: Fixed(110) }),
-					],
-				),
-			],
+		Tea.keyed(
+			"param-${index.to_str()}",
+			Ui.vstack(
+				{ spacing: 2, align: Fill },
+				[
+					Ui.hstack(
+						{ spacing: 8 },
+						[
+							Ui.text(p.name, { style: Caption1, weight: Semibold, design: Monospaced }),
+							Ui.text(p.about, { style: Caption1, color: SecondaryLabel, squeeze: Yield, overflow: TruncateTail }),
+							Ui.spacer(),
+							Ui.dropdown(Editor.follow_name(p.follows), { label: "${p.name} source", choices: Ui.choices(Editor.follow_choices), on_change: |chosen| ParamFollowSet(index, chosen), size: Small }),
+						],
+					),
+					Ui.hstack(
+						{ spacing: 8 },
+						[
+							Ui.slider(Editor.thousandths(p), { label: "${p.name} value", range: { min: 0, max: 1000 }, spoken: shown, on_input: |value| ParamValueSet(index, value), enabled: p.follows == Fixed, width: Fill }),
+							Ui.text(shown, { style: Caption1, digits: Monospaced, width: Fixed(110) }),
+						],
+					),
+				],
+			),
 		)
 	}
 

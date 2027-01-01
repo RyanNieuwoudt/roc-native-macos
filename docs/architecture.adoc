@@ -39,8 +39,8 @@ Engine:: `platform/main.roc` names the roc-signals 0.11.0 engine package
 as `engine`. It owns signals, turns and the protocol for issuing requests
 and commands. The platform supplies the services and their payloads.
 `Signals.roc` and `Layout.roc` are generated facades. `Wire.roc`,
-`Worker.roc`, `Tea.roc`, `TeaRuntime.roc`, `TeaUi.roc`, `SignalsUi.roc` and
-`Look.roc` are maintained in the platform alongside the service modules
+`Worker.roc`, `Tea.roc`, `TeaRuntime.roc`, `TeaUi.roc`, `SignalsUi.roc`,
+`UiAttrs.roc` and `Look.roc` are maintained in the platform alongside the service modules
 (xref:contributing.adoc#engine-package[Updating the engine package]).
 
 Dates:: The platform and the packages fixture both name roc-time 0.6.1
@@ -61,13 +61,17 @@ the turn that the answers since then share (<<shared-answers>>). `WorkerRuntime`
 `roc_engine_forget`. Workers call the `roc_task_*` and `roc_wait_*` hosted functions
 (xref:architecture-services.adoc#workers[Workers]).
 
-`TeaUi.roc`, `SignalsUi.roc` and `Look.roc`:: The native vocabulary apps use.
+`TeaUi.roc`, `SignalsUi.roc`, `UiAttrs.roc` and `Look.roc`:: The native vocabulary apps use.
 Each builder emits a native element name (`ui-vstack, ui-button`,
 `ui-text-field, ui-checkbox, ui-slider`, …) using the exact same wire grammar
-for both frontends. `Look.roc` owns every shared visual type, default (`usual`)
+for both frontends. `UiAttrs.roc` owns shared pure wire-attribute assembly,
+default-elision, validation and host event decoding with compile-time
+`Signals.AttrName` validation. `Look.roc` owns every shared visual type, default (`usual`)
 and pure wire encoder, including `Look.Scene` / `Look.scene` for pre-encoded
 drawing scenes (`TeaUi.surface_scene`). `scripts/ui_gen.roc -- --check`
-verifies declaration parity between `SignalsUi` and `TeaUi`. A control's state
+verifies declaration parity between `SignalsUi` and `TeaUi`, and
+`tests/star/tea/UiParity.roc` checks Protocol 28 mount parity across every
+shared builder. A control's state
 crosses as plain attributes (`value, checked, enabled`), and its look as one
 attribute per prop (xref:architecture-views.adoc#looks[Looks]); the engine only
 allows its `value`/`checked` _props_ on HTML inputs.

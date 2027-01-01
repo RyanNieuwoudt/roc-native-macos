@@ -189,7 +189,7 @@ final class WindowHost {
         self.probes = probes
         chosenWidth = window.contentLayoutRect.width
         window.isRestorable = false
-        window.autorecalculatesKeyViewLoop = true
+        window.autorecalculatesKeyViewLoop = false
     }
 
     /// A reload uses the same window, with the new host's root and views.
@@ -257,6 +257,7 @@ final class WindowHost {
             if let plainTitle, let plainStyle {
                 window.title = plainTitle
                 window.subtitle = ""
+                window.representedURL = nil
                 window.styleMask = plainStyle
                 window.contentMaxSize = WindowFrame.unbounded
             }
@@ -278,6 +279,9 @@ final class WindowHost {
         declaration = next
         if window.title != next.title { window.title = next.title }
         if window.subtitle != next.subtitle { window.subtitle = next.subtitle }
+        if (window.representedURL as NSURL?)?.absoluteString != next.representedURL?.absoluteString {
+            window.representedURL = next.representedURL as URL?
+        }
         if previous?.resizable != next.resizable {
             if next.resizable { window.styleMask.insert(.resizable) }
             else { window.styleMask.remove(.resizable) }
@@ -706,9 +710,14 @@ final class WindowHost {
                     if host?.isMultiWindow == true {
                         host?.placeDocument(self)
                     } else if !simulatesPresentation {
-                        _ = window.cascadeTopLeft(from: .zero)
+                        window.center()
+                        let origin = window.frame.origin
+                        window.setFrameOrigin(NSPoint(x: origin.x.rounded(), y: origin.y.rounded()))
                     }
-                case .centered: window.center()
+                case .centered:
+                    window.center()
+                    let origin = window.frame.origin
+                    window.setFrameOrigin(NSPoint(x: origin.x.rounded(), y: origin.y.rounded()))
                 case .at:
                     if let (requested, visible) = screen {
                         window.setFrameTopLeftPoint(WindowFrame.clampTopLeft(requested, frame: window.frame.size, visible: visible))
@@ -1137,6 +1146,7 @@ final class WindowHost {
 
     func miniaturizationChanged(_ minimized: Bool) {
         guard !simulatesPresentation else { return }
+        if minimized { pointerLeft() }
         let couldFit = presentation.canFit
         presentation.minimized = minimized
         updateSurfaceTicking()

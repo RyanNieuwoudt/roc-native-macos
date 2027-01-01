@@ -15,7 +15,7 @@
     (expect-absent (text "Presets"))
     (expect-dump (window :width 1080 :height 760 :state full-screen :title _
                    (vstack :views 1
-                     (vstack :views 3
+                     (vstack :views 2
                        (drop-zone
                          (overlay
                            (surface "Visualizer, Orb Garden" :width 1080 :height 760 :pacing display :ticking #t :trail held :shader fallback
@@ -47,8 +47,7 @@
                            (vstack :views 1
                              (hstack :views 2
                                (spacer)
-                               (button "Read all")))))
-                       (shortcut)
+                               (button "Read All")))))
                        (shortcut)))))
     (render 10000)
     (expect-audio-status :state "Playing" :position 10000 :track 1)

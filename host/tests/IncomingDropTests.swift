@@ -191,6 +191,7 @@ enum IncomingDropTests {
             }
         },
         Case("IncomingDropTests.anOutlineCanWaitForTheDrag") { try anOutlineCanWaitForTheDrag() },
+        Case("IncomingDropTests.aFileNeedsCopyPermission") { try aFileNeedsCopyPermission() },
         Case("IncomingDropTests.appKitAsksTheSender") { try appKitAsksTheSender() },
         Case("IncomingDropTests.aZoneTakesAFileOfItsOwnApp") { try aZoneTakesAFileOfItsOwnApp() },
         Case("IncomingDropTests.anAppCanAnswerItsOwnDrop") { try anAppCanAnswerItsOwnDrop() },
@@ -231,7 +232,7 @@ enum IncomingDropTests {
             defer { board.releaseGlobally() }
             board.clearContents()
             try check(board.writeObjects([URL(fileURLWithPath: "/etc/hosts") as NSURL]), "The file was not put there.")
-            let drag = DragInfo(from: nil, with: board)
+            let drag = DragInfo(from: nil, with: board, operation: .copy)
             for round in 1...2 {
                 guard case .none = views[0].shownBorder, case .dashed = views[1].shownBorder else { return try check(false, "Round \(round): a zone at rest has the wrong outline.") }
                 try check(try pictures()[0] == [false, false], "Round \(round): the zone shows a line before a drag.")
@@ -245,6 +246,46 @@ enum IncomingDropTests {
         }
     }
 
+    private static func aFileNeedsCopyPermission() throws {
+        for isPromise in [false, true] {
+            try withZones { host, files in
+                host.setAttr(host.node(zone), "outline", "while-dragging")
+                let view = try require(host.node(zone).view as? DropZoneView, "Missing drop zone.")
+                let board = Clipboard.ownBoard(), delegate = Delegate()
+                let promise = NSFilePromiseProvider(fileType: "public.plain-text", delegate: delegate)
+                defer { board.releaseGlobally() }
+                board.clearContents()
+                let item: any NSPasteboardWriting = isPromise ? promise : URL(fileURLWithPath: "/etc/hosts") as NSURL
+                try check(board.writeObjects([item]), "The item was not put there.")
+                let drag = DragInfo(from: nil, with: board, operation: .move)
+                try check(view.draggingEntered(drag) == [], "The zone offered a copy on entry without permission.")
+                guard case .none = view.shownBorder else { return try check(false, "A disallowed entry is highlighted.") }
+                drag.draggingSourceOperationMask = [.copy, .move]
+                try check(view.draggingUpdated(drag) == .copy, "The zone refused a copy.")
+                guard case .solid(.controlAccentColor, 2) = view.shownBorder else { return try check(false, "The zone does not highlight a copy.") }
+                for operation in [NSDragOperation.move, []] {
+                    drag.draggingSourceOperationMask = operation
+                    try check(view.draggingUpdated(drag) == [], "The zone offered a copy without permission.")
+                    guard case .none = view.shownBorder else { return try check(false, "The zone highlights a disallowed drop.") }
+                    drag.draggingSourceOperationMask = .copy
+                    try check(view.draggingUpdated(drag) == .copy, "The zone did not restore the copy.")
+                    guard case .solid(.controlAccentColor, 2) = view.shownBorder else { return try check(false, "The restored copy is not highlighted.") }
+                }
+                view.draggingExited(drag)
+                guard case .none = view.shownBorder else { return try check(false, "The highlight remains after exit.") }
+                for operation in [NSDragOperation.move, []] {
+                    drag.draggingSourceOperationMask = .copy
+                    try check(view.draggingEntered(drag) == .copy, "The zone refused a copy on entry.")
+                    drag.draggingSourceOperationMask = operation
+                    try check(!view.performDragOperation(drag), "The zone accepted a disallowed drop.")
+                    guard case .none = view.shownBorder else { return try check(false, "The highlight remains after release.") }
+                    try check(files.incoming.isEmpty && AlertTests.events.isEmpty && delegate.asked == 0, "A disallowed drop had side effects.")
+                }
+                withExtendedLifetime(promise) {}
+            }
+        }
+    }
+
     /// AppKit's own receivers, as far as they go without a drag: each asks its sender for a name.
     private static func appKitAsksTheSender() throws {
         try withZones { host, files in
@@ -254,7 +295,7 @@ enum IncomingDropTests {
             let promises = (0..<2).map { _ in NSFilePromiseProvider(fileType: "public.plain-text", delegate: delegate) }
             try check(board.writeObjects(promises), "The promises were not put there.")
             let view = try require(host.node(zone).view as? DropZoneView, "Missing drop zone.")
-            let drag = DragInfo(from: nil, with: board)
+            let drag = DragInfo(from: nil, with: board, operation: .copy)
             try check(view.draggingEntered(drag) == .copy && view.performDragOperation(drag), "The zone refused the promises.")
             try MainLoop.wait { delegate.asked == 2 }
             try check(files.incoming.first?.left == 2, "The drop does not wait for its files.")
@@ -271,7 +312,7 @@ enum IncomingDropTests {
             board.clearContents()
             try check(board.writeObjects([promise]), "The promise was not put there.")
             let around = try require(host.node(zone).view as? DropZoneView, "Missing drop zone."), beside = try require(host.node(other).view as? DropZoneView, "Missing drop zone.")
-            let drag = DragInfo(from: source, with: board)
+            let drag = DragInfo(from: source, with: board, operation: .copy)
             try check(around.draggingEntered(drag) == [] && !around.performDragOperation(drag) && files.incoming.isEmpty, "The zone took a file that was dragged from inside it.")
             try check(beside.draggingEntered(drag) == .copy && beside.performDragOperation(drag), "Another zone refused the file.")
             try check(files.incoming.count == 1 && files.cancelDrops(at: host.node(other)) == 1, "The drop is not on its way.")

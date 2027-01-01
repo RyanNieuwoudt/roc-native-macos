@@ -2,6 +2,7 @@ import App
 import Effect
 import Program as HostProgram
 import TeaRuntime
+import Versioned
 import Wire
 
 ## The Elm Architecture (TEA) for native macOS apps.
@@ -182,6 +183,17 @@ Tea := [].{
 	## slot is `lazy` with an equal key, the thunk is skipped and 0 bytes are emitted.
 	lazy : Str, (() -> View(msg)) -> View(msg)
 	lazy = TeaRuntime.lazy
+
+	## Memoize a subtree under an `(id, rev)` integer pair without allocating
+	## a string memo key.
+	memo : U64, U64, (() -> View(msg)) -> View(msg)
+	memo = TeaRuntime.memo
+
+	## Memoize a subtree keyed by a [Versioned] value's `(id, rev)`.
+	## Extracts `id`, `rev`, and `value` before constructing the thunk so the
+	## closure retains only the inner value, not the [Versioned] wrapper.
+	lazy_versioned : Versioned(a), (a -> View(msg)) -> View(msg)
+	lazy_versioned = TeaRuntime.lazy_versioned
 
 	## Transform the message type carried by a view tree.
 	map_view : View(a), (a -> b) -> View(b)

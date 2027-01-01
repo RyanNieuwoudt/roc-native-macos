@@ -36,11 +36,7 @@ protocol FilePanels {
 
 struct NativeFilePanels: FilePanels {
     func open(_ choice: FileChoice, over window: NSWindow, chosen: @escaping @MainActor ([GivenFile]?) -> Void) -> FilePanel {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = choice.several
-        FileChoice.limit(panel, to: choice.types)
+        let panel = Self.openPanel(for: choice)
         panel.beginSheetModal(for: window) { [weak panel] response in
             guard response == .OK, let panel else { return chosen(nil) }
             chosen(panel.urls.map { GivenFile($0 as NSURL) })
@@ -48,10 +44,22 @@ struct NativeFilePanels: FilePanels {
         return panel
     }
 
+    static func openPanel(for choice: FileChoice) -> NSOpenPanel {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = choice.folders
+        panel.treatsFilePackagesAsDirectories = choice.folders
+        panel.allowsMultipleSelection = choice.several
+        FileChoice.limit(panel, to: choice.types)
+        choice.apply(to: panel)
+        return panel
+    }
+
     func openFolder(over window: NSWindow, chosen: @escaping @MainActor (GivenFile?) -> Void) -> FilePanel {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
+        panel.treatsFilePackagesAsDirectories = false
         panel.beginSheetModal(for: window) { [weak panel] response in
             guard response == .OK, let panel else { return chosen(nil) }
             chosen((panel.url as NSURL?).map { GivenFile($0) })
@@ -76,7 +84,7 @@ struct NativeFilePanels: FilePanels {
             FileChoice.limit(panel, to: [ending])
             panel.allowsOtherFileTypes = true
         }
-        panel.isExtensionHidden = false
+        panel.treatsFilePackagesAsDirectories = false
         panel.nameFieldStringValue = name
         return panel
     }
@@ -521,15 +529,20 @@ package final class FileService: ServiceHandler {
         if kind == 60 {
             ask(request, { [filePanels] in filePanels.openFolder(over: $0, chosen: $1) }) { $0.open($1, for: request, in: $2) }
         } else {
-            let choice = FileChoice(several: r.u8() != 0, filters: r.str())
-            ask(request, { [filePanels] in filePanels.open(choice, over: $0, chosen: $1) }) { $0.open($1, for: request, in: $2) }
+            let several = r.u8() != 0, filters = r.str(), folders = r.u8() != 0
+            // Optional trailing fields keep existing `multiple:u8 filters:str folders:u8` requests intact.
+            let prompt = r.remaining > 0 ? r.presence() : nil
+            let message = r.remaining > 0 ? r.presence() : nil
+            let directory = r.remaining > 0 ? r.presence().flatMap(FileChoice.directoryURL(for:)) : nil
+            let choice = FileChoice(several: several, filters: filters, folders: folders, prompt: prompt, message: message, directory: directory)
+            ask(request, { [filePanels] in filePanels.open(choice, over: $0, chosen: $1) }) { $0.open($1, for: request, in: $2, folders: folders) }
         }
     }
 
     /// The user chose files, so the app gets them even if the window closes
     /// meanwhile. They open as those of a file button do.
-    private func open(_ files: [GivenFile], for request: ServiceRequest, in owner: WindowHost?) {
-        open(for: request, in: owner, { host, opened in host.openFiles({ files }, for: nil, opened) }) { $0.answer(request, $1) }
+    private func open(_ files: [GivenFile], for request: ServiceRequest, in owner: WindowHost?, folders: Bool) {
+        open(for: request, in: owner, { host, opened in host.openFiles({ files }, for: nil, folders: folders, opened) }) { $0.answer(request, $1) }
     }
 
     private func open(_ folder: GivenFile, for request: ServiceRequest, in owner: WindowHost?) {
@@ -645,7 +658,6 @@ package final class FileService: ServiceHandler {
                 guard let path = taken.file.path else { throw .system(ENOENT) }
                 try FileWriter.write(path, in: AT_FDCWD, mode: 0o644, made.entry, made.start, made.length, job)
             } catch { failure = error }
-            taken.finish(failure)
             let measured = timing?.finish(failure == nil ? .ok : .failed), status = failure?.saveStatus
             MainActorFIFO.shared.post {
                 work?.count(.mainWake)
@@ -659,6 +671,7 @@ package final class FileService: ServiceHandler {
                 if let measured { observation?.accept(measured) }
                 self.complete(request, (status.map { FileOutcome.failed($0) } ?? .bytes([29])).answer)
             }
+            taken.finish(failure)
         }
     }
 

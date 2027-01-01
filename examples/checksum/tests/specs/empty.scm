@@ -23,9 +23,9 @@
                               (static-text :value "No files")
                               (button "Clear")
                               (button "Save Report…" :enabled #f))))
-    (expect-dump (window :width 700 :height 595
+    (expect-dump (window :width 700 :height 595 :title _
                    (vstack :views 1
-                     (form :views 9
+                     (form :views 8
                        (hstack :views 6
                          (image checkmark.seal.fill)
                          (text "Checksum" :text-style title1 :weight semibold)
@@ -52,5 +52,4 @@
                          (spacer)
                          (button "Clear")
                          (button "Save Report…" :enabled #f))
-                       (status-text "" :text-style caption1)
-                       (shortcut)))))))
+                       (status-text "" :text-style caption1)))))))

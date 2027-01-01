@@ -156,6 +156,26 @@ enum PopoverModelTests {
             }
         },
         Case("PopoverModelTests.nativeDetachmentReloadAndWindowClose", process: .own) { try nativeSmoke() },
+        Case("PopoverModelTests.behaviorMappingAndLiveUpdate") {
+            let run = Walk()
+            defer { run.clean() }
+            try run.open()
+            try check(run.node.popoverBehavior == .transient && run.presenter.behavior == .transient,
+                      "Default popover behavior must be transient.")
+            run.node.attrs["behavior"] = "semitransient"
+            try run.step("batchEnds")
+            try check(run.presenter.showing && run.presenter.behavior == .semitransient,
+                      "Changing behavior to semitransient should update the open popover.")
+            run.node.attrs["behavior"] = "application-defined"
+            try run.step("batchEnds")
+            try check(run.presenter.showing && run.presenter.behavior == .applicationDefined,
+                      "Changing behavior to application-defined should update the open popover.")
+        },
+        Case("PopoverModelTests.rejectsUnknownBehavior", fatalMessage: "ui-popover: unknown behavior sticky") {
+            let host = HostSplitTests.makeHost()
+            defer { host.stop() }
+            host.apply([0] + element("ui-popover", 10, 0) + attr("behavior", "sticky", 10))
+        },
         Case("PopoverModelTests.rejectsUnknownPresentation", fatalMessage: "ui-popover: unknown presentation open") {
             let host = HostSplitTests.makeHost()
             defer { host.stop() }
@@ -240,10 +260,15 @@ enum PopoverModelTests {
 
     private final class Presenter: PopoverPresenting {
         var showing = false
+        var behavior: NSPopover.Behavior?
         var window: NSWindow? { nil }
-        func show(anchor: NSView, edge: NSRectEdge, holder: NSView, animates: Bool) {
+        func show(anchor: NSView, edge: NSRectEdge, holder: NSView, animates: Bool, behavior: NSPopover.Behavior) {
             precondition(!showing && anchor.window != nil && !anchor.bounds.isEmpty)
+            self.behavior = behavior
             showing = true
+        }
+        func setBehavior(_ behavior: NSPopover.Behavior) {
+            self.behavior = behavior
         }
         func resize(_ size: NSSize) {}
         func close() {

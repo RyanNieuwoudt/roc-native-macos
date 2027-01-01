@@ -25,7 +25,7 @@
     (expect-absent (text "warp, line 2: use of undeclared identifier 'brightness'"))
     (expect-dump (window :width 760 :height 840 :title _ :edited #t
                    (vstack :views 1
-                     (vstack :views 8
+                     (vstack :views 7
                        (hstack :views 6
                          (asset-image icon.png :pixels 1024x1024 :width 30 :height 30)
                          (text "Music" :text-style title2 :weight bold)
@@ -33,7 +33,7 @@
                          (spacer)
                          (hstack :views 2
                            (text "" :color red :text-style caption1)
-                           (file-button "Add lyrics…"))
+                           (file-button "Add Lyrics…"))
                          (checkbox "Lyrics" :checked #f))
                        (hstack :views 2
                          (drop-zone
@@ -70,7 +70,7 @@
                              (text "Presets" :text-style headline)
                              (spacer))
                            (text "Using Orb Garden" :color secondary-label :text-style caption1)
-                           (list :rows 16 :with-views 8 :selected 14 :height 190 :visible-from 0 :visible-to 7
+                           (list :rows 16 :with-views 9 :selected 14 :height 214 :visible-from 0 :visible-to 8
                              (row :views 1
                                (text "Scope"))
                              (row :views 1
@@ -103,7 +103,7 @@
                              (hstack :views 4
                                (text "Preset" :text-style headline)
                                (text-field "Orb Garden")
-                               (button "Save As")
+                               (button "Save As…")
                                (button "Delete…" :enabled #f))
                              (vstack :views 1
                                (vstack :views 2
@@ -118,8 +118,8 @@
                                      (tooltip "Remove Layer 1"
                                        (button "Remove Layer 1")))
                                    (hstack :views 2
-                                     (text "Colours" :color secondary-label)
-                                     (color-well "Layer 1 colour 1" :value ff3fc8))
+                                     (text "Colors" :color secondary-label)
+                                     (color-well "Layer 1 color 1" :value ff3fc8))
                                    (hstack :views 2
                                      (labeled "Size" :placement leading
                                        (slider :value 90.0))
@@ -147,7 +147,7 @@
                                          (labeled "To" :placement leading
                                            (slider :value 150.0))
                                          (text "150" :design monospaced-digits :text-style caption1)))
-                                     (dropdown "Add Mapping" :items ("Add Mapping" "Level → Size" "Level → Thickness" "Level → Opacity" "Level → Brightness" "Level → Rotation" "Bass → Size" "Bass → Thickness" "Bass → Opacity" "Bass → Brightness" "Bass → Rotation" "Mids → Size" "Mids → Thickness" "Mids → Opacity" "Mids → Brightness" "Mids → Rotation" "Treble → Size" "Treble → Thickness" "Treble → Opacity" "Treble → Brightness" "Treble → Rotation"))))))
+                                     (menu-button "Add Mapping" :items ("Level → Size" "Level → Thickness" "Level → Opacity" "Level → Brightness" "Level → Rotation" "Bass → Size" "Bass → Thickness" "Bass → Opacity" "Bass → Brightness" "Bass → Rotation" "Mids → Size" "Mids → Thickness" "Mids → Opacity" "Mids → Brightness" "Mids → Rotation" "Treble → Size" "Treble → Thickness" "Treble → Opacity" "Treble → Brightness" "Treble → Rotation"))))))
                              (vstack :views 1
                                (vstack :views 2
                                  (hstack :views 2
@@ -161,8 +161,8 @@
                                      (tooltip "Remove Layer 2"
                                        (button "Remove Layer 2")))
                                    (hstack :views 2
-                                     (text "Colours" :color secondary-label)
-                                     (color-well "Layer 2 colour 1" :value 22e0d0))
+                                     (text "Colors" :color secondary-label)
+                                     (color-well "Layer 2 color 1" :value 22e0d0))
                                    (hstack :views 2
                                      (labeled "Size" :placement leading
                                        (slider :value 75.0))
@@ -190,7 +190,7 @@
                                          (labeled "To" :placement leading
                                            (slider :value 130.0))
                                          (text "130" :design monospaced-digits :text-style caption1)))
-                                     (dropdown "Add Mapping" :items ("Add Mapping" "Level → Size" "Level → Thickness" "Level → Opacity" "Level → Brightness" "Level → Rotation" "Bass → Size" "Bass → Thickness" "Bass → Opacity" "Bass → Brightness" "Bass → Rotation" "Mids → Size" "Mids → Thickness" "Mids → Opacity" "Mids → Brightness" "Mids → Rotation" "Treble → Size" "Treble → Thickness" "Treble → Opacity" "Treble → Brightness" "Treble → Rotation"))))))
+                                     (menu-button "Add Mapping" :items ("Level → Size" "Level → Thickness" "Level → Opacity" "Level → Brightness" "Level → Rotation" "Bass → Size" "Bass → Thickness" "Bass → Opacity" "Bass → Brightness" "Bass → Rotation" "Mids → Size" "Mids → Thickness" "Mids → Opacity" "Mids → Brightness" "Mids → Rotation" "Treble → Size" "Treble → Thickness" "Treble → Opacity" "Treble → Brightness" "Treble → Rotation"))))))
                              (vstack :views 1
                                (vstack :views 2
                                  (hstack :views 2
@@ -204,8 +204,8 @@
                                      (tooltip "Remove Layer 3"
                                        (button "Remove Layer 3")))
                                    (hstack :views 2
-                                     (text "Colours" :color secondary-label)
-                                     (color-well "Layer 3 colour 1" :value ff9a2a))
+                                     (text "Colors" :color secondary-label)
+                                     (color-well "Layer 3 color 1" :value ff9a2a))
                                    (hstack :views 2
                                      (labeled "Size" :placement leading
                                        (slider :value 65.0))
@@ -233,7 +233,7 @@
                                          (labeled "To" :placement leading
                                            (slider :value 120.0))
                                          (text "120" :design monospaced-digits :text-style caption1)))
-                                     (dropdown "Add Mapping" :items ("Add Mapping" "Level → Size" "Level → Thickness" "Level → Opacity" "Level → Brightness" "Level → Rotation" "Bass → Size" "Bass → Thickness" "Bass → Opacity" "Bass → Brightness" "Bass → Rotation" "Mids → Size" "Mids → Thickness" "Mids → Opacity" "Mids → Brightness" "Mids → Rotation" "Treble → Size" "Treble → Thickness" "Treble → Opacity" "Treble → Brightness" "Treble → Rotation"))))))
+                                     (menu-button "Add Mapping" :items ("Level → Size" "Level → Thickness" "Level → Opacity" "Level → Brightness" "Level → Rotation" "Bass → Size" "Bass → Thickness" "Bass → Opacity" "Bass → Brightness" "Bass → Rotation" "Mids → Size" "Mids → Thickness" "Mids → Opacity" "Mids → Brightness" "Mids → Rotation" "Treble → Size" "Treble → Thickness" "Treble → Opacity" "Treble → Brightness" "Treble → Rotation"))))))
                              (hstack :views 4
                                (menu-button "Add Layer" :items ("Waveform" "Circular waveform" "Spectrum bars" "Ring" "Lissajous"))
                                (spacer)
@@ -295,5 +295,4 @@
                                  (disclosure "File" :expanded #f)
                                  (text "File"))))))
                        (status-text "The warp, line 2: use of undeclared identifier 'brightness'. The last good shader goes on drawing." :color secondary-label :text-style callout)
-                       (shortcut)
                        (shortcut)))))))

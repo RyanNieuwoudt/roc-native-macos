@@ -36,6 +36,25 @@ enum FileChoiceTests {
             try check(refusal("", "a", "b") == "takes one file, and the step gives it 2" && refusal("", "a", "b", several: true) == nil
                       && refusal("", several: true) != nil, "Wrong number of files.")
         },
+        Case("FileChoiceTests.folderSelection") {
+            let directory = "host/tests/corpus"
+            let choice = FileChoice(several: true, filters: ".csv", folders: true)
+            try check(choice.refusal(of: [directory, "a.csv"]) == nil, "A mixed choice refused a folder.")
+            try check(choice.refusal(of: [directory, "a.txt"]) != nil, "A mixed choice ignored its file filter.")
+            try check(FileChoice(filters: ".csv").refusal(of: [directory]) != nil, "A files-only filter ignored a folder path.")
+            try check(FileChoice().refusal(of: [directory]) == nil, "An unfiltered choice probed a folder path.")
+            try check(FileChoice(folders: true).refusal(of: [directory, "a.csv"]) != nil, "A single choice took two items.")
+        },
+        Case("FileChoiceTests.nativeOpenPanel") {
+            let systemDefault = NSOpenPanel().treatsFilePackagesAsDirectories
+            for (several, folders, filters) in [(false, false, ""), (true, false, ".csv"), (false, true, ".csv"), (true, true, ".csv\naudio")] {
+                let choice = FileChoice(several: several, filters: filters, folders: folders)
+                let panel = NativeFilePanels.openPanel(for: choice)
+                try check(panel.canChooseFiles && panel.canChooseDirectories == folders && panel.allowsMultipleSelection == several
+                          && panel.treatsFilePackagesAsDirectories == (folders ? true : systemDefault)
+                          && types(panel) == choice.types.map { $0.identifier }, "The native open panel lost its choice.")
+            }
+        },
         Case("FileChoiceTests.steps") {
             try ServiceTableTests.recording { host in
                 host.apply([0] + AlertTests.elem("ui-file-button", 1, in: 0) + AlertTests.attr("filters", ".csv", at: 1))
@@ -47,15 +66,35 @@ enum FileChoiceTests {
             }
         },
         Case("FileChoiceTests.saveKeepsItsEnding") {
+            let systemExtensionHidden = NSSavePanel().isExtensionHidden
             for (name, ending) in [("report.csv", ".csv"), ("song.lrc", ".lrc"), ("archive.tar.gz", ".gz"), ("DATA.CSV", ".csv")] {
                 let panel = NativeFilePanels.savePanel(for: name)
                 try check(types(panel) == FileChoice(filters: ending).types.map { $0.identifier } && panel.allowsOtherFileTypes
+                          && !panel.treatsFilePackagesAsDirectories && panel.isExtensionHidden == systemExtensionHidden
                           && panel.nameFieldStringValue == name, "\(name) became \(panel.nameFieldStringValue) with \(types(panel)).")
             }
             for name in ["Export", "Notes 2024.12", "Dr. Smith", ".hidden"] {
                 let panel = NativeFilePanels.savePanel(for: name)
-                try check(types(panel).isEmpty && panel.nameFieldStringValue == name, "\(name) has an ending.")
+                try check(types(panel).isEmpty && !panel.treatsFilePackagesAsDirectories
+                          && panel.isExtensionHidden == systemExtensionHidden && panel.nameFieldStringValue == name,
+                          "\(name) has an ending.")
             }
+        },
+        Case("FileChoiceTests.utiFilter") {
+            try check(refusal("uti:public.json", "data.json") == nil, "A valid UTI filter refused matching files.")
+            try check(refusal("uti:public.json", "notes.txt") != nil, "A valid UTI filter accepted non-matching files.")
+        },
+        Case("FileChoiceTests.openPanelDefaultsAndOptions") {
+            let plain = NativeFilePanels.openPanel(for: FileChoice())
+            try check(!plain.treatsFilePackagesAsDirectories && !plain.canChooseDirectories && plain.canChooseFiles,
+                      "The open panel did not keep system package defaults.")
+            let dir = NSURL(fileURLWithPath: "/tmp")
+            let custom = NativeFilePanels.openPanel(for: FileChoice(prompt: "Import", message: "Choose a file", directory: dir))
+            try check(!custom.treatsFilePackagesAsDirectories && custom.prompt == "Import"
+                      && custom.message == "Choose a file" && custom.directoryURL == (dir as URL),
+                      "The open panel did not apply optional prompt, message and directory.")
+            try check(FileChoice.directoryURL(for: "") == nil && FileChoice.directoryURL(for: "relative/dir") == nil,
+                      "Relative or empty directory paths should be ignored.")
         },
     ]
 }

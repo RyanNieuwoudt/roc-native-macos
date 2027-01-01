@@ -14,7 +14,9 @@ Give buttons and checkboxes titles that make sense on their own, such as
 “Save Copy” or “Show completed tasks”. For an icon-only button, give the
 button a title that says what it does, as “Increase” does in Counter, and set `title_display: Hidden` to keep the name while hiding
 the visible title. The same holds for a menu button that shows only its icon.
-See `TitleDisplay` in xref:ui.adoc#ui-looks[Looks].
+See `TitleDisplay` in xref:ui.adoc#ui-looks[Looks]. Menus, toolbars and status
+items load SF Symbols through `symbolImage(_:)`, which clears AppKit's default
+symbol description so VoiceOver speaks only the item's own title.
 
 [specs="tests/apps/assets/tests/specs/switch.scm, examples/contacts/tests/specs/search-select.scm"]
 If you removed the image, what would a reader miss? Give that information
@@ -74,7 +76,11 @@ include::../tests/apps/surface/src/main.roc[tag=accessible-bars]
 ----
 
 Check the total with `(expect-accessible (surface "Library visits")
-:role group :help "180 visits in total")`. Record `expect-accessibility`
+:role group :help "180 visits in total")`. When a surface with `details` is
+wrapped in `Ui.tooltip`, the host combines both strings in accessibility help
+instead of dropping the tooltip. When a region's `value` changes while the
+surface is on screen, the host posts an accessibility `.valueChanged`
+notification for that region. Record `expect-accessibility`
 to check each day and its value. For a dense series, summarise the trend
 in `details` and group points into meaningful intervals, such as weeks.
 Keep the number of xref:ui.adoc#drawing[regions] at or below 1,024.
@@ -110,6 +116,12 @@ the list for the selected row, so a row without text has only the second way. Of
 because nothing shows that the menu is there.
 
 Tab order follows the layout and the platform determines that order.
+In a `Ui.form_grid`, a static `Ui.text` in column 0 is automatically linked as
+the title UI element of an unlabeled control in column 1 (unless the control
+already has a title, label or title UI element).
+In right-to-left layouts, vertical `Ui.split` dividers mirror ArrowLeft,
+ArrowRight, Home and End, and `Ui.radio_group` mirrors ArrowLeft and
+ArrowRight (leaving ArrowUp and ArrowDown unchanged).
 When a focused control is removed, hidden or disabled, focus advances
 to the next available control. A control that is xref:ui.adoc#keep-focus[built again in another look] keeps it. Try completing your app's main task
 with the keyboard and check that the focus indicator is visible.
@@ -168,7 +180,10 @@ colour with a second cue, such as a text label for an error. This holds for the
 xref:ui.adoc#tints[tint of a control] too, which VoiceOver does not say. See
 xref:ui.adoc#ui-looks[Looks] for the available colours.
 
-A surface with `pacing: Ambient` follows Reduce Motion without code of yours. For other motion, ask for the setting:
+A surface with `pacing: Ambient` follows Reduce Motion without code of yours,
+and the Dock tile pauses its indeterminate progress animation timer while
+Reduce Motion is on (resuming live when turned off). For other motion, ask for
+the setting:
 
 [specs="examples/media-player/tests/specs/reduced-motion.scm"]
 Declare `media: SystemFacts.queries` when you call `Tea.program_boot`
@@ -189,8 +204,13 @@ and `(set-media "(prefers-reduced-motion: reduce)" false)` during playback.
 When `facts.contrast` is `Increased` or `facts.transparency` is `Reduced`,
 Music puts a solid `WindowBackground` behind lyrics and uses `Label`
 for the words. Both colours already follow the light or dark appearance.
+Host-drawn elements (column headers, grid lines, custom button faces, tinted
+rows, tinted segmented controls, tile focus rings and tinted progress
+indicators) also redraw live when Increase Contrast changes.
 Use `facts.scheme` for artwork that needs a different drawing in each
-appearance. See xref:services.adoc#system-facts[Display settings].
+appearance, and `facts.differentiate` (`Differentiate` or `Standard`) to add
+non-colour cues when Differentiate without colour is enabled.
+See xref:services.adoc#system-facts[Display settings].
 
 [specs="examples/todos/tests/specs/add-toggle-filter.scm"]
 [#assert-what-voiceover-is-given]

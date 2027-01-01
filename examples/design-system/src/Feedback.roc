@@ -91,8 +91,8 @@ Feedback := [].{
 						detail: "You can’t undo this.",
 						style: Warning,
 						buttons: [
-							{ title: "Delete", role: Destructive, on_press: FeedbackChanged({ ..sample, asks: Nothing, pages: [], said: "Deleted all pages" }) },
 							{ title: "Cancel", role: Cancel, on_press: asks(Nothing) },
+							{ title: "Delete", role: Destructive, on_press: FeedbackChanged({ ..sample, asks: Nothing, pages: [], said: "Deleted all pages" }) },
 						],
 					},
 				),
@@ -108,7 +108,7 @@ Feedback := [].{
 		Ui.sheet(
 			{ label: "New Page", presentation: if (sample.asks == NewPage) Presented else Dismissed, on_cancel: Handled(close) },
 			Ui.form(
-				{ on_submit: Handled(FeedbackAddPage), padding: All(20), spacing: 16, align: Fill, width: Fixed(340) },
+				{ on_submit: Handled(FeedbackAddPage), spacing: 16, align: Fill, width: Fixed(340) },
 				[
 					Ui.vstack(
 						{ spacing: 6, align: Fill, width: Fill },

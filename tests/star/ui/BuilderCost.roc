@@ -35,6 +35,8 @@ BuilderCost := [].{
 		case("window frame", (35, 7524, 529), || Ui.window({ frame: Remember("a") }, Ui.empty())),
 		case("window commands", (29, 7600, 640), || Ui.window({ commands: [Shortcut([Ui.command_key("k")], { on_key: Signals.handle(|_| []) })] }, Ui.empty())),
 		case("windows", (2, 489, 33), || Ui.windows([])),
+		case("windows_with", (2, 489, 33), || Ui.windows_with({}, [])),
+		case("windows_with quit_on_last_close", (5, 933, 75), || Ui.windows_with({ quit_on_last_close: Bool.False }, [])),
 		case("vstack", (2, 489, 32), || Ui.vstack({}, [])),
 		case("vstack spacing", (5, 933, 60), || Ui.vstack({ spacing: 12 }, [])),
 		case("vstack_s", (2, 489, 32), || Ui.vstack_s(Signals.const({}), [])),

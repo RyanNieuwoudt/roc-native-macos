@@ -186,9 +186,9 @@ Files := [].{
 	## What a files panel lets the user choose, as for a `Ui.file_button`.
 	PickFilesProps : FileInternal.PickFilesProps
 
-	## The files the user chose. A folder, or a file that can't be read, is only
-	## counted in `refused`, so tell the user when that is not zero, also when
-	## there are no files. `Canceled`: the user pressed Cancel, or the window
+	## The files and, with `folders: Take`, folders the user chose. A file or
+	## folder that cannot be opened is counted in `refused`, so tell the user
+	## when that is not zero, also when there are no files. `Canceled`: the user pressed Cancel, or the window
 	## under the panel closed.
 	PickFilesResult : GivenInternal.PickFilesResult
 

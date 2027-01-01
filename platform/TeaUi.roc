@@ -5,6 +5,7 @@ import ListWords
 import Look
 import RowSet
 import TeaRuntime
+import UiAttrs
 import UiWords
 import time.ClockTime
 import time.GregorianDate
@@ -13,8 +14,10 @@ import time.GregorianDate
 ##
 ## Every builder returns a pure `View(msg)` value describing the native AppKit
 ## element tree. `TeaUi` shares every look type, default value and wire encoder
-## with `SignalsUi` through `Look`, `UiWords` and `ListWords`, so both frontends
-## emit the exact same Protocol 28 host protocol.
+## with `SignalsUi` through `Look`, `UiWords`, `ListWords` and `UiAttrs`, so
+## both frontends emit the exact same Protocol 28 host protocol.
+##
+## Use `Tea.keyed(key, view)` when dynamic siblings need stable diff identity.
 ##
 ## ```roc
 ## Ui.vstack({ spacing: 12, align: Fill }, [
@@ -26,9 +29,6 @@ TeaUi := [].{
 
 	## A pure view tree whose events produce messages of type `msg`.
 	View(msg) : TeaRuntime.VNode(msg)
-
-	## A stable identity for diffing dynamic siblings (rows, windows, tabs, sheets).
-	NodeKey : [NoKey, Key(Str)]
 
 	## A name for focus, blur and text selection commands.
 	## Nonempty names must be unique among mounted elements.
@@ -158,6 +158,7 @@ TeaUi := [].{
 	WindowProps(msg) := {
 		title : WindowTitle ?? AppTitle,
 		subtitle : Str ?? "",
+		represented_url : Str ?? "",
 		startup : WindowStartup ?? {},
 		frame : WindowFrame ?? Forget,
 		appearance : WindowAppearance ?? {},
@@ -173,7 +174,6 @@ TeaUi := [].{
 		status_bar : WindowStatusBar(msg) ?? NoStatusBar,
 		backdrop : WindowBackdrop(msg) ?? NoBackdrop,
 		commands : List(WindowCommand(msg)) ?? [],
-		key : NodeKey ?? NoKey,
 	}
 
 	## Encode the app name or a literal title for the native host.
@@ -238,14 +238,13 @@ TeaUi := [].{
 			attr("title-bar", UiWords.encode_window_title_bar(props.appearance.title_bar)),
 			attr("min-size", UiWords.encode_window_bounds(props.min_size)),
 			attr("max-size", UiWords.encode_window_bounds(props.max_size)),
-			attr("startup-position", UiWords.encode_window_startup_pos(props.startup.position)),
-			attr("startup-size", UiWords.encode_window_startup_size(props.startup.size)),
-			attr("startup-state", UiWords.encode_window_state(props.startup.state)),
-			attr("resizing", UiWords.encode_window_resizing(props.resizing)),
-			attr("visibility", UiWords.encode_window_visibility(props.visibility)),
-			attr("edited", Look.bool_word(props.edited)),
 		]
-			|> add_frame_name(props.frame)
+			|> UiAttrs.window_startup(attr, props.startup, props.resizing)
+			.append(attr("visibility", UiWords.encode_window_visibility(props.visibility)))
+			.append(attr("edited", Look.bool_word(props.edited)))
+			|> UiAttrs.add_set(attr, "represented-url", props.represented_url, Look.usual.represented_url)
+			|> UiAttrs.window_frame(attr, props.frame)
+			|> UiAttrs.require
 			|> add_focus_attr(props.focus_name)
 		match props.backdrop {
 			NoBackdrop => {}
@@ -257,13 +256,13 @@ TeaUi := [].{
 		match props.close {
 			UseDefaultClose => {}
 			Handle(on_close) => {
-				$listeners = $listeners.append(on_text("close-request", |word| on_close(UiWords.decode_close_reason(word) ?? crash "TeaUi.window: unknown reason to close ${Str.inspect(word)}")))
+				$listeners = $listeners.append(on_text("close-request", |word| on_close(UiAttrs.require(UiAttrs.decode_close_reason(word)))))
 			}
 		}
 		match props.on_state_change {
 			IgnoreState => {}
 			Handle(on_state) => {
-				$listeners = $listeners.append(on_text("window-state", |word| on_state(Look.decode_window_state(word) ?? crash "TeaUi.window: unknown window state ${Str.inspect(word)}")))
+				$listeners = $listeners.append(on_text("window-state", |word| on_state(UiAttrs.require(UiAttrs.decode_window_state(word)))))
 			}
 		}
 		match props.on_activate {
@@ -275,22 +274,33 @@ TeaUi := [].{
 		children = (
 			match props.status_bar {
 				NoStatusBar => [content]
-				StatusBar(bar) => [content, elem("ui-status-bar", NoKey, [], [], [], Unnamed, [bar])]
+				StatusBar(bar) => [content, elem("ui-status-bar", [], [], [], Unnamed, [bar])]
 			}
 		)
 			.concat(
 				match props.backdrop {
 					NoBackdrop => []
-					Backdrop(behind) => [elem("ui-backdrop", NoKey, [], [], [], Unnamed, [behind])]
+					Backdrop(behind) => [elem("ui-backdrop", [], [], [], Unnamed, [behind])]
 				},
 			)
 			.concat(props.commands.map(window_command))
-		elem("ui-window", props.key, $attrs, [], $listeners, props.focus_name, children)
+		elem("ui-window", $attrs, [], $listeners, props.focus_name, children)
 	}
 
 	## Mount independent native windows over one model.
 	windows : List(View(msg)) -> View(msg)
-	windows = |children| elem("ui-windows", NoKey, [], [], [], Unnamed, children)
+	windows = |children| elem("ui-windows", [], [], [], Unnamed, children)
+
+	## Configuration for `windows_with`.
+	WindowsProps := {
+		quit_on_last_close : Bool ?? Bool.True,
+	}
+
+	## Mount independent native windows over one model with group options such
+	## as `quit_on_last_close: Bool.False`.
+	windows_with : WindowsProps, List(View(msg)) -> View(msg)
+	windows_with = |props, children|
+		elem("ui-windows", UiAttrs.windows_with(attr, props.quit_on_last_close), [], [], Unnamed, children)
 
 	# --- Shared looks ---
 
@@ -330,121 +340,39 @@ TeaUi := [].{
 	# --- Containers ---
 
 	## A vertical stack leaves 8 points between children by default.
-	VStackProps := {
-		spacing : U32 ?? 8,
-		padding : Insets ?? Zero,
-		align : HorizontalAlign ?? Leading,
-		distribution : Distribution ?? Gravity,
-		width : Length ?? Auto,
-		height : Length ?? Auto,
-		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
-	}
+	VStackProps : Look.VStackProps
 
 	## Children laid out top to bottom.
 	vstack : VStackProps, List(View(msg)) -> View(msg)
 	vstack = |props, kids|
-		elem(
-			"ui-vstack",
-			props.key,
-			add_stack([], props.spacing, props.padding, props.distribution)
-				|> add_set("align", Look.horizontal_align_word(props.align), Look.usual.align_down)
-				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
-			[],
-			[],
-			Unnamed,
-			kids,
-		)
+		elem("ui-vstack", UiAttrs.vstack([], attr, props), [], [], Unnamed, kids)
 
 	## A horizontal stack leaves 8 points between children by default.
-	HStackProps := {
-		spacing : U32 ?? 8,
-		padding : Insets ?? Zero,
-		align : VerticalAlign ?? Center,
-		distribution : Distribution ?? Gravity,
-		width : Length ?? Auto,
-		height : Length ?? Auto,
-		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
-	}
+	HStackProps : Look.HStackProps
 
 	## Children laid out leading to trailing.
 	hstack : HStackProps, List(View(msg)) -> View(msg)
 	hstack = |props, kids|
-		elem(
-			"ui-hstack",
-			props.key,
-			horizontal_attrs(props, []),
-			[],
-			[],
-			Unnamed,
-			kids,
-		)
+		elem("ui-hstack", UiAttrs.horizontal_attrs([], attr, props), [], [], Unnamed, kids)
 
 	WrapAlign : Look.WrapAlign
 	LineAlign : Look.LineAlign
 
-	WrapProps := {
-		spacing_x : U32 ?? 8,
-		spacing_y : U32 ?? 8,
-		padding : Insets ?? Zero,
-		align : WrapAlign ?? Leading,
-		line_align : LineAlign ?? Top,
-		width : Length ?? Fill,
-		key : NodeKey ?? NoKey,
-	}
+	WrapProps : Look.WrapProps
 
 	## Place children leading to trailing, wrapping onto new lines.
 	wrap : WrapProps, List(View(msg)) -> View(msg)
 	wrap = |props, kids|
-		elem(
-			"ui-wrap",
-			props.key,
-			add_set([], "spacing-x", props.spacing_x.to_str(), Look.usual.spacing)
-				|> add_set("spacing-y", props.spacing_y.to_str(), Look.usual.spacing)
-				|> add_set("padding", Look.insets_word(props.padding), Look.usual.padding)
-				|> add_set("align", ListWords.wrap_align_word(props.align), Look.usual.align_down)
-				|> add_set("line-align", ListWords.line_align_word(props.line_align), Look.usual.line_align)
-				|> add_set("width", Look.length_word(props.width), Look.usual.length),
-			[],
-			[],
-			Unnamed,
-			kids,
-		)
+		elem("ui-wrap", UiAttrs.wrap([], attr, props), [], [], Unnamed, kids)
 
 	GridColumns : Look.GridColumns
 
-	GridProps := {
-		columns : GridColumns ?? AutoFill({ min_width: 220 }),
-		spacing_x : U32 ?? 8,
-		spacing_y : U32 ?? 8,
-		padding : Insets ?? Zero,
-		width : Length ?? Fill,
-		key : NodeKey ?? NoKey,
-	}
+	GridProps : Look.GridProps
 
 	## Place children in equal-width columns.
 	grid : GridProps, List(View(msg)) -> View(msg)
-	grid = |props, kids| {
-		columns = match ListWords.grid_columns_word(props.columns) {
-			Ok(word) => word
-			Err(ZeroColumnCount) => crash "TeaUi.grid: the column count must be positive."
-			Err(ZeroMinWidth) => crash "TeaUi.grid: the minimum column width must be positive."
-		}
-		elem(
-			"ui-grid",
-			props.key,
-			add_set([], "columns", columns, Look.usual.grid_columns)
-				|> add_set("spacing-x", props.spacing_x.to_str(), Look.usual.spacing)
-				|> add_set("spacing-y", props.spacing_y.to_str(), Look.usual.spacing)
-				|> add_set("padding", Look.insets_word(props.padding), Look.usual.padding)
-				|> add_set("width", Look.length_word(props.width), Look.usual.length),
-			[],
-			[],
-			Unnamed,
-			kids,
-		)
-	}
+	grid = |props, kids|
+		elem("ui-grid", UiAttrs.require(UiAttrs.grid([], attr, props)), [], [], Unnamed, kids)
 
 	## A form: a vertical stack whose `on_submit` runs on Return or `submit_button`.
 	FormProps(msg) := {
@@ -455,7 +383,6 @@ TeaUi := [].{
 		width : Length ?? Auto,
 		height : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Lays fields out top to bottom. Pressing Return in a text field or clicking
@@ -464,10 +391,7 @@ TeaUi := [].{
 	form = |props, kids|
 		elem(
 			"ui-form",
-			props.key,
-			add_stack([], props.spacing, props.padding, Gravity)
-				|> add_set("align", Look.horizontal_align_word(props.align), Look.usual.align_down)
-				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
+			UiAttrs.form_static([], attr, props),
 			[],
 			add_tap_listener([], "submit", props.on_submit),
 			Unnamed,
@@ -477,37 +401,16 @@ TeaUi := [].{
 	ColumnPlacement : Look.ColumnPlacement
 	GridBaseline : Look.GridBaseline
 
-	FormGridProps := {
-		columns : List(ColumnPlacement) ?? [Trailing, Leading],
-		row_spacing : U32 ?? 8,
-		column_spacing : U32 ?? 8,
-		baseline : GridBaseline ?? FirstBaseline,
-		width : Length ?? Auto,
-		key : NodeKey ?? NoKey,
-	}
+	FormGridProps : Look.FormGridProps
 
 	## Aligns form rows in columns.
 	form_grid : FormGridProps, List(View(msg)) -> View(msg)
-	form_grid = |props, rows| {
-		columns = ListWords.columns_placement_word(props.columns) ?? crash "TeaUi.form_grid: columns must not be empty"
-		elem(
-			"ui-form-grid",
-			props.key,
-			add_set([], "columns", columns, Look.usual.form_columns)
-				|> add_set("row-spacing", props.row_spacing.to_str(), Look.usual.spacing)
-				|> add_set("column-spacing", props.column_spacing.to_str(), Look.usual.spacing)
-				|> add_set("baseline", ListWords.baseline_word(props.baseline), Look.usual.baseline)
-				|> add_set("width", Look.length_word(props.width), Look.usual.length),
-			[],
-			[],
-			Unnamed,
-			rows,
-		)
-	}
+	form_grid = |props, rows|
+		elem("ui-form-grid", UiAttrs.require(UiAttrs.form_grid([], attr, props)), [], [], Unnamed, rows)
 
 	## One row of a `form_grid`.
 	form_row : List(View(msg)) -> View(msg)
-	form_row = |cells| elem("ui-form-row", NoKey, [], [], [], Unnamed, cells)
+	form_row = |cells| elem("ui-form-row", [], [], [], Unnamed, cells)
 
 	BoxFill : Look.BoxFill
 	GradientDirection : Look.GradientDirection
@@ -515,37 +418,12 @@ TeaUi := [].{
 	Shadow : Look.Shadow
 	ShadowProps : Look.ShadowProps
 
-	BoxProps := {
-		fill : BoxFill ?? ControlBackground,
-		border : Border ?? NoBorder,
-		shadow : Shadow ?? NoShadow,
-		opacity : F64 ?? 1,
-		radius : U32 ?? 8,
-		padding : Insets ?? All(12),
-		width : Length ?? Auto,
-		height : Length ?? Auto,
-		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
-	}
+	BoxProps : Look.BoxProps
 
 	## Frames one child with a fill, border, shadow and rounded corners.
 	box : BoxProps, View(msg) -> View(msg)
 	box = |props, content|
-		elem(
-			"ui-box",
-			props.key,
-			add_set([], "fill", Look.fill_word(props.fill), Look.usual.box_fill)
-				|> add_set("border", Look.border_word(props.border), Look.usual.border)
-				|> add_set("shadow", Look.shadow_word(props.shadow), Look.usual.shadow)
-				|> add_set("opacity", Look.num(props.opacity), Look.usual.opacity)
-				|> add_set("radius", props.radius.to_str(), Look.usual.box_radius)
-				|> add_set("padding", Look.insets_word(props.padding), Look.usual.box_padding)
-				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
-			[],
-			[],
-			Unnamed,
-			[content],
-		)
+		elem("ui-box", UiAttrs.box([], attr, props), [], [], Unnamed, [content])
 
 	GroupBoxProps := {
 		title : Str,
@@ -553,7 +431,6 @@ TeaUi := [].{
 		width : Length ?? Auto,
 		height : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Frames one child in a native group box.
@@ -561,10 +438,7 @@ TeaUi := [].{
 	group_box = |props, content|
 		elem(
 			"ui-group-box",
-			props.key,
-			[attr("title", props.title)]
-				|> add_set("padding", Look.insets_word(props.padding), Look.usual.box_padding)
-				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
+			UiAttrs.group_box_static([attr("title", props.title)], attr, props),
 			[],
 			[],
 			Unnamed,
@@ -591,21 +465,16 @@ TeaUi := [].{
 		sidebar : SidePane(msg) ?? NoPane,
 		inspector : SidePane(msg) ?? NoPane,
 		remember : [Forget, Remember(Str)] ?? Forget,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Put a sidebar before the window's content and an inspector after it.
 	panes : PanesProps(msg), View(msg) -> View(msg)
 	panes = |props, content| {
-		attrs = match props.remember {
-			Forget => []
-			Remember("") => crash "TeaUi.panes: remember name must not be empty"
-			Remember(name) => [attr("remember", name)]
-		}
+		attrs = UiAttrs.require(UiAttrs.panes_remember([], attr, props.remember))
 		children = side_pane("sidebar", props.sidebar)
-			.append(elem("ui-pane", NoKey, [], [], [], Unnamed, [content]))
+			.append(elem("ui-pane", [], [], [], Unnamed, [content]))
 			.concat(side_pane("inspector", props.inspector))
-		elem("ui-panes", props.key, attrs, [], [], Unnamed, children)
+		elem("ui-panes", attrs, [], [], Unnamed, children)
 	}
 
 	SplitProps(msg) := {
@@ -622,67 +491,33 @@ TeaUi := [].{
 		on_collapse : [Ignored, Handled(SplitCollapse -> msg)] ?? Ignored,
 		width : Length ?? Fill,
 		height : Length ?? Fill,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Put two panes on either side of a draggable divider.
 	split : SplitProps(msg), SplitPanes(msg) -> View(msg)
 	split = |props, sides| {
-		var $attrs = add_set([], "label", props.label, "")
-			|> add_set("axis", ListWords.split_axis_word(props.axis), Look.usual.split_axis)
-			|> add_set("divider", ListWords.split_divider_word(props.divider), Look.usual.divider)
-			|> add_set("divider-tint", Look.tint_word(props.divider_tint), Look.usual.tint)
-			|> add_set("opening-primary", props.opening_primary.to_str(), Look.usual.opening_primary)
-			|> add_set("min-primary", props.min_primary.to_str(), Look.usual.min_primary)
-			|> add_set("min-secondary", props.min_secondary.to_str(), Look.usual.min_secondary)
-			|> add_set("collapsed", ListWords.split_collapse_word(props.collapsed), Look.usual.collapse)
-			|> add_frame({ width: props.width, height: props.height, squeeze: Standard })
-		match props.remember {
-			Forget => {}
-			Remember("") => crash "TeaUi.split: remember name must not be empty"
-			Remember(name) => {
-				$attrs = $attrs.append(attr("remember", name))
-			}
-		}
-		attrs = add_focus_attr($attrs, props.focus_name)
+		attrs = UiAttrs.add_set([], attr, "label", props.label, "")
+			|> UiAttrs.split_static(attr, props)
+			|> UiAttrs.add_set(attr, "divider-tint", Look.tint_word(props.divider_tint), Look.usual.tint)
+			|> UiAttrs.add_set(attr, "collapsed", ListWords.split_collapse_word(props.collapsed), Look.usual.collapse)
+			|> UiAttrs.split_remember(attr, props.remember)
+			|> UiAttrs.require
+			|> add_focus_attr(props.focus_name)
 		listeners = match props.on_collapse {
 			Ignored => []
-			Handled(handler) => [on_text("collapse", |word| handler(ListWords.parse_split_collapse(word) ?? crash "TeaUi.split: unknown collapse state ${Str.inspect(word)}"))]
+			Handled(handler) => [on_text("collapse", |word| handler(UiAttrs.require(UiAttrs.decode_split_collapse(word))))]
 		}
-		elem("ui-split", props.key, attrs, [], listeners, props.focus_name, [sides.primary, sides.secondary])
+		elem("ui-split", attrs, [], listeners, props.focus_name, [sides.primary, sides.secondary])
 	}
 
 	ScrollAxis : Look.ScrollAxis
 
-	ScrollProps := {
-		label : Str ?? "",
-		axis : ScrollAxis ?? Vertical,
-		opening_width : U32 ?? 320,
-		opening_height : U32 ?? 240,
-		height : Length ?? AtLeast(80),
-		width : Length ?? Fill,
-		spacing : U32 ?? 8,
-		padding : Insets ?? Zero,
-		key : NodeKey ?? NoKey,
-	}
+	ScrollProps : Look.ScrollProps
 
 	## A scroll area holding `content`.
 	scroll : ScrollProps, View(msg) -> View(msg)
 	scroll = |props, content|
-		elem(
-			"ui-scroll",
-			props.key,
-			add_stack([], props.spacing, props.padding, Gravity)
-				|> add_set("label", props.label, "")
-				|> add_set("axis", ListWords.scroll_axis_word(props.axis), Look.usual.scroll_axis)
-				|> add_set("opening-width", props.opening_width.to_str(), Look.usual.scroll_width)
-				|> add_set("opening-height", props.opening_height.to_str(), Look.usual.scroll_height)
-				|> add_frame({ width: props.width, height: props.height, squeeze: Standard }),
-			[],
-			[],
-			Unnamed,
-			[content],
-		)
+		elem("ui-scroll", UiAttrs.scroll([], attr, props), [], [], Unnamed, [content])
 
 	# --- Lists, outlines & tiles ---
 
@@ -727,12 +562,12 @@ TeaUi := [].{
 		on_sort : [Ignored, Handled(ColumnSort -> msg)] ?? Ignored,
 		filter : Str ?? "",
 		on_deselect : [Ignored, Handled(msg)] ?? Ignored,
+		allows_empty_selection : Bool ?? Bool.True,
 		gestures : [StandardSelection, Gestures(ListGestures(msg))] ?? StandardSelection,
 		focus_name : FocusName ?? Unnamed,
 		opening_height : U32 ?? 320,
 		height : Length ?? AtLeast(120),
 		width : Length ?? FillAtLeast(240),
-		key : NodeKey ?? NoKey,
 	}
 
 	## A scrolling table whose rows are `row` elements.
@@ -742,7 +577,6 @@ TeaUi := [].{
 			StandardSelection =>
 				elem(
 					"ui-list",
-					props.key,
 					list_attrs(props, "one"),
 					[],
 					list_listeners(props),
@@ -771,10 +605,10 @@ TeaUi := [].{
 					if g.menu.is_empty() {
 						rows
 					} else {
-						menu_node = elem("ui-menu", NoKey, [attr("asked", g.asked.to_str())], [], [], Unnamed, if (g.asked > 0) g.menu else [])
+						menu_node = elem("ui-menu", [attr("asked", g.asked.to_str())], [], [], Unnamed, if (g.asked > 0) g.menu else [])
 						[menu_node].concat(rows)
 					}
-				elem("ui-list", props.key, all_attrs, [], all_listeners, props.focus_name, kids)
+				elem("ui-list", all_attrs, [], all_listeners, props.focus_name, kids)
 			}
 		}
 
@@ -819,7 +653,7 @@ TeaUi := [].{
 			SelectMany(selecting) => page_selection("many", selecting, page)
 		}
 		marker_key = Key("${page.version.to_str()}\n${ListWords.sort_word(props.sort)}\n${props.filter}")
-		marker = elem("ui-list-question", marker_key, [], [], [], Unnamed, [])
+		marker = TeaRuntime.elem({ tag: "ui-list-question", key: marker_key, attrs: [], props: [], listeners: [], focus_name: Unnamed, children: [] })
 		row_views = page.rows.map(
 			|item| {
 				item_key = Key(key(item))
@@ -858,9 +692,9 @@ TeaUi := [].{
 			.append(attr("view-rows", page.total.to_str()))
 			.concat(extra_attrs)
 		listeners = list_listeners(props)
-			.append(on_text("window", |asked| on_window(ListWords.window_of(asked) ?? crash "TeaUi.paged_list: invalid window \"${asked}\"")))
+			.append(on_text("window", |asked| on_window(UiAttrs.require(UiAttrs.decode_window_range(asked)))))
 			.concat(extra_listeners)
-		elem("ui-list", props.key, attrs, [], listeners, props.focus_name, menus.append(marker).concat(row_views))
+		elem("ui-list", attrs, [], listeners, props.focus_name, menus.append(marker).concat(row_views))
 	}
 
 	## One row of a `list`, with app-owned selection.
@@ -873,7 +707,6 @@ TeaUi := [].{
 		spacing : U32 ?? 8,
 		padding : Insets ?? Zero,
 		align : VerticalAlign ?? Center,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Lays out the children side by side in a headerless list or across named columns.
@@ -881,12 +714,12 @@ TeaUi := [].{
 	row = |props, kids|
 		elem(
 			"ui-row",
-			props.key,
-			horizontal_attrs(
-				{ spacing: props.spacing, padding: props.padding, align: props.align, distribution: Gravity, width: Fill, height: Auto, squeeze: Standard, key: NoKey },
+			UiAttrs.horizontal_attrs(
 				[attr("selected", ListWords.selected_word(props.selected))],
+				attr,
+				{ spacing: props.spacing, padding: props.padding, align: props.align, distribution: Gravity, width: Fill, height: Auto, squeeze: Standard },
 			)
-				|> add_set("kind", ListWords.row_kind_word(props.kind), Look.usual.row_kind),
+				|> UiAttrs.add_set(attr, "kind", ListWords.row_kind_word(props.kind), Look.usual.row_kind),
 			[],
 			[]
 				|> add_tap_listener("select", props.on_select)
@@ -905,7 +738,6 @@ TeaUi := [].{
 		selected : RowSelection ?? Unselected,
 		on_select : [Ignored, Handled(msg)] ?? Ignored,
 		on_activate : [Ignored, Handled(msg)] ?? Ignored,
-		key : NodeKey ?? NoKey,
 	}
 
 	## One visible row of an `outline`.
@@ -913,14 +745,14 @@ TeaUi := [].{
 	outline_row = |props, kids|
 		elem(
 			"ui-outline-row",
-			props.key,
-			horizontal_attrs(
-				{ spacing: 8, padding: Zero, align: Center, distribution: Gravity, width: Fill, height: Auto, squeeze: Standard, key: NoKey },
+			UiAttrs.horizontal_attrs(
 				[
 					attr("depth", props.depth.to_str()),
 					attr("disclosure", ListWords.disclosure_word(props.disclosure)),
 					attr("selected", ListWords.selected_word(props.selected)),
 				],
+				attr,
+				{ spacing: 8, padding: Zero, align: Center, distribution: Gravity, width: Fill, height: Auto, squeeze: Standard },
 			),
 			[],
 			[
@@ -928,7 +760,7 @@ TeaUi := [].{
 					"disclose",
 					|word| {
 						on_disclose = props.on_disclose
-						on_disclose(ListWords.parse_disclose(word) ?? crash "TeaUi.outline_row: unknown disclosure request ${Str.inspect(word)}")
+						on_disclose(UiAttrs.require(UiAttrs.decode_disclose_request(word)))
 					},
 				),
 			]
@@ -938,40 +770,50 @@ TeaUi := [].{
 			kids,
 		)
 
+	OutlineSelection : Look.OutlineSelection
+
 	OutlineProps(msg) := {
 		label : Str,
 		columns : Columns ?? OneColumn,
+		column_order : [Fixed, Reorderable] ?? Fixed,
 		style : ListStyle ?? Automatic,
 		stripes : [Plain, Striped] ?? Plain,
 		grid : GridLines ?? {},
 		min_row_height : U32 ?? 16,
 		tint : Tint ?? Standard,
+		selection : OutlineSelection ?? SelectOne,
+		allows_empty_selection : Bool ?? Bool.True,
 		selection_shape : SelectionShape ?? Automatic,
 		border : AreaBorder ?? Bezel,
 		background : Color ?? ControlBackground,
+		sort : ColumnSort ?? Unsorted,
+		on_sort : [Ignored, Handled(ColumnSort -> msg)] ?? Ignored,
 		on_deselect : [Ignored, Handled(msg)] ?? Ignored,
 		opening_height : U32 ?? 320,
 		height : Length ?? AtLeast(120),
 		width : Length ?? FillAtLeast(240),
-		key : NodeKey ?? NoKey,
 	}
 
 	## A tree or tree table holding visible `outline_row` elements in pre-order.
 	outline : OutlineProps(msg), List(View(msg)) -> View(msg)
-	outline = |props, rows|
+	outline = |props, rows| {
+		sort_listeners = match props.on_sort {
+			Ignored => []
+			Handled(handler) => [on_text("sort", |word| handler(UiAttrs.require(UiAttrs.decode_sort_request(word))))]
+		}
+		attrs = [attr("label", Look.label_attr_word(props.label))]
+			|> UiAttrs.add_set(attr, "sort", ListWords.sort_word(props.sort), Look.usual.sort)
+			|> UiAttrs.outline_static(attr, props)
+			|> UiAttrs.require
 		elem(
 			"ui-outline",
-			props.key,
-			[attr("label", Look.label_attr_word(props.label))]
-				|> add_opening(props.opening_height, props.width, props.height)
-				|> add_area(props.border, props.background, Look.usual.list_background)
-				|> add_list_appearance(props.columns, Fixed, Forget, props.style, props.stripes, Auto)
-				|> add_rows(props.grid, props.min_row_height, props.tint, props.selection_shape),
+			attrs,
 			[],
-			add_tap_listener([], "deselect", props.on_deselect),
+			add_tap_listener(sort_listeners, "deselect", props.on_deselect),
 			Unnamed,
 			rows,
 		)
+	}
 
 	TileSize : Look.TileSize
 
@@ -980,7 +822,6 @@ TeaUi := [].{
 		on_select : [Ignored, Handled(msg)] ?? Ignored,
 		on_activate : [Ignored, Handled(msg)] ?? Ignored,
 		focus_name : FocusName ?? Unnamed,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Stack children vertically in a fixed-size grid cell.
@@ -988,7 +829,6 @@ TeaUi := [].{
 	tile = |props, children|
 		elem(
 			"ui-tile",
-			props.key,
 			[attr("selected", ListWords.selected_word(props.selected))],
 			[],
 			[]
@@ -1012,7 +852,6 @@ TeaUi := [].{
 		opening_height : U32 ?? 320,
 		height : Length ?? AtLeast(120),
 		width : Length ?? FillAtLeast(240),
-		key : NodeKey ?? NoKey,
 	}
 
 	## A scrolling grid holding `tile` elements.
@@ -1020,12 +859,7 @@ TeaUi := [].{
 	tiles = |props, items|
 		elem(
 			"ui-tiles",
-			props.key,
-			[attr("label", Look.label_attr_word(props.label))]
-				|> add_tile_layout(props.tile_size, props.spacing, props.line_spacing, props.padding, props.opening_height, props.width, props.height)
-				|> add_area(props.border, props.background, Look.usual.list_background)
-				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-				|> add_set("selection-shape", ListWords.selection_shape_word(props.selection_shape), Look.usual.selection_shape),
+			UiAttrs.require(UiAttrs.tiles_static([attr("label", Look.label_attr_word(props.label))], attr, props)),
 			[],
 			add_tap_listener([], "deselect", props.on_deselect),
 			Unnamed,
@@ -1039,14 +873,14 @@ TeaUi := [].{
 	## Set the system font design for `content`.
 	font : FontProps, View(msg) -> View(msg)
 	font = |props, content|
-		elem("ui-font", NoKey, add_set([], "design", Look.design_word(props.design, Standard), Look.usual.design), [], [], Unnamed, [content])
+		elem("ui-font", UiAttrs.add_set([], attr, "design", Look.design_word(props.design, Standard), Look.usual.design), [], [], Unnamed, [content])
 
 	TextProps : Look.TextProps
 
 	## Native label text.
 	text : Str, TextProps -> View(msg)
 	text = |content, props|
-		elem("ui-text", NoKey, add_text_look([], props), [], [], Unnamed, [TeaRuntime.text(content)])
+		elem("ui-text", UiAttrs.add_text_look([], attr, props), [], [], Unnamed, [TeaRuntime.text(content)])
 
 	EditingMode : Look.EditingMode
 
@@ -1065,38 +899,23 @@ TeaUi := [].{
 		align : TextAlign ?? Natural,
 		width : Length ?? Fill,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Inline editable label.
 	editable_text : Str, EditableTextProps(msg) -> View(msg)
-	editable_text = |value, props| {
-		appearance = TextProps.{
-			label: props.label,
-			style: props.style,
-			design: props.design,
-			digits: props.digits,
-			overflow: props.overflow,
-			align: props.align,
-			width: props.width,
-			squeeze: props.squeeze,
-		}
+	editable_text = |value, props|
 		elem(
 			"ui-editable-text",
-			props.key,
 			[attr("value", value)]
-				|> add_set("editing", ListWords.editing_mode_word(props.editing), Look.usual.editing)
-				|> add_set("color", Look.color_word(props.color), Look.usual.color)
-				|> add_set("background", Look.color_word(props.background), Look.usual.text_background)
-				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-				|> add_set("substitutions", Look.substitutions_word(props.substitutions, props.design), Look.usual.substitutions)
-				|> add_text_look(appearance),
+				|> UiAttrs.add_set(attr, "label", props.label, "")
+				|> UiAttrs.add_set(attr, "editing", ListWords.editing_mode_word(props.editing), Look.usual.editing)
+				|> UiAttrs.add_set(attr, "color", Look.color_word(props.color), Look.usual.color)
+				|> UiAttrs.editable_text_static(attr, props),
 			[],
 			[on_text("commit", props.on_commit)],
 			Unnamed,
 			[],
 		)
-	}
 
 	Announcement : Look.Announcement
 	Politeness : Look.Politeness
@@ -1105,27 +924,21 @@ TeaUi := [].{
 
 	## A visible label that announces text changes without moving focus.
 	status_text : Str, StatusTextProps -> View(msg)
-	status_text = |content, props| {
-		label = if (props.label.is_empty()) props.text.label else props.label
+	status_text = |content, props|
 		elem(
 			"ui-status-text",
-			NoKey,
-			[attr("text", content)]
-				|> add_set("announcement", Look.announcement_word(props.announcement), Look.usual.announcement)
-				|> add_text_look({ ..props.text, label }),
+			UiAttrs.status_text_static([attr("text", content)], attr, props),
 			[],
 			[],
 			Unnamed,
 			[],
 		)
-	}
 
 	## Announces each new event with non-blank text.
 	announce : AnnouncementEvent -> View(msg)
 	announce = |event|
 		elem(
 			"ui-announce",
-			NoKey,
 			[
 				attr("seq", event.seq.to_str()),
 				attr("text", event.text),
@@ -1144,6 +957,7 @@ TeaUi := [].{
 
 	AlertStyle : Look.AlertStyle
 	AlertButtonRole : Look.AlertButtonRole
+	AlertSuppression : Look.AlertSuppression
 	AlertPresentation : Look.AlertPresentation
 
 	AlertButton(msg) := {
@@ -1157,11 +971,13 @@ TeaUi := [].{
 		buttons : List(AlertButton(msg)),
 		detail : Str ?? "",
 		style : AlertStyle ?? Informational,
-		key : NodeKey ?? NoKey,
+		suppression : AlertSuppression ?? NoSuppression,
+		suppressed : Bool ?? Bool.False,
+		on_suppress : [Ignored, Handled(Bool -> msg)] ?? Ignored,
 	}
 
 	## Check a list of alert buttons before passing it to `alert`.
-	validate_alert_buttons : List(AlertButton(msg)) -> Try(List(AlertButton(msg)), [EmptyButtons, TooManyButtons(U64), MultipleCancelButtons])
+	validate_alert_buttons : List(AlertButton(msg)) -> Try(List(AlertButton(msg)), [EmptyButtons, TooManyButtons(U64), MultipleCancelButtons, MultipleDefaultButtons])
 	validate_alert_buttons = |buttons| {
 		UiWords.validate_alert_roles(buttons.map(|answer| answer.role))?
 		Ok(buttons)
@@ -1170,27 +986,43 @@ TeaUi := [].{
 	## Ask a question in a native sheet while `presentation` is `Presented`.
 	alert : Str, AlertProps(msg) -> View(msg)
 	alert = |message, props| {
-		buttons = match validate_alert_buttons(props.buttons) {
-			Ok(checked) => checked
-			Err(EmptyButtons) => crash "TeaUi.alert: give the alert at least one button."
-			Err(TooManyButtons(count)) => crash "TeaUi.alert: give the alert at most three buttons (received ${count.to_str()})."
-			Err(MultipleCancelButtons) => crash "TeaUi.alert: choose at most one Cancel button."
+		count = props.buttons.len()
+		var $i = 0.U64
+		var $cancels = 0.U64
+		var $defaults = 0.U64
+		while $i < count {
+			match props.buttons.get($i) {
+				Ok(answer) => match answer.role {
+					Cancel => {
+						$cancels = $cancels + 1
+					}
+					Default => {
+						$defaults = $defaults + 1
+					}
+					Normal | Destructive => {}
+				}
+				Err(_) => {}
+			}
+			$i = $i + 1
 		}
+		UiAttrs.require(UiAttrs.check_alert_role_counts(count, $cancels, $defaults))
 		if props.presentation == Presented {
+			suppress_listeners = match props.on_suppress {
+				Ignored => []
+				Handled(handler) => [{ event: "suppress", kind: 5, policies: 0, handler: Bool(handler) }]
+			}
 			elem(
 				"ui-alert",
-				props.key,
-				add_set([], "style", UiWords.alert_style_word(props.style), Look.usual.alert_style)
-					|> add_set("detail", props.detail, Look.usual.detail),
+				UiAttrs.alert_static([], attr, props)
+					|> UiAttrs.add_set(attr, "detail", props.detail, Look.usual.detail),
 				[],
-				[],
+				suppress_listeners,
 				Unnamed,
 				[TeaRuntime.text(message)].concat(
-					buttons.map(
+					props.buttons.map(
 						|answer| elem(
 							"ui-alert-button",
-							NoKey,
-							add_set([], "role", UiWords.alert_role_word(answer.role), Look.usual.role),
+							UiAttrs.alert_button_role([], attr, answer.role),
 							[],
 							[on_tap("click", answer.on_press)],
 							Unnamed,
@@ -1210,7 +1042,7 @@ TeaUi := [].{
 		presentation : SheetPresentation,
 		on_cancel : [Ignored, Handled(msg)] ?? Ignored,
 		label : Str ?? "",
-		key : NodeKey ?? NoKey,
+		resizable : Bool ?? Bool.False,
 	}
 
 	## Present content as a window-attached sheet while `presentation` is `Presented`.
@@ -1219,8 +1051,8 @@ TeaUi := [].{
 		if props.presentation == Presented {
 			elem(
 				"ui-sheet",
-				props.key,
-				[attr("label", props.label)],
+				[attr("label", props.label)]
+					|> UiAttrs.add_set(attr, "resizable", Look.bool_word(props.resizable), Look.usual.sheet_resizable),
 				[],
 				add_tap_listener([], "cancel", props.on_cancel),
 				Unnamed,
@@ -1245,7 +1077,6 @@ TeaUi := [].{
 		width : Length ?? Auto,
 		height : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Runs `on_press` when the user activates the button.
@@ -1253,8 +1084,9 @@ TeaUi := [].{
 	button = |title, props|
 		elem(
 			"ui-button",
-			props.key,
-			button_attrs(Look.role_word(props.role), [], props),
+			UiAttrs.button_look([], attr, Look.role_word(props.role), props.height, props)
+				|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
+				|> add_focus_attr(props.focus_name),
 			[],
 			[on_click_tap(props.on_press)],
 			props.focus_name,
@@ -1269,7 +1101,6 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		width : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## A clickable link in the system link colour, or in its `tint`.
@@ -1277,10 +1108,8 @@ TeaUi := [].{
 	link = |title, props|
 		elem(
 			"ui-link",
-			props.key,
-			add_control([], props.enabled, props.size)
-				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-				|> add_frame({ width: props.width, height: Auto, squeeze: props.squeeze })
+			UiAttrs.link_look([], attr, props)
+				|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 				|> add_focus_attr(props.focus_name),
 			[],
 			[on_click_tap(props.on_press)],
@@ -1299,7 +1128,6 @@ TeaUi := [].{
 		width : Length ?? Auto,
 		height : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## The window's default button, which submits its enclosing `form`.
@@ -1307,8 +1135,9 @@ TeaUi := [].{
 	submit_button = |title, props|
 		elem(
 			"ui-button",
-			props.key,
-			button_attrs("default", [attr("submit", "")], props),
+			UiAttrs.button_look([attr("submit", "")], attr, "default", props.height, props)
+				|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
+				|> add_focus_attr(props.focus_name),
 			[],
 			[],
 			props.focus_name,
@@ -1337,21 +1166,18 @@ TeaUi := [].{
 		width : Length ?? AtLeast(220),
 		height : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Single-line text field. Sends the whole text to `on_input` on every edit.
 	text_field : Str, TextFieldProps(msg) -> View(msg)
 	text_field = |value, props| {
-		labeled = { tag: "ui-text-field", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: props.height, squeeze: props.squeeze }), focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: Framed({ width: props.width, height: props.height, squeeze: props.squeeze }) })
+		labeled = { tag: "ui-text-field", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("value", value))
-			|> add_set("placeholder", props.placeholder, Look.usual.placeholder)
-			|> add_set("bezel", field_bezel_word(props.bezel), Look.usual.field_bezel)
-			|> add_field_border(props.border)
-			|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-			|> add_set("substitutions", Look.substitutions_word(props.substitutions, Inherited), Look.usual.substitutions)
-			|> add_control(props.enabled, props.size)
+			|> UiAttrs.add_set(attr, "placeholder", props.placeholder, Look.usual.placeholder)
+			|> UiAttrs.text_field_look(attr, props)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		wrap_labeled(labeled, attrs, [on_text("input", props.on_input)])
 	}
 
@@ -1377,21 +1203,18 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		width : Length ?? FillAtLeast(220),
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Native token field.
 	token_field : List(Str), TokenFieldProps(msg) -> View(msg)
 	token_field = |tokens, props| {
-		labeled = { tag: "ui-token-field", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }), focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }) })
+		labeled = { tag: "ui-token-field", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		base_attrs = control_attrs(labeled, 1)
 			.append(attr("tokens", UiWords.token_lines(tokens)))
-			|> add_set("style", Look.token_style_word(props.style), Look.usual.token_style)
-			|> add_set("placeholder", props.placeholder, Look.usual.placeholder)
-			|> add_field_border(props.border)
-			|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-			|> add_set("substitutions", Look.substitutions_word(props.substitutions, Inherited), Look.usual.substitutions)
-			|> add_control(props.enabled, props.size)
+			|> UiAttrs.add_set(attr, "placeholder", props.placeholder, Look.usual.placeholder)
+			|> UiAttrs.token_field_look(attr, props)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		on_change = props.on_change
 		base_listeners = [on_text("change", |word| on_change(UiWords.parse_token_lines(word)))]
 		(attrs, listeners) = match props.completions {
@@ -1424,27 +1247,24 @@ TeaUi := [].{
 		width : Length ?? AtLeast(220),
 		height : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Single-line field with explicit text and selection state.
 	caret_field : TextState, CaretFieldProps(msg) -> View(msg)
 	caret_field = |state, props| {
-		labeled = { tag: "ui-text-field", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: props.height, squeeze: props.squeeze }), focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: Framed({ width: props.width, height: props.height, squeeze: props.squeeze }) })
+		labeled = { tag: "ui-text-field", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 2)
 			.append(attr("value", state.text))
 			.append(attr("selection", UiWords.text_range_word(state.selection)))
-			|> add_set("placeholder", props.placeholder, Look.usual.placeholder)
-			|> add_set("bezel", field_bezel_word(props.bezel), Look.usual.field_bezel)
-			|> add_field_border(props.border)
-			|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-			|> add_set("substitutions", Look.substitutions_word(props.substitutions, Inherited), Look.usual.substitutions)
-			|> add_control(props.enabled, props.size)
+			|> UiAttrs.add_set(attr, "placeholder", props.placeholder, Look.usual.placeholder)
+			|> UiAttrs.text_field_look(attr, props)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		on_edit = props.on_edit
 		on_select = props.on_select
 		listeners = [
-			on_text("edit", |payload| on_edit(UiWords.parse_text_state(payload) ?? crash "TeaUi.caret_field received a malformed edit from the host.")),
-			on_text("select", |word| on_select(UiWords.parse_text_range(word) ?? crash "TeaUi.caret_field received a malformed selection from the host.")),
+			on_text("edit", |payload| on_edit(UiAttrs.require(UiAttrs.decode_text_state(payload)))),
+			on_text("select", |word| on_select(UiAttrs.require(UiAttrs.decode_text_range(word)))),
 		]
 		wrap_labeled(labeled, attrs, listeners)
 	}
@@ -1461,7 +1281,6 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		width : Length ?? AtLeast(220),
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Password entry field showing bullets.
@@ -1470,7 +1289,7 @@ TeaUi := [].{
 		labelled_field(
 			"ui-secure-field",
 			value,
-			{ label: props.label, label_placement: props.label_placement, on_input: props.on_input, placeholder: props.placeholder, border: props.border, tint: props.tint, substitutions: Automatic, enabled: props.enabled, size: props.size, width: props.width, squeeze: props.squeeze, focus_name: props.focus_name, key: props.key },
+			{ label: props.label, label_placement: props.label_placement, on_input: props.on_input, placeholder: props.placeholder, border: props.border, tint: props.tint, substitutions: Automatic, enabled: props.enabled, size: props.size, width: props.width, squeeze: props.squeeze, focus_name: props.focus_name },
 			NoSuggestions,
 		)
 
@@ -1487,7 +1306,6 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		width : Length ?? AtLeast(220),
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Native search field. Its clear button sends `""`.
@@ -1496,7 +1314,7 @@ TeaUi := [].{
 		labelled_field(
 			"ui-search-field",
 			value,
-			{ label: props.label, label_placement: props.label_placement, on_input: props.on_input, placeholder: props.placeholder, border: props.border, tint: props.tint, substitutions: props.substitutions, enabled: props.enabled, size: props.size, width: props.width, squeeze: props.squeeze, focus_name: props.focus_name, key: props.key },
+			{ label: props.label, label_placement: props.label_placement, on_input: props.on_input, placeholder: props.placeholder, border: props.border, tint: props.tint, substitutions: props.substitutions, enabled: props.enabled, size: props.size, width: props.width, squeeze: props.squeeze, focus_name: props.focus_name },
 			NoSuggestions,
 		)
 
@@ -1514,7 +1332,6 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		width : Length ?? AtLeast(220),
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Offer suggestions and accept free text.
@@ -1523,7 +1340,7 @@ TeaUi := [].{
 		labelled_field(
 			"ui-combo-box",
 			value,
-			{ label: props.label, label_placement: props.label_placement, on_input: props.on_input, placeholder: props.placeholder, border: props.border, tint: props.tint, substitutions: props.substitutions, enabled: props.enabled, size: props.size, width: props.width, squeeze: props.squeeze, focus_name: props.focus_name, key: props.key },
+			{ label: props.label, label_placement: props.label_placement, on_input: props.on_input, placeholder: props.placeholder, border: props.border, tint: props.tint, substitutions: props.substitutions, enabled: props.enabled, size: props.size, width: props.width, squeeze: props.squeeze, focus_name: props.focus_name },
 			Suggesting(props.suggestions),
 		)
 
@@ -1543,22 +1360,17 @@ TeaUi := [].{
 		substitutions : Substitutions ?? Automatic,
 		width : Length ?? FillAtLeast(220),
 		height : Length ?? AtLeast(96),
-		key : NodeKey ?? NoKey,
 	}
 
 	## Editable multiline text area.
 	text_area : Str, TextAreaProps(msg) -> View(msg)
 	text_area = |value, props| {
-		labeled = { tag: "ui-text-area", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: props.height, squeeze: Standard }), focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.True, placement: props.label_placement, frame: Framed({ width: props.width, height: props.height, squeeze: Standard }) })
+		labeled = { tag: "ui-text-area", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("value", value))
-			|> add_set("design", Look.design_word(props.design, props.digits), Look.usual.design)
-			|> add_set("color", Look.color_word(props.color), Look.usual.color)
-			|> add_set("size", Look.control_size_word(props.size), Look.usual.size)
-			|> add_area(props.border, props.background, Look.usual.text_background)
-			|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-			|> add_set("substitutions", Look.substitutions_word(props.substitutions, props.design), Look.usual.substitutions)
-			|> add_set("enabled", Look.bool_word(props.enabled), Look.usual.enabled)
+			|> UiAttrs.text_area_look(attr, props)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		wrap_labeled(labeled, attrs, [on_text("input", props.on_input)])
 	}
 
@@ -1572,7 +1384,6 @@ TeaUi := [].{
 		tint : Tint ?? Standard,
 		width : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Native checkbox.
@@ -1580,12 +1391,9 @@ TeaUi := [].{
 	checkbox = |title, props|
 		elem(
 			"ui-checkbox",
-			props.key,
 			[attr("title", title), attr("checked", Look.bool_word(props.checked))]
-				|> add_control(props.enabled, props.size)
-				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-				|> add_set("title-display", Look.title_display_word(props.title_display), Look.usual.title_display)
-				|> add_frame({ width: props.width, height: Auto, squeeze: props.squeeze })
+				|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
+				|> UiAttrs.checkbox_look(attr, props)
 				|> add_focus_attr(props.focus_name),
 			[],
 			[on_checked(props.on_change)],
@@ -1600,13 +1408,13 @@ TeaUi := [].{
 		on_change : Bool -> msg,
 		enabled : Bool ?? Bool.True,
 		size : ControlSize ?? Regular,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Native toggle switch.
 	toggle_switch : Str, ToggleSwitchProps(msg) -> View(msg)
 	toggle_switch = |label, props| {
-		labeled = { tag: "ui-switch", label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: NaturalFrame })
+		labeled = { tag: "ui-switch", label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("checked", Look.bool_word(props.checked)))
 			|> add_control(props.enabled, props.size)
@@ -1623,7 +1431,6 @@ TeaUi := [].{
 		enabled : Bool ?? Bool.True,
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## A checkbox that can show an indeterminate dash.
@@ -1631,10 +1438,9 @@ TeaUi := [].{
 	aggregate_checkbox = |title, props|
 		elem(
 			"ui-checkbox",
-			props.key,
 			[attr("title", title), attr("checked", UiWords.check_state_word(props.state))]
-				|> add_control(props.enabled, props.size)
-				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+				|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
+				|> UiAttrs.aggregate_checkbox_look(attr, props)
 				|> add_focus_attr(props.focus_name),
 			[],
 			[on_checked(props.on_change)],
@@ -1652,7 +1458,6 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
 		width : Length ?? Auto,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Disclosure triangle beside its title. Builds `content()` only while expanded.
@@ -1660,10 +1465,9 @@ TeaUi := [].{
 	disclosure = |props, content| {
 		triangle = elem(
 			"ui-disclosure",
-			NoKey,
 			[attr("label", props.title), attr("checked", Look.bool_word(props.expanded))]
-				|> add_control(props.enabled, props.size)
-				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+				|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
+				|> UiAttrs.aggregate_checkbox_look(attr, props)
 				|> add_focus_attr(props.focus_name),
 			[],
 			[on_checked(props.on_toggle)],
@@ -1671,7 +1475,7 @@ TeaUi := [].{
 			[],
 		)
 		vstack(
-			{ width: props.width, spacing: props.spacing, key: props.key },
+			{ width: props.width, spacing: props.spacing },
 			[
 				hstack({ spacing: props.spacing }, [triangle, control_title(props.title, props.enabled, props.size)]),
 				if (props.expanded) content() else empty(),
@@ -1695,26 +1499,25 @@ TeaUi := [].{
 		tint : Tint ?? Standard,
 		width : Length ?? AtLeast(220),
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Native slider over a whole-number range.
 	slider : I64, SliderProps(msg) -> View(msg)
 	slider = |value, props| {
-		labeled = { tag: "ui-slider", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }), focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }) })
+		labeled = { tag: "ui-slider", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 2)
 			.append(attr("range", UiWords.range_word(props.range)))
 			.append(attr("value", value.to_str()))
-			|> add_set("value-of", props.value_of, Look.usual.value_of)
-			|> add_set("spoken", props.spoken, Look.usual.spoken)
-			|> add_set("ticks", UiWords.slider_ticks_word(props.ticks), Look.usual.ticks)
-			|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-			|> add_control(props.enabled, props.size)
+			|> UiAttrs.add_set(attr, "value-of", props.value_of, Look.usual.value_of)
+			|> UiAttrs.add_set(attr, "spoken", props.spoken, Look.usual.spoken)
+			|> UiAttrs.slider_look(attr, props)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		on_input = props.on_input
 		wrap_labeled(
 			labeled,
 			attrs,
-			[on_text("input", |word| on_input(UiWords.parse_whole_number(word) ?? crash "TeaUi.slider: host sent invalid whole number ${Str.inspect(word)}"))],
+			[on_text("input", |word| on_input(UiAttrs.require(UiAttrs.decode_whole_number(word))))],
 		)
 	}
 
@@ -1730,24 +1533,24 @@ TeaUi := [].{
 		ends : StepperEnds ?? Stops,
 		enabled : Bool ?? Bool.True,
 		size : ControlSize ?? Regular,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Two arrows that step a whole value.
 	stepper : I64, StepperProps(msg) -> View(msg)
 	stepper = |value, props| {
-		labeled = { tag: "ui-stepper", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: NaturalFrame })
+		labeled = { tag: "ui-stepper", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 2)
 			.append(attr("range", UiWords.range_word(props.range)))
 			.append(attr("value", value.to_str()))
-			|> add_set("step", UiWords.positive_step(props.step).to_str(), Look.usual.step)
-			|> add_set("ends", UiWords.stepper_ends_word(props.ends), Look.usual.stepper_ends)
-			|> add_control(props.enabled, props.size)
+			|> UiAttrs.add_set(attr, "step", UiWords.positive_step(props.step).to_str(), Look.usual.step)
+			|> UiAttrs.stepper_look(attr, props)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		on_change = props.on_change
 		wrap_labeled(
 			labeled,
 			attrs,
-			[on_text("change", |word| on_change(UiWords.parse_whole_number(word) ?? crash "TeaUi.stepper: host sent invalid whole number ${Str.inspect(word)}"))],
+			[on_text("change", |word| on_change(UiAttrs.require(UiAttrs.decode_whole_number(word))))],
 		)
 	}
 
@@ -1767,26 +1570,25 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
 		width : Length ?? Auto,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Show a whole value as a capacity, rating or relevancy level.
 	level_indicator : I64, LevelIndicatorProps(msg) -> View(msg)
 	level_indicator = |value, props| {
-		labeled = { tag: "ui-level", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: Standard }), focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: Framed({ width: props.width, height: Auto, squeeze: Standard }) })
+		labeled = { tag: "ui-level", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		base_attrs = control_attrs(labeled, 2)
 			.append(attr("range", UiWords.range_word(props.range)))
 			.append(attr("value", value.to_str()))
-			|> add_set("style", UiWords.level_style_word(props.style), Look.usual.level_style)
-			|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-			|> add_set("warning", UiWords.level_threshold_word(props.warning), Look.usual.limit)
-			|> add_set("critical", UiWords.level_threshold_word(props.critical), Look.usual.limit)
-			|> add_control(props.enabled, props.size)
+			|> UiAttrs.level_indicator_look(attr, props)
+			|> UiAttrs.add_set(attr, "warning", UiWords.level_threshold_word(props.warning), Look.usual.limit)
+			|> UiAttrs.add_set(attr, "critical", UiWords.level_threshold_word(props.critical), Look.usual.limit)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		(attrs, listeners) = match props.on_change {
 			Ignored => (base_attrs, [])
 			Handled(change) => (
 				base_attrs.append(attr("editable", "true")),
-				[on_text("change", |word| change(UiWords.parse_whole_number(word) ?? crash "TeaUi.level_indicator: host sent invalid whole number ${Str.inspect(word)}"))],
+				[on_text("change", |word| change(UiAttrs.require(UiAttrs.decode_whole_number(word))))],
 			)
 		}
 		wrap_labeled(labeled, attrs, listeners)
@@ -1802,27 +1604,22 @@ TeaUi := [].{
 		style : ColorWellStyle ?? Standard,
 		enabled : Bool ?? Bool.True,
 		size : ControlSize ?? Regular,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Show a colour as `0xRRGGBB`.
 	color_well : U32, ColorWellProps(msg) -> View(msg)
 	color_well = |value, props| {
-		style = match props.style {
-			Standard => "standard"
-			Minimal => "minimal"
-			Expanded => "expanded"
-		}
-		labeled = { tag: "ui-color-well", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: NaturalFrame })
+		labeled = { tag: "ui-color-well", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("value", UiWords.hex6(value)))
-			|> add_set("style", style, Look.usual.well_style)
-			|> add_control(props.enabled, props.size)
+			|> UiAttrs.color_well_look(attr, props)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		on_change = props.on_change
 		wrap_labeled(
 			labeled,
 			attrs,
-			[on_text("change", |word| on_change(UiWords.parse_hex6(word) ?? crash "TeaUi.color_well: host sent invalid sRGB colour ${Str.inspect(word)}"))],
+			[on_text("change", |word| on_change(UiAttrs.require(UiAttrs.decode_hex_color(word))))],
 		)
 	}
 
@@ -1840,30 +1637,24 @@ TeaUi := [].{
 		enabled : Bool ?? Bool.True,
 		border : FieldBorder ?? Bezel,
 		size : ControlSize ?? Regular,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Display a Gregorian civil date using the user's calendar and locale.
 	date_picker : GregorianDate, DatePickerProps(msg) -> View(msg)
 	date_picker = |value, props| {
-		style = match props.style {
-			FieldAndStepper => "field-and-stepper"
-			Field => "field"
-			Calendar => "calendar"
-		}
-		labeled = { tag: "ui-date-picker", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: NaturalFrame })
+		labeled = { tag: "ui-date-picker", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("value", GregorianDate.to_text(value)))
-			|> add_set("min", Look.date_limit_word(props.min), Look.usual.limit)
-			|> add_set("max", Look.date_limit_word(props.max), Look.usual.limit)
-			|> add_set("style", style, Look.usual.picker_style)
-			|> add_field_border(props.border)
-			|> add_control(props.enabled, props.size)
+			|> UiAttrs.add_set(attr, "min", Look.date_limit_word(props.min), Look.usual.limit)
+			|> UiAttrs.add_set(attr, "max", Look.date_limit_word(props.max), Look.usual.limit)
+			|> UiAttrs.date_picker_look(attr, props)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		on_change = props.on_change
 		wrap_labeled(
 			labeled,
 			attrs,
-			[on_text("change", |word| on_change(GregorianDate.parse(word) ?? crash "TeaUi.date_picker: host sent invalid date ${Str.inspect(word)}"))],
+			[on_text("change", |word| on_change(UiAttrs.require(UiAttrs.decode_date(word))))],
 		)
 	}
 
@@ -1877,33 +1668,22 @@ TeaUi := [].{
 		enabled : Bool ?? Bool.True,
 		border : FieldBorder ?? Bezel,
 		size : ControlSize ?? Regular,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Display a time of day using the user's 12- or 24-hour setting.
 	time_picker : ClockTime, TimePickerProps(msg) -> View(msg)
 	time_picker = |value, props| {
-		style = match props.style {
-			FieldAndStepper => "field-and-stepper"
-			Field => "field"
-			Clock => "clock"
-		}
-		precision = match props.precision {
-			Minutes => "minutes"
-			Seconds => "seconds"
-		}
-		labeled = { tag: "ui-time-picker", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: NaturalFrame, focus_name: props.focus_name, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: NaturalFrame })
+		labeled = { tag: "ui-time-picker", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("value", ClockTime.to_text(value)))
-			|> add_set("style", style, Look.usual.picker_style)
-			|> add_set("precision", precision, Look.usual.precision)
-			|> add_field_border(props.border)
-			|> add_control(props.enabled, props.size)
+			|> UiAttrs.time_picker_look(attr, props)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		on_change = props.on_change
 		wrap_labeled(
 			labeled,
 			attrs,
-			[on_text("change", |word| on_change(ClockTime.parse(word) ?? crash "TeaUi.time_picker: host sent invalid time ${Str.inspect(word)}"))],
+			[on_text("change", |word| on_change(UiAttrs.require(UiAttrs.decode_time(word))))],
 		)
 	}
 
@@ -1922,21 +1702,15 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		width : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Show the label for the selected key in a pop-up menu.
 	dropdown : Str, ChoiceProps(msg) -> View(msg)
 	dropdown = |selected, props| {
-		labeled = { tag: "ui-dropdown", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }), focus_name: props.focus_name, key: props.key }
-		(attrs, listeners) = choice_parts(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled, size: props.size })
-		wrap_labeled(
-			labeled,
-			attrs
-				|> add_set("bezel", Look.bezel_word(props.bezel), Look.usual.button_bezel)
-				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint),
-			listeners,
-		)
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }) })
+		labeled = { tag: "ui-dropdown", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
+		(attrs, listeners) = choice_parts(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled })
+		wrap_labeled(labeled, UiAttrs.dropdown_look(attrs, attr, props), listeners)
 	}
 
 	SegmentedProps(msg) := {
@@ -1950,15 +1724,15 @@ TeaUi := [].{
 		tint : Tint ?? Standard,
 		width : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Show one segment per choice and select the first matching key.
 	segmented : Str, SegmentedProps(msg) -> View(msg)
 	segmented = |selected, props| {
-		labeled = { tag: "ui-segmented", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }), focus_name: props.focus_name, key: props.key }
-		(attrs, listeners) = choice_parts(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled, size: props.size })
-		wrap_labeled(labeled, attrs |> add_set("tint", Look.tint_word(props.tint), Look.usual.tint), listeners)
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }) })
+		labeled = { tag: "ui-segmented", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
+		(attrs, listeners) = choice_parts(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled })
+		wrap_labeled(labeled, UiAttrs.segmented_look(attrs, attr, props), listeners)
 	}
 
 	RadioGroupProps(msg) := {
@@ -1971,25 +1745,15 @@ TeaUi := [].{
 		enabled : Bool ?? Bool.True,
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Native radio button group.
 	radio_group : Str, RadioGroupProps(msg) -> View(msg)
 	radio_group = |selected, props| {
-		direction = match props.direction {
-			Vertical => "vertical"
-			Horizontal => "horizontal"
-		}
-		labeled = { tag: "ui-radio-group", label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: Auto, height: Auto, squeeze: Standard }), focus_name: props.focus_name, key: props.key }
-		(attrs, listeners) = choice_parts(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled, size: props.size })
-		wrap_labeled(
-			labeled,
-			attrs
-				|> add_set("direction", direction, Look.usual.direction)
-				|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint),
-			listeners,
-		)
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: Framed({ width: Auto, height: Auto, squeeze: Standard }) })
+		labeled = { tag: "ui-radio-group", label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
+		(attrs, listeners) = choice_parts(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: props.enabled })
+		wrap_labeled(labeled, UiAttrs.radio_group_look(attrs, attr, props), listeners)
 	}
 
 	TabsProps(msg) := {
@@ -2001,18 +1765,18 @@ TeaUi := [].{
 		spacing : U32 ?? 16,
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Shows the page for `selected` under a centred tab bar.
 	tabs : Str, TabsProps(msg) -> View(msg)
 	tabs = |selected, props| {
-		labeled = { tag: "ui-segmented", label: props.label, size: props.size, placement: Hidden, enabled: Bool.True, frame: Framed({ width: Auto, height: Auto, squeeze: Standard }), focus_name: props.focus_name, key: NoKey }
-		(attrs, listeners) = choice_parts(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: Bool.True, size: props.size })
-		bar = wrap_labeled(labeled, attrs.append(attr("tabs", "true")) |> add_set("tint", Look.tint_word(props.tint), Look.usual.tint), listeners)
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: Hidden, frame: Framed({ width: Auto, height: Auto, squeeze: Standard }) })
+		labeled = { tag: "ui-segmented", label: props.label, size: props.size, plan, enabled: Bool.True, focus_name: props.focus_name }
+		(attrs, listeners) = choice_parts(labeled, selected, { choices: props.choices, on_change: props.on_change, enabled: Bool.True })
+		bar = wrap_labeled(labeled, UiAttrs.tabs_look(attrs, attr, props), listeners)
 		page_fn = props.page
 		vstack(
-			{ spacing: props.spacing, align: Fill, key: props.key },
+			{ spacing: props.spacing, align: Fill },
 			[
 				hstack({ width: Fill }, [spacer(), bar, spacer()]),
 				page_fn(selected),
@@ -2028,20 +1792,7 @@ TeaUi := [].{
 	## An SF Symbol by name.
 	image : Str, ImageProps -> View(msg)
 	image = |symbol, props|
-		elem(
-			"ui-image",
-			NoKey,
-			[attr("symbol", symbol)]
-				|> add_set("label", Look.image_description_word(props.description), Look.usual.description)
-				|> add_set("color", Look.symbol_color_word(props.color, props.rendering), Look.usual.color)
-				|> add_set("text-style", Look.text_style_word(props.style), Look.usual.text_style)
-				|> add_set("scale", Look.symbol_scale_word(props.scale, props.weight), Look.usual.symbol_scale)
-				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
-			[],
-			[],
-			Unnamed,
-			[],
-		)
+		elem("ui-image", UiAttrs.image_look([attr("symbol", symbol)], attr, props), [], [], Unnamed, [])
 
 	ImageScaling : Look.ImageScaling
 	AssetImageProps : Look.AssetImageProps
@@ -2049,18 +1800,7 @@ TeaUi := [].{
 	## An image from the app's `assets/` directory.
 	asset_image : Str, AssetImageProps -> View(msg)
 	asset_image = |name, props|
-		elem(
-			"ui-asset-image",
-			NoKey,
-			[attr("asset", name)]
-				|> add_set("label", Look.image_description_word(props.description), Look.usual.description)
-				|> add_set("scaling", Look.image_scaling_word(props.scaling), Look.usual.scaling)
-				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
-			[],
-			[],
-			Unnamed,
-			[],
-		)
+		elem("ui-asset-image", UiAttrs.asset_image_look([attr("asset", name)], attr, props), [], [], Unnamed, [])
 
 	PictureFailure : Look.PictureFailure
 
@@ -2071,21 +1811,19 @@ TeaUi := [].{
 		height : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
 		on_fail : [Ignored, Handled(PictureFailure -> msg)] ?? Ignored,
-		key : NodeKey ?? NoKey,
 	}
 
 	## The picture in a file handle. In TEA, the model already retains the `Files.File`.
 	file_image : [NoFile, Show(Files.File)], FileImageProps(msg) -> View(msg)
 	file_image = |file, props| {
-		attrs = [attr("file", picture_file_word(file))]
-			|> add_set("label", Look.image_description_word(props.description), Look.usual.description)
-			|> add_set("scaling", Look.image_scaling_word(props.scaling), Look.usual.scaling)
-			|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze })
+		attrs = [attr("file", UiAttrs.picture_file_word(file))]
+			|> UiAttrs.add_set(attr, "label", Look.image_description_word(props.description), Look.usual.description)
+			|> UiAttrs.file_image_static(attr, props)
 		listeners = match props.on_fail {
 			Ignored => []
 			Handled(handler) => [on_text("picture-failed", |word| handler(Look.picture_failure(word)))]
 		}
-		elem("ui-file-image", props.key, attrs, [], listeners, Unnamed, [])
+		elem("ui-file-image", attrs, [], listeners, Unnamed, [])
 	}
 
 	Progress : Look.Progress
@@ -2098,21 +1836,15 @@ TeaUi := [].{
 
 	## Show a badge and progress on the app's Dock icon.
 	dock_tile : DockTileProps -> View(msg)
-	dock_tile = |props| {
-		badge = match UiWords.dock_badge_word(props.badge) {
-			Absent => "none"
-			Word(word) => word
-		}
+	dock_tile = |props|
 		elem(
 			"ui-dock-tile",
-			NoKey,
-			[attr("badge", badge), attr("progress", UiWords.dock_progress_word(props.progress))],
+			[attr("badge", UiAttrs.dock_badge_word(props.badge)), attr("progress", UiWords.dock_progress_word(props.progress))],
 			[],
 			[],
 			Unnamed,
 			[],
 		)
-	}
 
 	ProgressBarProps := {
 		label : Str,
@@ -2120,17 +1852,16 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		tint : Tint ?? Standard,
 		width : Length ?? FillAtLeast(160),
-		key : NodeKey ?? NoKey,
 	}
 
 	## Horizontal native progress bar.
 	progress_bar : Progress, ProgressBarProps -> View(msg)
 	progress_bar = |progress, props| {
-		labeled = { tag: "ui-progress", label: props.label, size: props.size, placement: props.label_placement, enabled: Bool.True, frame: Framed({ width: props.width, height: Auto, squeeze: Standard }), focus_name: Unnamed, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: Framed({ width: props.width, height: Auto, squeeze: Standard }) })
+		labeled = { tag: "ui-progress", label: props.label, size: props.size, plan, enabled: Bool.True, focus_name: Unnamed }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("progress", UiWords.progress_word(progress)))
-			|> add_set("size", Look.control_size_word(props.size), Look.usual.size)
-			|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
+			|> UiAttrs.progress_bar_look(attr, props)
 		wrap_labeled(labeled, attrs, [])
 	}
 
@@ -2138,16 +1869,16 @@ TeaUi := [].{
 		label : Str,
 		label_placement : LabelPlacement ?? Hidden,
 		size : ControlSize ?? Regular,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Native spinning or determinate progress ring.
 	progress_spinner : Progress, ProgressSpinnerProps -> View(msg)
 	progress_spinner = |progress, props| {
-		labeled = { tag: "ui-spinner", label: props.label, size: props.size, placement: props.label_placement, enabled: Bool.True, frame: NaturalFrame, focus_name: Unnamed, key: props.key }
+		plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: NaturalFrame })
+		labeled = { tag: "ui-spinner", label: props.label, size: props.size, plan, enabled: Bool.True, focus_name: Unnamed }
 		attrs = control_attrs(labeled, 1)
 			.append(attr("progress", UiWords.progress_word(progress)))
-			|> add_set("size", Look.control_size_word(props.size), Look.usual.size)
+			|> UiAttrs.progress_spinner_look(attr, props)
 		wrap_labeled(labeled, attrs, [])
 	}
 
@@ -2199,7 +1930,7 @@ TeaUi := [].{
 		key : KeyEquivalent ?? NoKey,
 		icon : Icon ?? NoIcon,
 		enabled : Bool ?? Bool.True,
-		key_id : NodeKey ?? NoKey,
+		always_enabled : Bool ?? Bool.False,
 	}
 
 	## A menu item that runs `command.on_run` when selected.
@@ -2207,8 +1938,8 @@ TeaUi := [].{
 	menu_action = |command|
 		elem(
 			"ui-menu-item",
-			command.key_id,
-			command_attrs(command),
+			command_attrs(command)
+				|> UiAttrs.add_set(attr, "always-enabled", Look.bool_word(command.always_enabled), Look.usual.always_enabled),
 			add_menu_key([], command.key),
 			[on_tap("select", command.on_run)],
 			Unnamed,
@@ -2220,7 +1951,7 @@ TeaUi := [].{
 		on_toggle : Bool -> msg,
 		key : KeyEquivalent ?? NoKey,
 		enabled : Bool ?? Bool.True,
-		key_id : NodeKey ?? NoKey,
+		always_enabled : Bool ?? Bool.False,
 	}
 
 	## A checkable menu item.
@@ -2229,12 +1960,12 @@ TeaUi := [].{
 		on_toggle = props.on_toggle
 		elem(
 			"ui-menu-item",
-			props.key_id,
 			[attr("title", title), attr("checked", Look.bool_word(props.checked))]
-				|> add_set("enabled", Look.bool_word(props.enabled), Look.usual.enabled),
+				|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
+				|> UiAttrs.add_set(attr, "always-enabled", Look.bool_word(props.always_enabled), Look.usual.always_enabled),
 			add_menu_key([], props.key),
-			# Host.swift:149,819 sends UTF-8 "true"/"false" for checked menu items (empty payload).
-			[on_text("change", |word| on_toggle(word == "true"))],
+			# Host.swift sends UTF-8 "true"/"false" for checked menu items (empty payload).
+			[on_text("change", |word| on_toggle(UiAttrs.decode_checked_word(word)))],
 			Unnamed,
 			[],
 		)
@@ -2242,14 +1973,15 @@ TeaUi := [].{
 
 	## A custom menu in the menu bar, or a submenu within another menu.
 	menu : Str, List(View(msg)) -> View(msg)
-	menu = |title, items| elem("ui-menu", NoKey, [attr("title", title)], [], [], Unnamed, items)
+	menu = |title, items| elem("ui-menu", [attr("title", title)], [], [], Unnamed, items)
 
 	## A separator between groups of items.
 	menu_separator : () -> View(msg)
-	menu_separator = || elem("ui-menu-separator", NoKey, [], [], [], Unnamed, [])
+	menu_separator = || elem("ui-menu-separator", [], [], [], Unnamed, [])
 
 	MenuBarProps(msg) := {
 		application : List(View(msg)) ?? [],
+		settings : List(View(msg)) ?? [],
 		file : List(View(msg)) ?? [],
 		edit : List(View(msg)) ?? [],
 		view : List(View(msg)) ?? [],
@@ -2259,28 +1991,29 @@ TeaUi := [].{
 
 	## Declare the app's viewless menu bar.
 	menu_bar : MenuBarProps(msg), List(View(msg)) -> View(msg)
-	menu_bar = |props, menus|
+	menu_bar = |props, menus| {
+		settings_slot = if (props.settings.is_empty()) [] else [menu_slot("settings", props.settings)]
 		elem(
 			"ui-menu-bar",
-			NoKey,
 			[],
 			[],
 			[],
 			Unnamed,
-			[
+			settings_slot.concat([
 				menu_slot("app", props.application),
 				menu_slot("file", props.file),
 				menu_slot("edit", props.edit),
 				menu_slot("view", props.view),
 				menu_slot("window", props.window),
 				menu_slot("help", props.help),
-			].concat(menus),
+			]).concat(menus),
 		)
+	}
 
 	## Attach `items` as the context menu on `content`.
 	context_menu : List(View(msg)), View(msg) -> View(msg)
 	context_menu = |items, content|
-		elem("ui-context-menu", NoKey, [], [], [], Unnamed, [content, elem("ui-menu", NoKey, [], [], [], Unnamed, items)])
+		elem("ui-context-menu", [], [], [], Unnamed, [content, elem("ui-menu", [], [], [], Unnamed, items)])
 
 	MenuButtonProps(msg) := {
 		items : List(View(msg)),
@@ -2293,7 +2026,6 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		width : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Pull down a menu of actions, toggles, submenus and separators.
@@ -2301,12 +2033,13 @@ TeaUi := [].{
 	menu_button = |title, props|
 		elem(
 			"ui-menu-button",
-			props.key,
-			button_attrs("normal", [attr("title", title)], { enabled: props.enabled, bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: Auto, squeeze: props.squeeze, focus_name: props.focus_name }),
+			UiAttrs.button_look([attr("title", title)], attr, "normal", Auto, props)
+				|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
+				|> add_focus_attr(props.focus_name),
 			[],
 			[],
 			props.focus_name,
-			[elem("ui-menu", NoKey, [], [], [], Unnamed, props.items)],
+			[elem("ui-menu", [], [], [], Unnamed, props.items)],
 		)
 
 	StatusIcon : Look.StatusIcon
@@ -2315,6 +2048,7 @@ TeaUi := [].{
 		icon : StatusIcon,
 		title : Str ?? "",
 		key : Str ?? "main",
+		enabled : Bool ?? Bool.True,
 	}
 
 	StatusItemContent(msg) : [Menu(List(View(msg))), Press(msg)]
@@ -2322,20 +2056,17 @@ TeaUi := [].{
 	## An item on the right of the menu bar.
 	status_item : Str, StatusItemProps, StatusItemContent(msg) -> View(msg)
 	status_item = |name, props, content| {
-		icon = match props.icon {
-			Symbol(symbol) => "symbol:${symbol}"
-			Asset(path) => "asset:${path}"
-		}
 		attrs = |opens| [
 			attr("key", props.key),
 			attr("opens", opens),
 			attr("label", name),
-			attr("icon", icon),
+			attr("icon", UiAttrs.status_icon_word(props.icon)),
 			attr("title", props.title),
 		]
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		match content {
-			Menu(items) => elem("ui-status-item", Key(props.key), attrs("menu"), [], [], Unnamed, [elem("ui-menu", NoKey, [], [], [], Unnamed, items)])
-			Press(msg) => elem("ui-status-item", Key(props.key), attrs("press"), [], [on_click_tap(msg)], Unnamed, [])
+			Menu(items) => TeaRuntime.elem({ tag: "ui-status-item", key: Key(props.key), attrs: attrs("menu"), props: [], listeners: [], focus_name: Unnamed, children: [elem("ui-menu", [], [], [], Unnamed, items)] })
+			Press(msg) => TeaRuntime.elem({ tag: "ui-status-item", key: Key(props.key), attrs: attrs("press"), props: [], listeners: [on_click_tap(msg)], focus_name: Unnamed, children: [] })
 		}
 	}
 
@@ -2352,31 +2083,22 @@ TeaUi := [].{
 	## Declare one viewless toolbar in the window.
 	toolbar : ToolbarProps, List(View(msg)) -> View(msg)
 	toolbar = |props, items|
-		elem(
-			"ui-toolbar",
-			NoKey,
-			add_set([], "style", UiWords.encode_toolbar_style(props.style), Look.usual.toolbar_style)
-				|> add_set("display", UiWords.encode_toolbar_display(props.display), Look.usual.toolbar_display),
-			[],
-			[],
-			Unnamed,
-			items,
-		)
+		elem("ui-toolbar", UiAttrs.toolbar([], attr, props), [], [], Unnamed, items)
 
 	ToolbarButtonProps : Look.ToolbarButtonProps
 
 	## Run a command from the toolbar. Its shortcut belongs to the menu bar.
 	toolbar_button : Command(msg), ToolbarButtonProps -> View(msg)
 	toolbar_button = |command, props|
-		elem(
-			"ui-toolbar-item",
-			Key(props.key),
-			command_attrs(command).append(attr("key", props.key)),
-			[],
-			[on_tap("select", command.on_run)],
-			Unnamed,
-			[],
-		)
+		TeaRuntime.elem({
+			tag: "ui-toolbar-item",
+			key: Key(props.key),
+			attrs: command_attrs(command).append(attr("key", props.key)),
+			props: [],
+			listeners: [on_tap("select", command.on_run)],
+			focus_name: Unnamed,
+			children: [],
+		})
 
 	ToolbarMenuProps(msg) := {
 		key : Str,
@@ -2388,17 +2110,17 @@ TeaUi := [].{
 	## Pull down a menu from the toolbar.
 	toolbar_menu : Str, ToolbarMenuProps(msg) -> View(msg)
 	toolbar_menu = |title, props|
-		elem(
-			"ui-toolbar-menu",
-			Key(props.key),
-			[attr("key", props.key), attr("title", title)]
-				|> add_set("icon", Look.icon_word(props.icon), Look.usual.icon)
-				|> add_set("enabled", Look.bool_word(props.enabled), Look.usual.enabled),
-			[],
-			[],
-			Unnamed,
-			[menu(title, props.items)],
-		)
+		TeaRuntime.elem({
+			tag: "ui-toolbar-menu",
+			key: Key(props.key),
+			attrs: [attr("key", props.key), attr("title", title)]
+				|> UiAttrs.add_set(attr, "icon", Look.icon_word(props.icon), Look.usual.icon)
+				|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled),
+			props: [],
+			listeners: [],
+			focus_name: Unnamed,
+			children: [menu(title, props.items)],
+		})
 
 	ToolbarSearchProps(msg) := {
 		label : Str,
@@ -2412,9 +2134,8 @@ TeaUi := [].{
 	toolbar_search = |value, props|
 		elem(
 			"ui-toolbar-search",
-			NoKey,
 			[attr("label", props.label), attr("value", value)]
-				|> add_set("placeholder", props.placeholder, Look.usual.placeholder),
+				|> UiAttrs.add_set(attr, "placeholder", props.placeholder, Look.usual.placeholder),
 			[],
 			[on_text("input", props.on_input)]
 				|> add_tap_listener("submit", props.on_submit),
@@ -2423,22 +2144,22 @@ TeaUi := [].{
 		)
 
 	toolbar_space : () -> View(msg)
-	toolbar_space = || elem("ui-toolbar-space", NoKey, [], [], [], Unnamed, [])
+	toolbar_space = || elem("ui-toolbar-space", [], [], [], Unnamed, [])
 
 	toolbar_flexible_space : () -> View(msg)
-	toolbar_flexible_space = || elem("ui-toolbar-flexible-space", NoKey, [], [], [], Unnamed, [])
+	toolbar_flexible_space = || elem("ui-toolbar-flexible-space", [], [], [], Unnamed, [])
 
 	toolbar_toggle_sidebar : () -> View(msg)
-	toolbar_toggle_sidebar = || elem("ui-toolbar-toggle-sidebar", NoKey, [], [], [], Unnamed, [])
+	toolbar_toggle_sidebar = || elem("ui-toolbar-toggle-sidebar", [], [], [], Unnamed, [])
 
 	toolbar_sidebar_separator : () -> View(msg)
-	toolbar_sidebar_separator = || elem("ui-toolbar-sidebar-separator", NoKey, [], [], [], Unnamed, [])
+	toolbar_sidebar_separator = || elem("ui-toolbar-sidebar-separator", [], [], [], Unnamed, [])
 
 	toolbar_toggle_inspector : () -> View(msg)
-	toolbar_toggle_inspector = || elem("ui-toolbar-toggle-inspector", NoKey, [], [], [], Unnamed, [])
+	toolbar_toggle_inspector = || elem("ui-toolbar-toggle-inspector", [], [], [], Unnamed, [])
 
 	toolbar_inspector_separator : () -> View(msg)
-	toolbar_inspector_separator = || elem("ui-toolbar-inspector-separator", NoKey, [], [], [], Unnamed, [])
+	toolbar_inspector_separator = || elem("ui-toolbar-inspector-separator", [], [], [], Unnamed, [])
 
 	# --- Files, drag/drop, hover, tooltip & popover ---
 
@@ -2447,6 +2168,7 @@ TeaUi := [].{
 		on_files : Files.Received -> msg,
 		selection : [SingleFile, MultipleFiles] ?? SingleFile,
 		filters : List(Files.FileFilter) ?? [],
+		folders : [Refuse, Take] ?? Refuse,
 		bezel : Bezel ?? Push,
 		tint : Tint ?? Standard,
 		icon : Icon ?? NoIcon,
@@ -2454,18 +2176,17 @@ TeaUi := [].{
 		size : ControlSize ?? Regular,
 		width : Length ?? Auto,
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
-	## A button that opens an open panel. Requires `Grants.files`.
+	## A button that opens an open panel. With `folders: Take` it accepts folders
+	## as well as files; filters apply only to files. Requires `Grants.files`.
 	file_button : Str, FileButtonProps(msg) -> View(msg)
 	file_button = |title, props|
 		elem(
 			"ui-file-button",
-			props.key,
-			button_attrs("normal", [], { enabled: Bool.True, bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: Auto, squeeze: props.squeeze, focus_name: props.focus_name })
-				|> add_set("multiple", Look.bool_word(props.selection == MultipleFiles), "false")
-				|> add_set("filters", FileInternal.filter_words(props.filters), ""),
+			UiAttrs.button_look([], attr, "normal", Auto, props)
+				|> add_focus_attr(props.focus_name)
+				|> UiAttrs.file_button_options(attr, props),
 			[],
 			[on_files("change", props.on_files)],
 			props.focus_name,
@@ -2477,13 +2198,13 @@ TeaUi := [].{
 	DropZoneProps(msg) := {
 		label : Str ?? "",
 		on_drop : Files.Received -> msg,
+		filters : List(Files.FileFilter) ?? [],
 		folders : [Refuse, Take] ?? Refuse,
 		padding : Insets ?? All(16),
 		radius : U32 ?? 10,
 		outline : DropOutline ?? Always,
 		width : Length ?? Fill,
 		height : Length ?? Auto,
-		key : NodeKey ?? NoKey,
 	}
 
 	## A drop target around `content`. Requires `Grants.files`.
@@ -2491,14 +2212,8 @@ TeaUi := [].{
 	drop_zone = |props, content|
 		elem(
 			"ui-drop-zone",
-			props.key,
-			[]
-				|> add_set("label", props.label, "")
-				|> add_set("folders", Look.folders_word(props.folders), "refuse")
-				|> add_set("padding", Look.insets_word(props.padding), Look.usual.drop_padding)
-				|> add_set("radius", props.radius.to_str(), Look.usual.drop_radius)
-				|> add_set("outline", Look.drop_outline_word(props.outline), Look.usual.drop_outline)
-				|> add_frame({ width: props.width, height: props.height, squeeze: Standard }),
+			UiAttrs.add_set([], attr, "label", props.label, "")
+				|> UiAttrs.drop_zone_static(attr, props),
 			[],
 			[on_files("drop", props.on_drop)],
 			Unnamed,
@@ -2510,7 +2225,6 @@ TeaUi := [].{
 		on_drop : Files.DropPlace -> msg,
 		width : Length ?? Auto,
 		height : Length ?? Auto,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Lets the user drag `content` out of the app as a file. Requires `Grants.files`.
@@ -2519,9 +2233,7 @@ TeaUi := [].{
 		on_drop = props.on_drop
 		elem(
 			"ui-drag-source",
-			props.key,
-			[attr("drag-out", FileInternal.drag_name(props.name))]
-				|> add_frame({ width: props.width, height: props.height, squeeze: Standard }),
+			UiAttrs.drag_source_frame([attr("drag-out", FileInternal.drag_name(props.name))], attr, props),
 			[],
 			[on_drag_out(|{ place, .. }| on_drop(place))],
 			Unnamed,
@@ -2537,10 +2249,9 @@ TeaUi := [].{
 		on_hover = props.on_hover
 		elem(
 			"ui-hover",
-			NoKey,
 			[],
 			[],
-			[on_text("hover", |word| on_hover(word == "enter"))],
+			[on_text("hover", |word| on_hover(UiAttrs.decode_hover_word(word)))],
 			Unnamed,
 			[content],
 		)
@@ -2549,10 +2260,11 @@ TeaUi := [].{
 	## Add supplemental help text to `content`.
 	tooltip : Str, View(msg) -> View(msg)
 	tooltip = |help, content|
-		elem("ui-tooltip", NoKey, [attr("text", help)], [], [], Unnamed, [content])
+		elem("ui-tooltip", [attr("text", help)], [], [], Unnamed, [content])
 
 	PopoverEdge : Look.PopoverEdge
 	PopoverPresentation : Look.PopoverPresentation
+	PopoverBehavior : Look.PopoverBehavior
 
 	PopoverProps(msg) := {
 		presentation : PopoverPresentation,
@@ -2560,8 +2272,8 @@ TeaUi := [].{
 		label : Str,
 		content : () -> View(msg),
 		edge : PopoverEdge ?? Below,
+		behavior : PopoverBehavior ?? Transient,
 		background : PaneBackground ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## Wrap an anchor with a controlled popover.
@@ -2571,17 +2283,15 @@ TeaUi := [].{
 		body = if (props.presentation == Presented) content_fn() else empty()
 		elem(
 			"ui-popover",
-			props.key,
 			[
 				attr("presentation", Look.popover_presentation_word(props.presentation)),
 				attr("label", props.label),
 			]
-				|> add_set("edge", Look.popover_edge_word(props.edge), Look.usual.popover_edge)
-				|> add_set("background", Look.pane_background_word(props.background), Look.usual.pane_background),
+				|> UiAttrs.popover_static(attr, props),
 			[],
 			add_tap_listener([], "dismiss", props.on_dismiss),
 			Unnamed,
-			[elem("ui-popover-anchor", NoKey, [], [], [], Unnamed, [anchor]), body],
+			[elem("ui-popover-anchor", [], [], [], Unnamed, [anchor]), body],
 		)
 	}
 
@@ -2592,7 +2302,13 @@ TeaUi := [].{
 	Number : Look.Number
 	Segment : Look.Segment
 	Shape : Look.Shape
+	Join : Look.Join
+	Cap : Look.Cap
+	Scaling : Look.Scaling
+	Dash : Look.Dash
 	Pen : Look.Pen
+	SymbolKind : Look.SymbolKind
+	SymbolProps : Look.SymbolProps
 	TextAnchor : Look.TextAnchor
 	SceneDesign : Look.SceneDesign
 	SceneText : Look.SceneText
@@ -2638,7 +2354,6 @@ TeaUi := [].{
 		width : Length ?? Fill,
 		height : Length ?? Fixed(160),
 		squeeze : Squeeze ?? Standard,
-		key : NodeKey ?? NoKey,
 	}
 
 	## A drawing surface rendering `marks` with Metal or Core Graphics.
@@ -2656,17 +2371,17 @@ TeaUi := [].{
 	surface_scene : Scene, SurfaceProps(msg) -> View(msg)
 	surface_scene = |encoded, props| {
 		base_attrs = [attr("scene", Look.encoded_scene(encoded))]
-			|> add_set("regions", Look.regions_text(props.regions), Look.usual.regions)
-			|> add_set("space", Look.space_word(props.space), Look.usual.space)
-			|> add_set("background", Look.color_word(props.background), Look.usual.background)
-			|> add_set("pacing", Look.pacing_word(props.pacing), Look.usual.pacing)
-			|> add_set("trail", Look.trail_word(props.trail), Look.usual.trail)
-			|> add_set("reset", props.reset.to_str(), Look.usual.reset)
-			|> add_set("shader-params", Look.shader_params_text(props.shader), Look.usual.shader)
-			|> add_set("shader-colors", Look.shader_colors_text(props.shader), Look.usual.shader)
-			|> add_set("shader-warp", Look.shader_source(props.shader, Warp), Look.usual.shader)
-			|> add_set("shader-composite", Look.shader_source(props.shader, Composite), Look.usual.shader)
-			|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze })
+			|> UiAttrs.add_set(attr, "regions", Look.regions_text(props.regions), Look.usual.regions)
+			|> UiAttrs.add_set(attr, "space", Look.space_word(props.space), Look.usual.space)
+			|> UiAttrs.add_set(attr, "background", Look.color_word(props.background), Look.usual.background)
+			|> UiAttrs.add_set(attr, "pacing", Look.pacing_word(props.pacing), Look.usual.pacing)
+			|> UiAttrs.add_set(attr, "trail", Look.trail_word(props.trail), Look.usual.trail)
+			|> UiAttrs.add_set(attr, "reset", props.reset.to_str(), Look.usual.reset)
+			|> UiAttrs.add_set(attr, "shader-params", Look.shader_params_text(props.shader), Look.usual.shader)
+			|> UiAttrs.add_set(attr, "shader-colors", Look.shader_colors_text(props.shader), Look.usual.shader)
+			|> UiAttrs.add_set(attr, "shader-warp", Look.shader_source(props.shader, Warp), Look.usual.shader)
+			|> UiAttrs.add_set(attr, "shader-composite", Look.shader_source(props.shader, Composite), Look.usual.shader)
+			|> UiAttrs.add_frame(attr, { width: props.width, height: props.height, squeeze: props.squeeze })
 		attrs = match props.description {
 			Decorative => base_attrs.append(attr("label", ""))
 			Described(info) =>
@@ -2719,7 +2434,7 @@ TeaUi := [].{
 				$listeners = $listeners.append(on_size(handler))
 			}
 		}
-		elem("ui-surface", props.key, attrs, [], $listeners, Unnamed, [])
+		elem("ui-surface", attrs, [], $listeners, Unnamed, [])
 	}
 
 	OverlayProps : Look.OverlayProps
@@ -2727,43 +2442,22 @@ TeaUi := [].{
 	## Draw `foreground` over `background`.
 	overlay : OverlayProps, View(msg), View(msg) -> View(msg)
 	overlay = |props, background, foreground|
-		elem(
-			"ui-overlay",
-			NoKey,
-			add_set([], "horizontal", Look.horizontal_align_word(props.horizontal), Look.usual.overlay_across)
-				|> add_set("sized-by", if (props.sized_by == Foreground) "foreground" else "background", Look.usual.overlay_size)
-				|> add_set(
-					"vertical",
-					match props.vertical {
-						Top => "top"
-						Center => "center"
-						Bottom => "bottom"
-						Fill => "fill"
-					},
-					Look.usual.overlay_down,
-				)
-				|> add_set("padding", Look.insets_word(props.padding), Look.usual.overlay_padding)
-				|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze }),
-			[],
-			[],
-			Unnamed,
-			[background, foreground],
-		)
+		elem("ui-overlay", UiAttrs.overlay([], attr, props), [], [], Unnamed, [background, foreground])
 
 	## Draws a horizontal separator across the available width.
 	divider : () -> View(msg)
-	divider = || elem("ui-divider", NoKey, [], [], [], Unnamed, [])
+	divider = || elem("ui-divider", [], [], [], Unnamed, [])
 
 	## Takes up extra space along its stack's axis.
 	spacer : () -> View(msg)
-	spacer = || elem("ui-spacer", NoKey, [], [], [], Unnamed, [])
+	spacer = || elem("ui-spacer", [], [], [], Unnamed, [])
 }
 
 # --- Private VNode & listener helpers ---
 
-elem : Str, TeaUi.NodeKey, List(TeaRuntime.Attr), List(TeaRuntime.Prop), List(TeaRuntime.Listener(msg)), TeaRuntime.FocusName, List(TeaRuntime.VNode(msg)) -> TeaRuntime.VNode(msg)
-elem = |tag, key, attrs, props, listeners, focus_name, children|
-	TeaRuntime.elem({ tag, key, attrs, props, listeners, focus_name, children })
+elem : Str, List(TeaRuntime.Attr), List(TeaRuntime.Prop), List(TeaRuntime.Listener(msg)), TeaRuntime.FocusName, List(TeaRuntime.VNode(msg)) -> TeaRuntime.VNode(msg)
+elem = |tag, attrs, props, listeners, focus_name, children|
+	TeaRuntime.elem({ tag, key: NoKey, attrs, props, listeners, focus_name, children })
 
 attr : Str, Str -> TeaRuntime.Attr
 attr = |name, value| { name, value }
@@ -2774,9 +2468,6 @@ on_tap = |event, msg| { event, kind: 0, policies: 0, handler: Tap(msg) }
 on_click_tap : msg -> TeaRuntime.Listener(msg)
 on_click_tap = |msg| { event: "click", kind: 10, policies: 0, handler: Tap(msg) }
 
-on_click : (Look.Click -> msg) -> TeaRuntime.Listener(msg)
-on_click = |handler| { event: "click", kind: 10, policies: 0, handler: Click(handler) }
-
 on_text : Str, (Str -> msg) -> TeaRuntime.Listener(msg)
 on_text = |event, handler| { event, kind: 1, policies: 0, handler: Text(handler) }
 
@@ -2784,7 +2475,7 @@ on_checked : (Bool -> msg) -> TeaRuntime.Listener(msg)
 on_checked = |handler| { event: "change", kind: 5, policies: 0, handler: Bool(handler) }
 
 on_size : (Layout.Size -> msg) -> TeaRuntime.Listener(msg)
-on_size = |handler| { event: "size", kind: 7, policies: 0, handler: Size(handler) }
+on_size = |handler| { event: "size", kind: 7, policies: 8, handler: Size(handler) }
 
 on_files : Str, (Files.Received -> msg) -> TeaRuntime.Listener(msg)
 on_files = |event, handler| { event, kind: FileInternal.event_kind, policies: 0, handler: Files(handler) }
@@ -2803,26 +2494,11 @@ add_tap_listener = |listeners, event, handled| match handled {
 
 # --- Private attribute helpers ---
 
-add_set : List(TeaRuntime.Attr), Str, Str, Str -> List(TeaRuntime.Attr)
-add_set = |attrs, name, word, usual_word|
-	if (word == usual_word) attrs else attrs.append(attr(name, word))
-
-add_stack : List(TeaRuntime.Attr), U32, Look.Insets, Look.Distribution -> List(TeaRuntime.Attr)
-add_stack = |attrs, spacing, padding, distribution|
-	add_set(attrs, "spacing", spacing.to_str(), Look.usual.spacing)
-		|> add_set("padding", Look.insets_word(padding), Look.usual.padding)
-		|> add_set("distribution", Look.distribution_word(distribution), Look.usual.distribution)
-
 add_control : List(TeaRuntime.Attr), Bool, Look.ControlSize -> List(TeaRuntime.Attr)
 add_control = |attrs, enabled, size|
-	add_set(attrs, "enabled", Look.bool_word(enabled), Look.usual.enabled)
-		|> add_set("size", Look.control_size_word(size), Look.usual.size)
-
-add_frame : List(TeaRuntime.Attr), Look.Frame -> List(TeaRuntime.Attr)
-add_frame = |attrs, frame|
-	add_set(attrs, "width", Look.length_word(frame.width), Look.usual.length)
-		|> add_set("height", Look.length_word(frame.height), Look.usual.length)
-		|> add_set("squeeze", Look.squeeze_word(frame.squeeze), Look.usual.squeeze)
+	attrs
+		|> UiAttrs.add_set(attr, "enabled", Look.bool_word(enabled), Look.usual.enabled)
+		|> UiAttrs.add_set(attr, "size", Look.control_size_word(size), Look.usual.size)
 
 add_focus_attr : List(TeaRuntime.Attr), TeaRuntime.FocusName -> List(TeaRuntime.Attr)
 add_focus_attr = |attrs, focus_name| match focus_name {
@@ -2830,159 +2506,55 @@ add_focus_attr = |attrs, focus_name| match focus_name {
 	Named(name) => attrs.append(attr("focus-name", name))
 }
 
-add_frame_name : List(TeaRuntime.Attr), Look.WindowFrame -> List(TeaRuntime.Attr)
-add_frame_name = |attrs, frame| match Look.encode_frame_name(frame) {
-	Ok(Absent) => attrs
-	Ok(Name(name)) => attrs.append(attr("frame-name", name))
-	Err(EmptyFrameName) => crash "TeaUi.window: frame name must not be empty"
-	Err(InvalidFrameNameCharacter) => crash "TeaUi.window: frame name must not contain NUL"
-}
-
-add_opening : List(TeaRuntime.Attr), U32, Look.Length, Look.Length -> List(TeaRuntime.Attr)
-add_opening = |attrs, opening_height, width, height|
-	add_set(attrs, "opening-height", opening_height.to_str(), Look.usual.list_height)
-		|> add_frame({ width, height, squeeze: Standard })
-
-add_area : List(TeaRuntime.Attr), Look.AreaBorder, Look.Color, Str -> List(TeaRuntime.Attr)
-add_area = |attrs, border, background, usual_background|
-	add_set(attrs, "border", ListWords.area_border_word(border), Look.usual.area_border)
-		|> add_set("background", Look.color_word(background), usual_background)
-
-add_text_look : List(TeaRuntime.Attr), Look.TextProps -> List(TeaRuntime.Attr)
-add_text_look = |attrs, p|
-	(
-		match Look.font_presence(p.font) {
-			Absent => attrs
-			Present(word) => attrs.append(attr("font", word))
-		}
-	)
-		|> add_set("text-style", Look.text_style_word(p.style), Look.usual.text_style)
-		|> add_set("font-size", Look.font_size_word(p.size), Look.usual.font_size)
-		|> add_set("weight", Look.weight_word(p.weight), Look.usual.weight)
-		|> add_set("design", Look.design_word(p.design, p.digits), Look.usual.design)
-		|> add_set("color", Look.color_word(p.color), Look.usual.color)
-		|> add_set("overflow", Look.overflow_word(p.overflow), Look.usual.overflow)
-		|> add_set("text-align", Look.text_align_word(p.align), Look.usual.text_align)
-		|> add_frame({ width: p.width, height: p.height, squeeze: p.squeeze })
-		|> add_set("label", p.label, "")
-
-horizontal_attrs : { spacing : U32, padding : Look.Insets, align : Look.VerticalAlign, distribution : Look.Distribution, width : Look.Length, height : Look.Length, squeeze : Look.Squeeze, ..others }, List(TeaRuntime.Attr) -> List(TeaRuntime.Attr)
-horizontal_attrs = |props, attrs|
-	add_stack(attrs, props.spacing, props.padding, props.distribution)
-		|> add_set("align", Look.vertical_align_word(props.align), Look.usual.align_across)
-		|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze })
-
-button_attrs : Str, List(TeaRuntime.Attr), { enabled : Bool, bezel : Look.Bezel, tint : Look.Tint, icon : Look.Icon, title_display : Look.TitleDisplay, size : Look.ControlSize, width : Look.Length, height : Look.Length, squeeze : Look.Squeeze, focus_name : TeaRuntime.FocusName, ..others } -> List(TeaRuntime.Attr)
-button_attrs = |role, own, props|
-	own
-		|> add_set("role", role, Look.usual.role)
-		|> add_set("enabled", Look.bool_word(props.enabled), Look.usual.enabled)
-		|> add_set("bezel", Look.bezel_word(props.bezel), Look.usual.button_bezel)
-		|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-		|> add_set("icon", Look.icon_word(props.icon), Look.usual.icon)
-		|> add_set("title-display", Look.title_display_word(props.title_display), Look.usual.title_display)
-		|> add_set("size", Look.control_size_word(props.size), Look.usual.size)
-		|> add_frame({ width: props.width, height: props.height, squeeze: props.squeeze })
-		|> add_focus_attr(props.focus_name)
-
-add_field_border : List(TeaRuntime.Attr), Look.FieldBorder -> List(TeaRuntime.Attr)
-add_field_border = |attrs, border| match border {
-	Bezel => attrs
-	NoBorder({ color, background }) =>
-		attrs
-			|> add_set("border", "none", Look.usual.field_border)
-			|> add_set("color", Look.color_word(color), Look.usual.color)
-			|> add_set("background", Look.color_word(background), Look.usual.field_background)
-}
-
-field_bezel_word : [Square, Rounded] -> Str
-field_bezel_word = |bezel| match bezel {
-	Square => "square"
-	Rounded => "rounded"
-}
-
-LabelFrame : [NaturalFrame, Framed(Look.Frame)]
-
 Labeled : {
 	tag : Str,
 	label : Str,
 	size : Look.ControlSize,
-	placement : Look.LabelPlacement,
+	plan : UiAttrs.LabeledPlan,
 	enabled : Bool,
-	frame : LabelFrame,
 	focus_name : TeaRuntime.FocusName,
-	key : TeaUi.NodeKey,
 }
 
 control_attrs : Labeled, U64 -> List(TeaRuntime.Attr)
 control_attrs = |labeled, more| {
 	named = add_focus_attr(List.with_capacity(more + 3), labeled.focus_name)
-	match labeled.placement {
-		Hidden => {
-			with_label = named.append(attr("label", Look.label_attr_word(labeled.label)))
-			match labeled.frame {
-				NaturalFrame => with_label
-				Framed(frame) => add_frame(with_label, frame)
-			}
-		}
-		_ => {
-			height = match labeled.frame {
-				Framed(frame) if labeled.tag == "ui-text-area" and frame.height != Auto => Fill
-				_ => Auto
-			}
-			add_frame(named, { width: Fill, height, squeeze: Standard })
-		}
+	with_label = match labeled.plan {
+		Direct(_) => named.append(attr("label", Look.label_attr_word(labeled.label)))
+		Wrapped(_) => named
 	}
+	UiAttrs.add_labeled_inner_frame(with_label, attr, labeled.plan)
 }
 
 control_title : Str, Bool, Look.ControlSize -> TeaRuntime.VNode(msg)
 control_title = |title, enabled, size|
-	elem("ui-text", NoKey, add_control([], enabled, size), [], [], Unnamed, [TeaRuntime.text(title)])
+	elem("ui-text", add_control([], enabled, size), [], [], Unnamed, [TeaRuntime.text(title)])
 
 wrap_labeled : Labeled, List(TeaRuntime.Attr), List(TeaRuntime.Listener(msg)) -> TeaRuntime.VNode(msg)
 wrap_labeled = |labeled, attrs, listeners| {
-	drawn = elem(
-		labeled.tag,
-		match labeled.placement {
-			Hidden => labeled.key
-			_ => NoKey
-		},
-		attrs,
-		[],
-		listeners,
-		labeled.focus_name,
-		[],
-	)
-	match labeled.placement {
-		Hidden => drawn
-		placement => {
-			frame = match labeled.frame {
-				NaturalFrame => { width: Auto, height: Auto, squeeze: Standard }
-				Framed(given) => given
-			}
+	drawn = elem(labeled.tag, attrs, [], listeners, labeled.focus_name, [])
+	match labeled.plan {
+		Direct(_) => drawn
+		Wrapped({ placement_word, outer_frame, .. }) =>
 			elem(
 				"ui-labeled",
-				labeled.key,
-				add_set([], "placement", if (placement == Above) "above" else "leading", Look.usual.placement) |> add_frame(frame),
+				UiAttrs.labeled_wrapper_attrs(attr, placement_word, outer_frame),
 				[],
 				[],
 				Unnamed,
 				[control_title(Look.label_attr_word(labeled.label), labeled.enabled, labeled.size), drawn],
 			)
-		}
 	}
 }
 
-labelled_field : Str, Str, { focus_name : TeaRuntime.FocusName, label : Str, label_placement : Look.LabelPlacement, on_input : Str -> msg, placeholder : Str, border : Look.FieldBorder, tint : Look.Tint, substitutions : Look.Substitutions, enabled : Bool, size : Look.ControlSize, width : Look.Length, squeeze : Look.Squeeze, key : TeaUi.NodeKey }, [NoSuggestions, Suggesting(List(Str))] -> TeaRuntime.VNode(msg)
+labelled_field : Str, Str, { focus_name : TeaRuntime.FocusName, label : Str, label_placement : Look.LabelPlacement, on_input : Str -> msg, placeholder : Str, border : Look.FieldBorder, tint : Look.Tint, substitutions : Look.Substitutions, enabled : Bool, size : Look.ControlSize, width : Look.Length, squeeze : Look.Squeeze }, [NoSuggestions, Suggesting(List(Str))] -> TeaRuntime.VNode(msg)
 labelled_field = |name, value, props, suggestions| {
-	labeled = { tag: name, label: props.label, size: props.size, placement: props.label_placement, enabled: props.enabled, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }), focus_name: props.focus_name, key: props.key }
+	plan = UiAttrs.labeled_plan({ is_text_area: Bool.False, placement: props.label_placement, frame: Framed({ width: props.width, height: Auto, squeeze: props.squeeze }) })
+	labeled = { tag: name, label: props.label, size: props.size, plan, enabled: props.enabled, focus_name: props.focus_name }
 	base_attrs = control_attrs(labeled, 1)
 		.append(attr("value", value))
-		|> add_set("placeholder", props.placeholder, Look.usual.placeholder)
-		|> add_field_border(props.border)
-		|> add_set("tint", Look.tint_word(props.tint), Look.usual.tint)
-		|> add_set("substitutions", Look.substitutions_word(props.substitutions, Inherited), Look.usual.substitutions)
-		|> add_control(props.enabled, props.size)
+		|> UiAttrs.add_set(attr, "placeholder", props.placeholder, Look.usual.placeholder)
+		|> UiAttrs.labelled_field_look(attr, props)
+		|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 	attrs = match suggestions {
 		NoSuggestions => base_attrs
 		Suggesting(words) => base_attrs.append(attr("suggestions", UiWords.lines(words)))
@@ -2990,12 +2562,12 @@ labelled_field = |name, value, props, suggestions| {
 	wrap_labeled(labeled, attrs, [on_text("input", props.on_input)])
 }
 
-choice_parts : Labeled, Str, { choices : List(Look.Choice), on_change : Str -> msg, enabled : Bool, size : Look.ControlSize } -> (List(TeaRuntime.Attr), List(TeaRuntime.Listener(msg)))
+choice_parts : Labeled, Str, { choices : List(Look.Choice), on_change : Str -> msg, enabled : Bool } -> (List(TeaRuntime.Attr), List(TeaRuntime.Listener(msg)))
 choice_parts = |labeled, selected, props| (
 	control_attrs(labeled, 2)
 		.append(attr("choices", UiWords.choice_lines(props.choices)))
 		.append(attr("value", selected))
-		|> add_control(props.enabled, props.size),
+		|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled),
 	[on_text("change", props.on_change)],
 )
 
@@ -3003,90 +2575,26 @@ side_pane : Str, TeaUi.SidePane(msg) -> List(TeaRuntime.VNode(msg))
 side_pane = |role, pane| match pane {
 	NoPane => []
 	Pane({ opening, width, background }, content) => {
-		attrs = [attr("role", role)]
-			|> add_set("opening", ListWords.pane_state_word(opening), Look.usual.pane_opening)
-			|> add_set("background", Look.pane_background_word(background), Look.usual.pane_background)
-		limits = match ListWords.pane_widths(width) {
-			Ok(Unset) => []
-			Ok(Limits({ min, max })) => [attr("min-width", min), attr("max-width", max)]
-			Err(MinAboveMax) => crash "TeaUi.panes: the min width of the ${role} is above its max width"
-		}
-		[elem("ui-pane", NoKey, attrs.concat(limits), [], [], Unnamed, [content])]
+		attrs = UiAttrs.require(UiAttrs.side_pane_static([], attr, role, opening, width))
+			|> UiAttrs.add_set(attr, "background", Look.pane_background_word(background), Look.usual.pane_background)
+		[elem("ui-pane", attrs, [], [], Unnamed, [content])]
 	}
-}
-
-add_rows : List(TeaRuntime.Attr), Look.GridLines, U32, Look.Tint, Look.SelectionShape -> List(TeaRuntime.Attr)
-add_rows = |attrs, grid, min_row_height, tint, selection_shape|
-	add_set(attrs, "grid", ListWords.grid_word(grid.rows, grid.columns), Look.usual.grid)
-		|> add_set("grid-tint", Look.tint_word(grid.tint), Look.usual.tint)
-		|> add_set("min-row-height", min_row_height.to_str(), Look.usual.min_row_height)
-		|> add_set("tint", Look.tint_word(tint), Look.usual.tint)
-		|> add_set("selection-shape", ListWords.selection_shape_word(selection_shape), Look.usual.selection_shape)
-
-add_list_appearance : List(TeaRuntime.Attr), Look.Columns, [Fixed, Reorderable], [Forget, Remember(Str)], Look.ListStyle, [Plain, Striped], Look.SectionHeaders -> List(TeaRuntime.Attr)
-add_list_appearance = |attrs, columns, order, remember, style, stripes, section_headers| {
-	wire_columns = match columns {
-		OneColumn => OneColumn
-		Columns(items) => Columns(
-			items.map(
-				|item| {
-					key: item.key,
-					heading: item.heading,
-					width: item.width,
-					min_width: item.min_width,
-					max_width: item.max_width,
-					align: item.align,
-					resize: item.resize,
-					sort: item.sort,
-				},
-			),
-		)
-	}
-	word = match ListWords.columns_word(wire_columns) {
-		Ok(encoded) => encoded
-		Err(EmptyColumns) => crash "TeaUi.list: expected at least one named column"
-		Err(InvalidColumnKey(_)) => crash "TeaUi.list: column keys must be nonempty and contain no control characters"
-		Err(DuplicateColumnKey(key)) => crash "TeaUi.list: column key \"${key}\" appears more than once"
-	}
-	saved = ListWords.remember_word(remember) ?? crash "TeaUi.list: remember needs a nonempty name"
-	var $attrs = attrs
-	if word != "one" {
-		$attrs = $attrs.append(attr("columns", word))
-	}
-	if order != Fixed {
-		$attrs = $attrs.append(attr("column-order", ListWords.column_order_word(order)))
-	}
-	if saved != "forget" {
-		$attrs = $attrs.append(attr("remember", saved))
-	}
-	if style != Inset {
-		$attrs = $attrs.append(attr("style", ListWords.style_word(style)))
-	}
-	if stripes != Plain {
-		$attrs = $attrs.append(attr("stripes", ListWords.stripes_word(stripes)))
-	}
-	if section_headers != Auto {
-		$attrs = $attrs.append(attr("section-headers", ListWords.section_headers_word(section_headers)))
-	}
-	$attrs
 }
 
 list_attrs : TeaUi.ListProps(msg), Str -> List(TeaRuntime.Attr)
 list_attrs = |props, selection|
 	[attr("label", Look.label_attr_word(props.label)), attr("selection", selection)]
-		|> add_set("filter", props.filter, Look.usual.filter)
-		|> add_set("sort", ListWords.sort_word(props.sort), Look.usual.sort)
-		|> add_opening(props.opening_height, props.width, props.height)
-		|> add_area(props.border, props.background, Look.usual.list_background)
-		|> add_list_appearance(props.columns, props.column_order, props.remember, props.style, props.stripes, props.section_headers)
-		|> add_rows(props.grid, props.min_row_height, props.tint, props.selection_shape)
+		|> UiAttrs.add_set(attr, "filter", props.filter, Look.usual.filter)
+		|> UiAttrs.add_set(attr, "sort", ListWords.sort_word(props.sort), Look.usual.sort)
+		|> UiAttrs.list_static(attr, props)
+		|> UiAttrs.require
 		|> add_focus_attr(props.focus_name)
 
 list_listeners : TeaUi.ListProps(msg) -> List(TeaRuntime.Listener(msg))
 list_listeners = |props| {
 	base = match props.on_sort {
 		Ignored => []
-		Handled(handler) => [on_text("sort", |word| handler(ListWords.parse_sort_event(word) ?? crash "TeaUi.list: unknown sort request ${Str.inspect(word)}"))]
+		Handled(handler) => [on_text("sort", |word| handler(UiAttrs.require(UiAttrs.decode_sort_request(word))))]
 	}
 	add_tap_listener(base, "deselect", props.on_deselect)
 }
@@ -3118,10 +2626,9 @@ page_selection = |mode, selecting, { question, version, total, start, rows }| {
 		Handled(on_menu) => [
 			elem(
 				"ui-menu",
-				NoKey,
 				[attr("asked", selecting.asked.to_str())],
 				[],
-				[on_text("menu", |word| on_menu(U64.from_str(word) ?? crash "TeaUi.paged_list: a menu for the row ${Str.inspect(word)}"))],
+				[on_text("menu", |word| on_menu(UiAttrs.require(UiAttrs.decode_menu_row(word))))],
 				Unnamed,
 				if (selecting.asked > 0) selecting.menu else [],
 			),
@@ -3130,34 +2637,14 @@ page_selection = |mode, selecting, { question, version, total, start, rows }| {
 	(mode, attrs, listeners, menus)
 }
 
-add_tile_layout : List(TeaRuntime.Attr), Look.TileSize, U32, U32, Look.Insets, U32, Look.Length, Look.Length -> List(TeaRuntime.Attr)
-add_tile_layout = |attrs, size, spacing, line_spacing, padding, opening_height, width, height| {
-	word = ListWords.tile_size_word(size) ?? crash "TeaUi.tiles: tile_size width and height must be at least 1"
-	attrs
-		.append(attr("tile-size", word))
-		|> add_set("spacing", spacing.to_str(), Look.usual.spacing)
-		|> add_set("line-spacing", line_spacing.to_str(), Look.usual.spacing)
-		|> add_set("padding", Look.insets_word(padding), Look.usual.padding)
-		|> add_opening(opening_height, width, height)
-}
-
-picture_file_word : [NoFile, Show(Files.File)] -> Str
-picture_file_word = |file| match file {
-	NoFile => ""
-	Show(shown) => {
-		{ token, start, len } = FileInternal.file_ref(shown)
-		"${token.to_str()} ${start.to_str()} ${len.to_str()}"
-	}
-}
-
 menu_slot : Str, List(TeaRuntime.VNode(msg)) -> TeaRuntime.VNode(msg)
-menu_slot = |slot, items| elem("ui-menu", NoKey, [attr("slot", slot)], [], [], Unnamed, items)
+menu_slot = |slot, items| elem("ui-menu", [attr("slot", slot)], [], [], Unnamed, items)
 
 command_attrs : TeaUi.Command(msg) -> List(TeaRuntime.Attr)
 command_attrs = |command|
 	[attr("title", command.title)]
-		|> add_set("enabled", Look.bool_word(command.enabled), Look.usual.enabled)
-		|> add_set("icon", Look.icon_word(command.icon), Look.usual.icon)
+		|> UiAttrs.add_set(attr, "enabled", Look.bool_word(command.enabled), Look.usual.enabled)
+		|> UiAttrs.add_set(attr, "icon", Look.icon_word(command.icon), Look.usual.icon)
 
 add_menu_key : List(TeaRuntime.Prop), Look.KeyEquivalent -> List(TeaRuntime.Prop)
 add_menu_key = |props, key| match key {
@@ -3170,10 +2657,7 @@ window_command = |command| match command {
 	PasteFiles(props) =>
 		elem(
 			"ui-paste-files",
-			NoKey,
-			[]
-				|> add_set("folders", Look.folders_word(props.folders), "refuse")
-				|> add_set("pictures", Look.pictures_word(props.pictures), "skip"),
+			UiAttrs.paste_files_attrs([], attr, props),
 			[],
 			[on_files("paste", props.on_files)],
 			Unnamed,
@@ -3183,12 +2667,11 @@ window_command = |command| match command {
 		on_text_cb = props.on_text
 		elem(
 			"ui-paste-text",
-			NoKey,
 			[],
 			[],
 			[
 				on_text("paste", |words| on_text_cb(Ok(words))),
-				on_text("paste-failed", |why| on_text_cb(Err(if (why == "too-large") TooLarge else Unavailable))),
+				on_text("paste-failed", |why| on_text_cb(Err(UiAttrs.decode_paste_error(why)))),
 			],
 			Unnamed,
 			[],
@@ -3196,30 +2679,28 @@ window_command = |command| match command {
 	}
 	Edit(answered, props) => {
 		base_attrs = [attr("command", Look.edit_command_word(answered))]
-			|> add_set("enabled", Look.bool_word(props.enabled), Look.usual.enabled)
+			|> UiAttrs.add_set(attr, "enabled", Look.bool_word(props.enabled), Look.usual.enabled)
 		attrs = match props.title {
 			StandardTitle => base_attrs
 			Titled(title) => base_attrs.append(attr("title", title))
 		}
-		elem("ui-edit-command", NoKey, attrs, [], [on_tap("select", props.on_run)], Unnamed, [])
+		elem("ui-edit-command", attrs, [], [on_tap("select", props.on_run)], Unnamed, [])
 	}
 	Shortcut(chords, props) =>
 		elem(
 			"ui-shortcut",
-			NoKey,
 			[],
 			[{ id: 4, value: Look.Chord.keymap_word(chords) }],
-			[{ event: "keydown", kind: 4, policies: 16, handler: Tap(props.on_key) }],
+			[{ event: "keydown", kind: 4, policies: 0, handler: Tap(props.on_key) }],
 			Unnamed,
 			[],
 		)
 	ShortcutKey(chords, props) =>
 		elem(
 			"ui-shortcut",
-			NoKey,
 			[],
 			[{ id: 4, value: Look.Chord.keymap_word(chords) }],
-			[{ event: "keydown", kind: 4, policies: 16, handler: Key(props.on_key) }],
+			[{ event: "keydown", kind: 4, policies: 0, handler: Key(props.on_key) }],
 			Unnamed,
 			[],
 		)

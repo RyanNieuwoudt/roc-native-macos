@@ -70,10 +70,11 @@ class Surface: NSView {
     }
 
     override func setFrameSize(_ size: NSSize) {
+        let previousSize = bounds.size
         let shown = Self.fitting(radius, in: bounds)
         super.setFrameSize(size)
         // The layer has a fitting radius, and isn't asked again for a new size alone.
-        if Self.fitting(radius, in: bounds) != shown { needsDisplay = true }
+        if Self.fitting(radius, in: bounds) != shown || (bounds.size != previousSize && !wantsUpdateLayer) { needsDisplay = true }
         backdrop?.frame = bounds
         inside?.frame = bounds
     }

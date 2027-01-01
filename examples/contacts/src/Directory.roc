@@ -201,10 +201,10 @@ people_list = |page| Ui.paged_list(
 		height: Fill,
 		# tag::contact-columns[]
 		columns: Columns([
-			{ key: "name", heading: "Name", width: Points(155), sort: Sortable },
-			{ key: "company", heading: "Company", width: Points(125), sort: Sortable },
-			{ key: "city", heading: "City", width: Points(95), sort: Sortable },
-			{ key: "email", heading: "Email", width: Fill, min_width: 175 },
+			{ key: "name", heading: "Name", width: Points(140), sort: Sortable },
+			{ key: "company", heading: "Company", width: Points(115), sort: Sortable },
+			{ key: "city", heading: "City", width: Points(75), sort: Sortable },
+			{ key: "email", heading: "Email", width: Fill, min_width: 145 },
 		]),
 		column_order: Reorderable,
 		# Save the user's column widths and order across launches.
@@ -316,12 +316,12 @@ row = |line| {
 		},
 	)
 	is_person = person.map(|{ is_person: is, .. }| is)
-	cell = |read| Signals.when(is_person, || Ui.text(person.map(read), { style: Caption1, color: SecondaryLabel, squeeze: Yield }), Ui.empty)
+	cell = |read| Signals.when(is_person, || Ui.text(person.map(read), { style: Caption1, color: SecondaryLabel, overflow: TruncateTail, squeeze: Yield }), Ui.empty)
 	Ui.table_row(
 		{ kind: is_person.map(|is| if (is) Item else SectionHeader) },
 		[
 			# Somebody who waits to be deleted keeps the row until the book has it.
-			Ui.text(person.map(|{ name, going, .. }| if (going) "${name} (deleting)" else name), { style: Headline }),
+			Ui.text(person.map(|{ name, going, .. }| if (going) "${name} (deleting)" else name), { style: Headline, overflow: TruncateTail }),
 			cell(|{ company, .. }| company),
 			cell(|{ city, .. }| city),
 			cell(|{ email, .. }| email),
@@ -452,7 +452,7 @@ tag_chips = |chosen| {
 					tags.map(Signals.Rows.by_position),
 					|tag|
 						Ui.box(
-							{ fill: ControlBackground, radius: 10, padding: Axes({ horizontal: 10, vertical: 4 }) },
+							{ fill: WindowBackground, border: Line({ color: Separator, width: 1 }), radius: 10, padding: Axes({ horizontal: 10, vertical: 4 }) },
 							Ui.text(tag.item(), { style: Caption1, weight: Medium }),
 						),
 				),

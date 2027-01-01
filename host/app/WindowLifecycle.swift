@@ -20,6 +20,7 @@ struct WindowLifecycle {
     private enum Hold { case waiting(UInt64), asking, writing }
 
     var guardOn = false
+    var quitOnLastClose = true
     private var hold: Hold?
     /// The window that this quit asked last.
     private(set) var asked: UInt64?
@@ -597,7 +598,7 @@ extension Host {
         guard !turnQueue.retired, !lifecycle.exiting, lifecycleCanSettle, !turnQueue.performing, !turnQueue.hasReady else { return }
         // The next layout opens a window for a text that has lost its own.
         if hasNoWindow, launched, !lostEdits.isEmpty, !lifecycle.windowClosed { return }
-        if isMultiWindow, launched, documentWindows.isEmpty {
+        if isMultiWindow, launched, documentWindows.isEmpty, lifecycle.quitOnLastClose {
             finishTermination(allow: true, canStay: false)
             return
         }

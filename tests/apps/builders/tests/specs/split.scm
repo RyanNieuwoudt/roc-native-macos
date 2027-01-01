@@ -4,7 +4,7 @@
     (expect-split (split 1) :primary 220)
     (expect-split (split 1) :collapsed expanded)
     (expect-visible (within (split 1) (text "Library")))
-    (expect-accessible (split 1) :role split-group :label "Split view")
+    (expect-accessible (split 1) :role split-group :label "")
     (expect-accessibility (window "builders" :focused #t
                             (scroll-area
                               (static-text :value "Gallery")
@@ -20,21 +20,21 @@
                                 (radio-button "Media" :value 0)
                                 (radio-button "Forms" :value 0)
                                 (radio-button "Scroll" :value 0))
-                              (split-group "Split view"
+                              (split-group
                                 (static-text :value "Library")
                                 (check-box "Details" :value 1)
-                                (splitter "Divider" :value 220)
+                                (splitter :value 220)
                                 (static-text :value "Details"))
-                              (split-group "Split view"
+                              (split-group
                                 (button "Preview")
-                                (splitter "Divider" :value 90)
+                                (splitter :value 90)
                                 (text-field "Notes" :value ""))
                               (button "Hide preview")
                               (button "Hide notes")
                               (button "Show both")
-                              (split-group "Split view"
+                              (split-group
                                 (static-text :value "A")
-                                (splitter "Divider" :value 140)
+                                (splitter :value 140)
                                 (static-text :value "B")))))
     (drag-divider (split 1) 180)
     (expect-split (split 1) :primary 180)
@@ -56,20 +56,20 @@
                                 (radio-button "Media" :value 0)
                                 (radio-button "Forms" :value 0)
                                 (radio-button "Scroll" :value 0))
-                              (split-group "Split view"
+                              (split-group
                                 (static-text :value "Library")
                                 (check-box "Details" :value 0)
-                                (splitter "Divider" :value 180))
-                              (split-group "Split view"
+                                (splitter :value 180))
+                              (split-group
                                 (button "Preview")
-                                (splitter "Divider" :value 90)
+                                (splitter :value 90)
                                 (text-field "Notes" :value ""))
                               (button "Hide preview")
                               (button "Hide notes")
                               (button "Show both")
-                              (split-group "Split view"
+                              (split-group
                                 (static-text :value "A")
-                                (splitter "Divider" :value 140)
+                                (splitter :value 140)
                                 (static-text :value "B")))))
     (toggle (checkbox "Details"))
     (expect-visible (within (split 1) (text "Details")))
@@ -96,20 +96,20 @@
                                 (radio-button "Media" :value 0)
                                 (radio-button "Forms" :value 0)
                                 (radio-button "Scroll" :value 0))
-                              (split-group "Split view"
+                              (split-group
                                 (static-text :value "Library")
                                 (check-box "Details" :value 1)
-                                (splitter "Divider" :value 100)
+                                (splitter :value 100)
                                 (static-text :value "Details"))
-                              (split-group "Split view"
-                                (splitter "Divider" :value 0)
+                              (split-group
+                                (splitter :value 0)
                                 (text-field "Notes" :value ""))
                               (button "Hide preview")
                               (button "Hide notes")
                               (button "Show both")
-                              (split-group "Split view"
+                              (split-group
                                 (static-text :value "A")
-                                (splitter "Divider" :value 140)
+                                (splitter :value 140)
                                 (static-text :value "B")))))
     (click (button "Show both"))
     (expect-split (split 2) :collapsed expanded)

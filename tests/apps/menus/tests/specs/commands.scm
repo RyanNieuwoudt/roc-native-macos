@@ -5,7 +5,8 @@
       (menu-bar
         (menu "menus"
           (item "About menus")
-          (item "Preferences")
+          (separator)
+          (item "Settings…" :key "cmd+,")
           (separator)
           (menu "Services")
           (separator)
@@ -16,6 +17,7 @@
           (item "Quit menus" :key "cmd+q"))
         (menu "File"
           (menu "Open Recent" (item "First" :key "cmd+1") (item "Second" :key "cmd+1"))
+          (separator)
           (item "Close Window" :key "cmd+w"))
         (menu "Edit"
           (item "Undo" :key "cmd+z")
@@ -26,17 +28,21 @@
           (item "Paste" :key "cmd+v")
           (item "Delete")
           (item "Select All" :key "cmd+a")
+          (separator)
           (item "Backward" :key "cmd+Backspace")
           (item "Forward" :key "cmd+Delete"))
         (menu "View"
           (item "Show Toolbar" :key "opt+cmd+t")
+          (separator)
           (item "Pinned" :checked #f)
+          (separator)
           (item "Enter Full Screen" :key "cmd+ctrl+f"))
         (menu "Tools" (item "Unavailable" :enabled #f) (separator)
           (menu "More" (menu "Deep" (item "Apply"))))
         (menu "Window"
           (item "Minimize" :key "cmd+m")
           (item "Zoom")
+          (separator)
           (item "Other Window")
           (separator)
           (item "Bring All to Front"))
@@ -49,7 +55,8 @@
       (menu-bar
         (menu "menus"
           (item "About menus")
-          (item "Preferences")
+          (separator)
+          (item "Settings…" :key "cmd+,")
           (separator)
           (menu "Services")
           (separator)
@@ -60,6 +67,7 @@
           (item "Quit menus" :key "cmd+q"))
         (menu "File"
           (menu "Open Recent" (item "Second" :key "cmd+1") (item "First" :key "cmd+1"))
+          (separator)
           (item "Close Window" :key "cmd+w"))
         (menu "Edit"
           (item "Undo" :key "cmd+z")
@@ -70,17 +78,21 @@
           (item "Paste" :key "cmd+v")
           (item "Delete")
           (item "Select All" :key "cmd+a")
+          (separator)
           (item "Backward" :key "cmd+Backspace")
           (item "Forward" :key "cmd+Delete"))
         (menu "View"
           (item "Show Toolbar" :key "opt+cmd+t")
+          (separator)
           (item "Pinned" :checked #t)
+          (separator)
           (item "Enter Full Screen" :key "cmd+ctrl+f"))
         (menu "Tools" (item "Ready") (separator) (item "Conditional")
           (menu "More" (menu "Deep" (item "Apply"))))
         (menu "Window"
           (item "Minimize" :key "cmd+m")
           (item "Zoom")
+          (separator)
           (item "Other Window")
           (separator)
           (item "Bring All to Front"))
@@ -138,7 +150,8 @@
       (menu-bar
         (menu "menus"
           (item "About menus")
-          (item "Preferences")
+          (separator)
+          (item "Settings…" :key "cmd+,")
           (separator)
           (menu "Services")
           (separator)
@@ -149,6 +162,7 @@
           (item "Quit menus" :key "cmd+q"))
         (menu "File"
           (menu "Open Recent" (item "Second" :key "cmd+1") (item "First" :key "cmd+1"))
+          (separator)
           (item "Close Window" :key "cmd+w"))
         (menu "Edit"
           (item "Undo" :key "cmd+z")
@@ -159,17 +173,21 @@
           (item "Paste" :key "cmd+v")
           (item "Delete")
           (item "Select All" :key "cmd+a")
+          (separator)
           (item "Backward" :key "cmd+Backspace")
           (item "Forward" :key "cmd+Delete"))
         (menu "View"
           (item "Show Toolbar" :key "opt+cmd+t")
+          (separator)
           (item "Pinned" :checked #t)
+          (separator)
           (item "Enter Full Screen" :key "cmd+ctrl+f"))
         (menu "Tools" (item "Ready") (separator) (item "Conditional")
           (menu "More" (menu "Deep" (item "Apply"))))
         (menu "Window"
           (item "Minimize" :key "cmd+m")
           (item "Zoom")
+          (separator)
           (item "Other Window")
           (separator)
           (item "Bring All to Front"))

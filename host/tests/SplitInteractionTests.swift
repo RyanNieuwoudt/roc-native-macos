@@ -22,6 +22,7 @@ enum SplitInteractionTests {
         Case("SplitInteractionTests.nativeMouseCollapseRecoversFocus") { try nativeMouseCollapseRecoversFocus() },
         Case("SplitInteractionTests.keyboardCollapseFollowsEngine") { try keyboardCollapseFollowsEngine() },
         Case("SplitInteractionTests.nativeAccessibilityUsesLiveDivider") { try nativeAccessibilityUsesLiveDivider() },
+        Case("SplitInteractionTests.rtlKeyboardMirrorsHorizontalSplit") { try rtlKeyboardMirrorsHorizontalSplit() },
     ]
 
     private static func element(_ name: String, id: UInt32, parent: UInt32 = 0) -> [UInt8] {
@@ -428,16 +429,37 @@ enum SplitInteractionTests {
         }
     }
 
+    private static func rtlKeyboardMirrorsHorizontalSplit() throws {
+        try withSplit(axis: "side-by-side", handled: true, deferredWindow: false) { host, split, reply in
+            let window = host.primaryWindow.window
+            split.userInterfaceLayoutDirection = .rightToLeft
+            try check(window.makeFirstResponder(split), "Expected focus on the RTL divider.")
+            let initial = split.primaryPoints
+            _ = try key(123, "\u{F702}", in: host)
+            try check(split.primaryPoints == initial + 10, "Left Arrow should widen the trailing primary pane in RTL.")
+            _ = try key(124, "\u{F703}", in: host)
+            try check(split.primaryPoints == initial, "Right Arrow should narrow the trailing primary pane in RTL.")
+            reply(.second)
+            _ = try key(115, "\u{F729}", in: host)
+            try check(events.map(\.payload).last == Array("second".utf8) && split.actual == .second,
+                      "Home should collapse the secondary pane in RTL.")
+            reply(.first)
+            _ = try key(119, "\u{F72B}", in: host)
+            try check(events.map(\.payload).last == Array("first".utf8) && split.actual == .first,
+                      "End should collapse the primary pane in RTL.")
+        }
+    }
+
     private static func nativeAccessibilityUsesLiveDivider() throws {
         try withSplit { host, split, reply in
             let window = host.primaryWindow.window
             let divider = try require(split.accessibilitySplitters()?.first as? NSAccessibilityProtocol,
                                       "Expected AppKit's native splitter accessibility element.")
             try check(split.accessibilityRole()?.rawValue == "AXSplitGroup" && split.isAccessibilityEnabled() &&
-                      AccessibilityProbe.name(split) == "Split view" && divider.accessibilityRole()?.rawValue == "AXSplitter" &&
-                      AccessibilityProbe.name(divider) == "Divider" && divider.isAccessibilityEnabled() &&
+                      split.accessibilityLabel() == nil && divider.accessibilityRole()?.rawValue == "AXSplitter" &&
+                      divider.accessibilityLabel() == nil && divider.isAccessibilityEnabled() &&
                       divider.isAccessibilityExpanded() && (divider.accessibilityValue() as? NSNumber)?.intValue == 150,
-                      "The native split group and divider need names, roles and live state.")
+                      "The native split group and divider need roles, default labels and live state.")
             try check(window.makeFirstResponder(split) && divider.isAccessibilityFocused(),
                       "AppKit keyboard focus must be reflected on the divider's accessibility element.")
 

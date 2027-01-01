@@ -349,10 +349,11 @@ from the package's `Engine` and the platform's `ProgramCore`,
 definition of a name wins. The same generator produces `platform/Layout.roc`.
 Regenerate both files with `blueprint run build -- engine` and commit
 them. Edit `platform/Wire.roc`, `platform/Worker.roc`, `platform/Tea.roc`,
-`platform/TeaRuntime.roc`, `platform/TeaUi.roc`, `platform/SignalsUi.roc`
-and `platform/Look.roc` directly when their contracts change. Run
-`roc run scripts/ui_gen.roc -- --check` to verify declaration parity
-between `SignalsUi` and `TeaUi`.
+`platform/TeaRuntime.roc`, `platform/TeaUi.roc`, `platform/SignalsUi.roc`,
+`platform/UiAttrs.roc` and `platform/Look.roc` directly when their contracts
+change. Run `roc run scripts/ui_gen.roc -- --check` to verify declaration
+parity between `SignalsUi` and `TeaUi`, and run `tests/star/tea/UiParity.roc`
+to verify Protocol 28 mount parity across shared builders.
 
 To take a newer engine, change the `engine` URL in `platform/main.roc` to
 the release's engine package, run `blueprint run build -- engine`, review

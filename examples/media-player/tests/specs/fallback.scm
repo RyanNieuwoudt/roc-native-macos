@@ -13,7 +13,7 @@
     (expect-probe (surface "Visualizer, Plasma Weave") 120 40 :r 10 :g 2 :b 19 :a 100)
     (expect-dump (window :width 760 :height 539 :title _
                    (vstack :views 1
-                     (vstack :views 7
+                     (vstack :views 6
                        (hstack :views 6
                          (asset-image icon.png :pixels 1024x1024 :width 30 :height 30)
                          (text "Music" :text-style title2 :weight bold)
@@ -21,7 +21,7 @@
                          (spacer)
                          (hstack :views 2
                            (text "" :color red :text-style caption1)
-                           (file-button "Add lyrics…"))
+                           (file-button "Add Lyrics…"))
                          (checkbox "Lyrics" :checked #f))
                        (hstack :views 2
                          (drop-zone
@@ -47,13 +47,13 @@
                              (spacer)
                              (text "Simple visuals" :color secondary-label :text-style caption1))
                            (text "Using Plasma Weave" :color secondary-label :text-style caption1)
-                           (list :rows 16 :with-views 10 :selected 9 :height 190 :visible-from 2 :visible-to 9
+                           (list :rows 16 :with-views 10 :selected 9 :height 214 :visible-from 1 :visible-to 9
+                             (row :views 1
+                               (text "Spectrum Bars"))
                              (row :views 1
                                (text "Echo Rings"))
                              (row :views 1
                                (text "Liquid Drift"))
-                             (row :views 1
-                               (text "Blur Corridor"))
                              (more))
                            (hstack :views 3
                              (button "New")
@@ -75,5 +75,4 @@
                            (level "Signal level in decibels" :value -60 :min -60 :max 0 :style continuous)))
                        (segmented :items ("Hide Panels" "Queue" "EQ" "Editor") :selected "Hide Panels")
                        (status-text "Press Play for the default song. Choose File > Open… or drop songs here, with their .lrc or .txt lyrics." :color secondary-label :text-style callout)
-                       (shortcut)
                        (shortcut)))))))

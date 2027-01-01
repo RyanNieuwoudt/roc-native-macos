@@ -25,11 +25,11 @@ when it shows the file button or the drop zone.
 
 Connect both ways of giving the app files to the same handler. Each event
 carries the accepted files and a count of what was refused, such as a file that can't be read.
-With `folders: Take` a drop zone and a paste take folders too (xref:files.adoc#read-a-folder[Read a folder]).
+With `folders: Take` a picker, drop zone or paste takes folders too (xref:files.adoc#read-a-folder[Read a folder]).
 Show that count, because an event can bring nothing else.
 A drop from Mail, Photos or a browser arrives when the other app has written its files, which can take a while.
-The zone shows that by itself. A drop can bring thousands of files, and a
-folder many more. So the jobs of Checksum keep the results in a database, and the page asks only for the rows
+The zone shows that by itself. A zone accepts a drag only when its source permits copying.
+A drop can bring thousands of files, and a folder many more. So the jobs of Checksum keep the results in a database, and the page asks only for the rows
 near those in sight. Two files with the same name have a row each.
 
 [source,roc]
@@ -236,8 +236,8 @@ list `Grants.workers` beside `Grants.files`. Ask with `Tea.send`, as for files:
 include::../tests/apps/folders/src/main.roc[tag=pick-folder]
 ----
 
-A drop zone and `Ui.paste_files` give folders to an app that asks for them with `folders: Take`. Without it,
-a folder counts in `refused`:
+A picker, drop zone and `Ui.paste_files` give folders to an app that asks for them with `folders: Take`.
+Without it, the panel does not let the user select folders, and a dropped or pasted folder counts in `refused`:
 
 [source,roc]
 ----
@@ -476,7 +476,20 @@ Use an ending for a format of its own, such as `"vcf"` in Contacts, and `Audio`,
 any file, as Checksum does. A user can still choose a file with the right ending and the wrong
 contents, so handle that too. Add `selection: MultipleFiles` if the app
 can use several files at once.
+Add `folders: Take` to either picker to let the user choose files and folders
+together. File packages such as `.app` bundles are treated as directories in this
+panel (and kept as packages when `folders` is not `Take`, as well as in
+folder-only and save panels).
+The filter applies only to files. The `Received` value separates
+file and folder handles and counts items that could not be opened in `refused`;
+tell the user when that count is nonzero. A single selection may be either kind.
 See xref:services.adoc#effects[Effects] for the rules of a file filter.
+
+The host also supports `uti:<identifier>` filters in addition to endings and
+`Audio`/`Image`/`Video`, plus optional `prompt`, `message` and `directory`
+fields on open panels (via attributes on `ui-file-button` or optional trailing
+fields on the pick-files request). These are not yet exposed on the Roc
+`Files.FileFilter`, `Ui.FileButtonProps` or `Files.pick_files` APIs.
 
 [#save-a-report]
 === Save a report
@@ -500,7 +513,9 @@ include::../examples/checksum/src/main.roc[tag=report-saved]
 ----
 
 A failed save leaves the file that was there before, unless only the last step
-failed, which makes the change last through a power failure. If the user quits
+failed, which makes the change last through a power failure. The save panel
+respects Finder's filename-extension visibility setting instead of forcing
+extensions visible. If the user quits
 during a save, the app stays open until the file is written. After two seconds, or
 if the save fails, an alert asks whether to quit anyway. See
 xref:files.adoc#export-csv[Export a table as CSV] for the encoding step.

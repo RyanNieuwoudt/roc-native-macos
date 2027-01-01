@@ -18,7 +18,7 @@
     (expect-surfaces :shown 1 :ticking 1)
     (expect-dump (window :width 760 :height 539 :title _
                    (vstack :views 1
-                     (vstack :views 7
+                     (vstack :views 6
                        (hstack :views 6
                          (asset-image icon.png :pixels 1024x1024 :width 30 :height 30)
                          (text "Music" :text-style title2 :weight bold)
@@ -26,7 +26,7 @@
                          (spacer)
                          (hstack :views 2
                            (text "" :color red :text-style caption1)
-                           (file-button "Add lyrics…"))
+                           (file-button "Add Lyrics…"))
                          (checkbox "Lyrics" :checked #f))
                        (hstack :views 2
                          (drop-zone
@@ -48,7 +48,7 @@
                              (text "Presets" :text-style headline)
                              (spacer))
                            (text "Using Echo Rings" :color secondary-label :text-style caption1)
-                           (list :rows 16 :with-views 8 :selected 2 :height 190 :visible-from 0 :visible-to 7
+                           (list :rows 16 :with-views 9 :selected 2 :height 214 :visible-from 0 :visible-to 8
                              (row :views 1
                                (text "Scope"))
                              (row :views 1
@@ -76,7 +76,6 @@
                            (level "Signal level in decibels" :value -60 :min -60 :max 0 :style continuous)))
                        (segmented :items ("Hide Panels" "Queue" "EQ" "Editor") :selected "Hide Panels")
                        (status-text "Press Play for the default song. Choose File > Open… or drop songs here, with their .lrc or .txt lyrics." :color secondary-label :text-style callout)
-                       (shortcut)
                        (shortcut)))))
     (select (list-row "Spectrum Bars"))
     (toggle (checkbox "Lyrics"))
@@ -85,7 +84,7 @@
     (expect-checked (checkbox "Lyrics") true)
     (expect-dump (window :width 760 :height 539 :title _
                    (vstack :views 1
-                     (vstack :views 7
+                     (vstack :views 6
                        (hstack :views 7
                          (asset-image icon.png :pixels 1024x1024 :width 30 :height 30)
                          (text "Music" :text-style title2 :weight bold)
@@ -93,7 +92,7 @@
                          (spacer)
                          (hstack :views 2
                            (text "" :color red :text-style caption1)
-                           (file-button "Add lyrics…"))
+                           (file-button "Add Lyrics…"))
                          (hstack :views 2
                            (tooltip "Make lyrics smaller"
                              (button "Smaller Lyrics"))
@@ -114,13 +113,13 @@
                              (vstack :views 1
                                (hstack :views 2
                                  (spacer)
-                                 (button "Read all")))))
+                                 (button "Read All")))))
                          (vstack :views 4
                            (hstack :views 2
                              (text "Presets" :text-style headline)
                              (spacer))
                            (text "Using Scope" :color secondary-label :text-style caption1)
-                           (list :rows 16 :with-views 8 :selected 0 :height 190 :visible-from 0 :visible-to 7
+                           (list :rows 16 :with-views 9 :selected 0 :height 214 :visible-from 0 :visible-to 8
                              (row :views 1 :selected #t
                                (text "Scope"))
                              (row :views 1
@@ -148,5 +147,4 @@
                            (level "Signal level in decibels" :value -60 :min -60 :max 0 :style continuous)))
                        (segmented :items ("Hide Panels" "Queue" "EQ" "Editor") :selected "Hide Panels")
                        (status-text "Press Play for the default song. Choose File > Open… or drop songs here, with their .lrc or .txt lyrics." :color secondary-label :text-style callout)
-                       (shortcut)
                        (shortcut)))))))

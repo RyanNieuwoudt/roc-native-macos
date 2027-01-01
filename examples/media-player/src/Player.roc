@@ -33,6 +33,8 @@ Player := [].{
 		} else {
 			Ui.window(
 				{
+					frame: Remember("main"),
+					min_size: Constrained({ width: Points(720), height: Points(500) }),
 					edited: unsaved,
 					on_state_change: Handle(|state_now| WindowStateChanged(state_now)),
 					close: Handle(|_| CloseRequested),
@@ -118,8 +120,7 @@ Player := [].{
 		shader = if (model.picture.shader_status == Fallback) "f" else "o"
 		motion = if (model.picture.facts.motion == Reduced) "r" else "m"
 		show_m = if (model.picture.show_motion) "1" else "0"
-		mine_str = if (model.presets.mine.is_empty()) "" else Str.join_with(model.presets.mine.map(|p| "${p.id}=${p.name}"), ",")
-		"${model.presets.chosen}|${saved}${shader}${motion}${show_m}|${mine_str}"
+		"${model.presets.chosen}|${saved}${shader}${motion}${show_m}|${model.presets.mine.rev().to_str()}"
 	}
 
 	transport_key : Store.Model -> Str
@@ -226,7 +227,7 @@ Player := [].{
 							Ui.text(Player.lyrics_problem(queue), { style: Caption1, color: Red, squeeze: Yield, overflow: TruncateTail }),
 							# tag::lyrics-button[]
 							# "txt" takes other text files too, so the job still says what is wrong with one.
-							Ui.file_button("Add lyrics…", { on_files: |received| LyricsAdded(received.files), filters: ["lrc", "txt"], size: Small }),
+							Ui.file_button("Add Lyrics…", { on_files: |received| LyricsAdded(received.files), filters: ["lrc", "txt"], size: Small }),
 							# end::lyrics-button[]
 						],
 					)
@@ -282,7 +283,7 @@ Player := [].{
 	presets : Store.Model -> Ui.View(Store.Msg)
 	presets = |model| {
 		chosen = model.presets.chosen
-		mine = model.presets.mine
+		mine = model.presets.mine.value()
 		# A new preset has no row yet, so none is selected.
 		selected = match model.presets.editor.saved {
 			Err(NewPreset) => ""
@@ -312,11 +313,14 @@ Player := [].{
 					{ style: Caption1, color: SecondaryLabel, overflow: TruncateTail, width: Fill },
 				),
 				Ui.list(
-					{ label: "Presets", style: Plain, opening_height: 190, height: Fixed(190), width: Fill },
+					{ label: "Presets", style: Plain, opening_height: 214, height: Fixed(214), width: Fill },
 					items.map(
-						|p| Ui.row(
-							{ selected: if (p.id == selected) Selected else Unselected, on_select: Handled(ReplaceAsked(Preset(p.id))), key: Key(p.id) },
-							[Ui.text(p.name, { overflow: TruncateTail, squeeze: Yield, width: Fill })],
+						|p| Tea.keyed(
+							p.id,
+							Ui.row(
+								{ selected: if (p.id == selected) Selected else Unselected, on_select: Handled(ReplaceAsked(Preset(p.id))) },
+								[Ui.text(p.name, { overflow: TruncateTail, squeeze: Yield, width: Fill })],
+							),
 						),
 					),
 				),
@@ -330,7 +334,7 @@ Player := [].{
 				),
 				if model.picture.facts.motion == Reduced {
 					Ui.button(
-						if (model.picture.show_motion) "Hide motion" else "Show motion",
+						if (model.picture.show_motion) "Hide Motion" else "Show Motion",
 						{ on_press: MotionToggled, size: Small },
 					)
 				} else {
@@ -433,14 +437,11 @@ Player := [].{
 		"${(seconds // 60).to_str()}:${if (s < 10) "0" else ""}${s.to_str()}"
 	}
 
-	## Command-T starts the picture sync test.
 	## Space plays or pauses when the focused control leaves it available.
 	## Left and Right skip five seconds or move a focused slider or caret.
-	## These keys have no menu item, so the player uses shortcuts.
-	## Put a menu command's key equivalent on the menu item itself.
+	## These contextual keys stay out of the menu bar so focused controls keep them.
 	shortcuts : () -> List(Ui.View(Store.Msg))
 	shortcuts = || [
-		Ui.lazy("shortcut-sync", || Ui.shortcut_key([Ui.command_key("t")], { on_key: |key| SyncTestKey(key) })),
 		Ui.lazy("shortcut-play", || Ui.shortcut_key([Ui.plain_key(" "), Ui.plain_key("ArrowLeft"), Ui.plain_key("ArrowRight")], { on_key: |key| PlaybackKey(key) })),
 	]
 

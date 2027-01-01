@@ -10,21 +10,16 @@ import cli.Stderr
 import cli.Stdout
 import src/UiCatalog
 
-## Check declaration parity between `platform/SignalsUi.roc` and `platform/TeaUi.roc`,
-## or emit mechanical control definitions from `scripts/src/UiCatalog.roc`.
+## Check declaration parity between `platform/SignalsUi.roc` and `platform/TeaUi.roc`.
 ##
 ##     roc run scripts/ui_gen.roc -- --check
-##     roc run scripts/ui_gen.roc -- --emit-tea
-##     roc run scripts/ui_gen.roc -- --emit-signals
 main! : List(OsStr) => Try({}, _)
 main! = |raw_args| {
 	args = raw_args.map(OsStr.display).drop_if(|arg| arg == "--")
 	match args {
 		["--check"] => check_parity!({})
-		["--emit-tea"] => Stdout.line!(UiCatalog.emit_tea(UiCatalog.catalog))
-		["--emit-signals"] => Stdout.line!(UiCatalog.emit_signals(UiCatalog.catalog))
 		_ => {
-			Stderr.line!("Use `ui_gen.roc -- --check`, `--emit-tea`, or `--emit-signals`.")?
+			Stderr.line!("Use `ui_gen.roc -- --check`.")?
 			Err(Exit(1))
 		}
 	}

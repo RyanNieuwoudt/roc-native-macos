@@ -1,7 +1,7 @@
 ; Load a project and read a different release using only the keyboard.
 (test "keyboard"
   (steps
-    (expect-tab-order (combo-box "Repository") (secure-field "GitHub token") (button "Load"))
+    (expect-tab-order (combo-box "Repository") (secure-field "GitHub token") (button "Load") (split "Releases and details"))
     (expect-accessibility (window _
                             (scroll-area
                               (static-text :value "Release Explorer")
@@ -11,10 +11,12 @@
                               (text-field "GitHub token")
                               (button "Load")
                               (static-text :value "Enter an owner and repository, then press Return.")
-                              (scroll-area
-                                (static-text :value "Releases will appear here."))
-                              (scroll-area
-                                (static-text :value "Choose a release to read its notes and see the available files.")))))
+                              (split-group "Releases and details"
+                                (scroll-area
+                                  (static-text :value "Releases will appear here."))
+                                (splitter :value 224)
+                                (scroll-area
+                                  (static-text :value "Choose a release to read its notes and see the available files."))))))
     (focus (combo-box "Repository"))
     (fill (combo-box "Repository") "tools/editor")
     (press "Enter")
@@ -24,9 +26,9 @@
     (await-work)
     (expect-visible (text "tools/editor  ·  2 releases"))
     (expect-visible (text "New notes."))
-    (expect-tab-order (combo-box "Repository") (secure-field "GitHub token") (button "Load") (button "v2") (button "v1"))
-    (focus (button "v1"))
-    (press " " :heard false)
+    (expect-tab-order (combo-box "Repository") (secure-field "GitHub token") (button "Load") (split "Releases and details") (list "Releases"))
+    (focus (list "Releases"))
+    (press "ArrowDown" :heard false)
     (expect-visible (text "Original notes."))
     (expect-accessibility (window _
                             (scroll-area
@@ -37,19 +39,23 @@
                               (text-field "GitHub token")
                               (button "Load")
                               (static-text :value "tools/editor  ·  2 releases")
-                              (scroll-area
-                                (button "v2")
-                                (static-text :value "Undated")
-                                (button "v1" :focused #t)
-                                (static-text :value "Undated")
-                                (static-text :value "Selected"))
-                              (scroll-area
-                                (static-text :value "v1")
-                                (static-text :value "Stable")
-                                (static-text :value "Undated")
-                                (static-text :value "v1")
-                                (button "View on GitHub" :enabled #f)
-                                (static-text :value "Release notes")
-                                (static-text :value "Original notes.")
-                                (static-text :value "Files (0)")
-                                (static-text :value "No files attached.")))))))
+                              (split-group "Releases and details"
+                                (scroll-area
+                                  (table "Releases" :focused #t :rows 2
+                                    (unknown :enabled #f
+                                      (static-text :value "v2")
+                                      (static-text :value "Undated"))
+                                    (unknown :enabled #f
+                                      (static-text :value "v1")
+                                      (static-text :value "Undated"))))
+                                (splitter :value 224)
+                                (scroll-area
+                                  (static-text :value "v1")
+                                  (static-text :value "Stable")
+                                  (static-text :value "Undated")
+                                  (static-text :value "v1")
+                                  (button "View on GitHub" :enabled #f)
+                                  (static-text :value "Release notes")
+                                  (static-text :value "Original notes.")
+                                  (static-text :value "Files (0)")
+                                  (static-text :value "No files attached."))))))))

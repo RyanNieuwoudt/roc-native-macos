@@ -82,6 +82,7 @@ enum RowDragTests {
         Case("RowDragTests.aGapWhoseRowMayBeAboveTheHeldRows") { try aGapWhoseRowMayBeAboveTheHeldRows() },
         Case("RowDragTests.aClosingWindowDropsNoEarlierDrag") { try aClosingWindowDropsNoEarlierDrag() },
         Case("RowDragTests.aDropWaitsForAllInTheOtherWindow") { try aDropWaitsForAllInTheOtherWindow() },
+        Case("RowDragTests.dragOutPreservesLocalMoveAndExportsMultipleRows") { try dragOutPreservesLocalMoveAndExportsMultipleRows() },
     ]
 
     private static func aGapStaysWhileTheListHoldsOtherRows() throws {
@@ -274,6 +275,52 @@ enum RowDragTests {
         }
     }
 
+    private static func dragOutPreservesLocalMoveAndExportsMultipleRows() throws {
+        try AlertTests.withHost(services: .files, deferredWindow: true) { host in
+            var batch: [UInt8] = [0] + AlertTests.elem("ui-list", 10, in: 0)
+            for (name, value) in [("label", "Rows"), ("selection", "many"), ("height", "fixed:200"), ("window-start", "0"),
+                                  ("view-rows", "4"), ("view-order", "1"), ("moves", "7"), ("drag-out", "Item.txt")] {
+                batch += AlertTests.attr(name, value, at: 10)
+            }
+            batch += ListGestureTests.listen("gesture", at: 10)
+            for index in 0..<UInt32(4) { batch += ListGestureTests.row(100 + index, in: 10) }
+            host.primaryWindow.window.styleMask = [.borderless]
+            host.apply(batch)
+            host.node(10).listeners["drag-out"] = (handler: 86, kind: 2, policies: 0)
+            let box = try require(host.node(10).view as? ListBox, "Missing list.")
+            box.window?.layoutIfNeeded()
+            try MainLoop.wait { host.pending.posted == 0 }
+
+            let first = try require(box.tableView(box.table, pasteboardWriterForRow: 0) as? NSFilePromiseProvider, "First row gave no file promise.")
+            let second = try require(box.tableView(box.table, pasteboardWriterForRow: 1) as? NSFilePromiseProvider, "Second row gave no file promise.")
+            let board = Clipboard.ownBoard()
+            defer { board.releaseGlobally() }
+            try check(board.writeObjects([first, second]), "Could not write multiple row file promises.")
+            let masks = box.draggingSourceMasks
+            try check(masks.local == [.move, .copy] && masks.external == .copy,
+                      "Combined moves + drag-out must advertise local move+copy and external copy masks (got \(masks)).")
+            let rowType = NSPasteboard.PasteboardType("roc-native-macos.row")
+            let registered = box.table.registeredDraggedTypes
+            try check(registered.contains(rowType) && IncomingPromise.types.allSatisfy { registered.contains($0) },
+                      "Combined moves + drag-out must register the local row type and promised drag types.")
+            box.dragBegan()
+            try MainLoop.wait { host.pending.posted == 0 }
+
+            let info = DragInfo(from: box.table, with: board, operation: [.move, .copy])
+            try check(box.tableView(box.table, validateDrop: info, proposedRow: 3, proposedDropOperation: .above) == .move,
+                      "Adding drag-out must not disable local row reordering.")
+            let external = DragInfo(from: nil, with: board, operation: .copy)
+            try check(box.tableView(box.table, validateDrop: external, proposedRow: 3, proposedDropOperation: .above) == [],
+                      "A moving list must reject external file promises.")
+            host.setAttr(host.node(10), "drag-out", nil)
+            let clearedMasks = box.draggingSourceMasks
+            try check(clearedMasks.local == .move && clearedMasks.external == [],
+                      "Clearing drag-out must leave local move-only masks (got \(clearedMasks)).")
+            try check(box.tableView(box.table, validateDrop: info, proposedRow: 3, proposedDropOperation: .above) == .move,
+                      "Clearing drag-out must leave local row reordering enabled.")
+        }
+    }
+
     private static func mouse(_ type: NSEvent.EventType, _ point: NSPoint, in window: NSWindow) throws -> NSEvent {
         try require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0), "Could not make a mouse event.")
@@ -333,11 +380,13 @@ final class DragInfo: NSObject, NSDraggingInfo {
     private let source: NSView?
     let draggingPasteboard: NSPasteboard
 
-    init(from source: NSView?, with board: NSPasteboard = NSPasteboard(name: .drag)) { (self.source, draggingPasteboard) = (source, board) }
+    init(from source: NSView?, with board: NSPasteboard = NSPasteboard(name: .drag), operation: NSDragOperation = .move) {
+        (self.source, draggingPasteboard, draggingSourceOperationMask) = (source, board, operation)
+    }
 
     var draggingSource: Any? { source }
     var draggingDestinationWindow: NSWindow? { source?.window }
-    let draggingSourceOperationMask: NSDragOperation = .move
+    var draggingSourceOperationMask: NSDragOperation
     let draggingLocation = NSPoint.zero, draggedImageLocation = NSPoint.zero
     let draggedImage: NSImage? = nil
     let draggingSequenceNumber = 1

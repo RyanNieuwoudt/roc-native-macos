@@ -5,7 +5,7 @@
   (steps
     (await-work)
     (press "cmd+o" :heard true)
-    (expect-menu-bar :contains (menu-bar (menu "File" (item "Open…" :key "cmd+o" :enabled #f) (item "Close Window" :key "cmd+w"))))
+    (expect-menu-bar :contains (menu-bar (menu "File" (item "Open…" :key "cmd+o" :enabled #f) (separator) (item "Close Window" :key "cmd+w"))))
     (cancel-files)
     (menu "File" "Open…")
     (files "tests/fixtures/clicks.wav" "tests/fixtures/clicks.lrc")

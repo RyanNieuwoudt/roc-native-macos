@@ -82,7 +82,7 @@ first_look : Wanted
 first_look = { round: 0, only_problems: Bool.False, window: { start: 0, count: 16 }, change: 0 }
 
 go_on : Sight -> Sight
-go_on = |sight| if (sight.asked == sight.answered) { ..sight, asked: sight.wanted } else sight
+go_on = |sight| if (sight.asked == sight.answered and sight.wanted.change != 0) { ..sight, asked: sight.wanted } else sight
 
 # tag::four-at-once[]
 ## What is still to check. Four jobs run at once, so that a small file seldom waits behind a
@@ -211,7 +211,9 @@ sign_key : U64 -> Str
 sign_key = |id| "sign-${id.to_str()}"
 
 is_checking_now : Model -> Bool
-is_checking_now = |model| model.checking.jobs.any(|job| job != Free) or model.sight.wanted.change != model.sight.answered.change
+is_checking_now = |model|
+	model.checking.jobs.any(|job| job != Free)
+		or (model.sight.wanted.change != 0 and (model.sight.wanted.round != model.sight.answered.round or model.sight.wanted.change != model.sight.answered.change))
 
 status_of : Model -> Status
 status_of = |model| {
@@ -236,10 +238,27 @@ check_also = |model, sources| {
 	{ ..model, checking: start({ ..held, waiting: held.waiting.concat(sources) }) }
 }
 
+ReconcileSnapshot : {
+	round : U64,
+	list : U64,
+	expected : [Unasked, Ask(Checks.Expected)],
+	asked : Wanted,
+	jobs : List(Job),
+	active_signs : List(U64),
+}
+
 update : Model, Msg -> (Model, Cmd(Msg))
 update = |model, msg| {
+	before = {
+		round: model.now.round,
+		list: model.now.list,
+		expected: model.now.expected,
+		asked: model.sight.asked,
+		jobs: model.checking.jobs,
+		active_signs: model.active_signs,
+	}
 	(next, extra) = step(model, msg)
-	(next, Tea.batch(reconcile(model, next).concat(extra)))
+	(next, Tea.batch(reconcile(before, next).concat(extra)))
 }
 
 step : Model, Msg -> (Model, List(Cmd(Msg)))
@@ -408,16 +427,16 @@ want_answered = |model, asked| {
 	{ ..model, sight: go_on({ ..sight, answered: asked }) }
 }
 
-reconcile : Model, Model -> List(Cmd(Msg))
+reconcile : ReconcileSnapshot, Model -> List(Cmd(Msg))
 reconcile = |old, new| {
 	var $cmds = []
 	# tag::check-place[]
 	# Four worker slots. Clear empties every place, which stops its job.
 	run = run_of(new.now)
 	for place in [0.U64, 1.U64, 2.U64, 3.U64] {
-		old_job = old.checking.jobs.get(place) ?? Free
+		old_job = old.jobs.get(place) ?? Free
 		new_job = new.checking.jobs.get(place) ?? Free
-		if old_job != new_job or (old.now.round != new.now.round and new_job != Free) {
+		if old_job != new_job or (old.round != new.now.round and new_job != Free) {
 			match new_job {
 				Free => {
 					$cmds = $cmds.append(Tea.cancel(check_key(place)))
@@ -440,7 +459,7 @@ reconcile = |old, new| {
 	}
 	# end::check-place[]
 	# A list can take long to read, so the job stops when another takes its place.
-	if new.now.expected != old.now.expected or new.now.list != old.now.list or new.now.round != old.now.round {
+	if new.now.expected != old.expected or new.now.list != old.list or new.now.round != old.round {
 		match new.now.expected {
 			Unasked => {
 				$cmds = $cmds.append(Tea.cancel("compare"))
@@ -452,7 +471,7 @@ reconcile = |old, new| {
 		}
 	}
 	# One look runs at a time; when it answers, `go_on` advances `asked` if more is wanted.
-	if new.sight.asked != old.sight.asked and new.sight.asked.change != 0 {
+	if new.sight.asked != old.asked and new.sight.asked.change != 0 {
 		asked = new.sight.asked
 		$cmds = $cmds.append(
 			Tea.send(
@@ -466,7 +485,7 @@ reconcile = |old, new| {
 		)
 	}
 	# When a folder starts a new round, stop any in-flight report, find, quick-look and signature jobs.
-	if new.now.round != old.now.round {
+	if new.now.round != old.round {
 		$cmds = $cmds
 			.append(Tea.cancel("report"))
 			.append(Tea.cancel("find"))
@@ -489,102 +508,126 @@ view = |model| {
 		_ => ""
 	}
 	signature_status = if (model.signatures.waiting > 0) "Checking signatures…" else Signature.summary(model.signatures.found.map(|one| one.answer))
-	Ui.form(
+	Ui.window(
 		{
-			on_submit: Handled(SaveReport),
-			spacing: 12,
-			align: Fill,
-			padding: All(16),
-			width: AtLeast(660),
+			title: AppTitle,
+			frame: Remember("main"),
+			min_size: Constrained({ width: Points(660), height: Points(480) }),
 		},
-		[
-			# tag::open-command[]
-			Ui.menu_bar(
-				{
-					file: [
-						Ui.menu_action({
-							title: "Open…",
-							on_run: PickFiles,
-							key: Key(Ui.command_key("o")),
-							# A second press asks for no second panel.
-							enabled: !model.panel_open,
-						}),
-						Ui.menu_action({
-							title: "Open Folder…",
-							on_run: PickFolder,
-							key: Key(Ui.command_key("o").with_shift()),
-							enabled: !model.panel_open,
-						}),
-					],
-				},
-				[],
-			),
-			# end::open-command[]
-			Ui.hstack(
-				{ align: Center, spacing: 10 },
-				[
-					Ui.image("checkmark.seal.fill", { style: Title1, color: Accent }),
-					Ui.text("Checksum", { style: Title1, weight: Semibold }),
-					Ui.spacer(),
-					Ui.file_button("Check Signature…", { on_files: |received| AskSignatures(received), selection: MultipleFiles, icon: Symbol("signature") }),
-					Ui.button("Choose Folder…", { on_press: PickFolder, icon: Symbol("folder.badge.plus") }),
-					# Any file can have a digest, so this one has no `filters`.
-					Ui.file_button("Choose Files…", { on_files: |received| Receive(received), selection: MultipleFiles, icon: Symbol("doc.badge.plus") }),
-				],
-			),
-			Ui.drop_zone(
-				{ on_drop: |received| Receive(received), folders: Take, padding: All(14), width: Fill },
-				Ui.vstack(
-					{ align: Center, spacing: 4 },
+		Ui.form(
+			{
+				on_submit: Handled(SaveReport),
+				spacing: 12,
+				align: Fill,
+				padding: All(16),
+				width: AtLeast(660),
+			},
+			[
+				# tag::open-command[]
+				Tea.memo(
+					1,
+					(if (model.panel_open) 1.U64 else 0) + (if (can_save(status)) 2 else 0),
+					|| Ui.menu_bar(
+						{
+							file: [
+								Ui.menu_action({
+									title: "Open…",
+									on_run: PickFiles,
+									key: Key(Ui.command_key("o")),
+									# A second press asks for no second panel.
+									enabled: !model.panel_open,
+								}),
+								Ui.menu_action({
+									title: "Open Folder…",
+									on_run: PickFolder,
+									key: Key(Ui.command_key("o").with_shift()),
+									enabled: !model.panel_open,
+								}),
+								Ui.menu_separator(),
+								Ui.menu_action({
+									title: "Save Report…",
+									on_run: SaveReport,
+									key: Key(Ui.command_key("s")),
+									enabled: can_save(status),
+								}),
+							],
+							edit: [
+								Ui.menu_action({
+									title: "Focus Expected SHA-256",
+									on_run: FocusExpected,
+									key: Key(Ui.command_key("l")),
+								}),
+							],
+						},
+						[],
+					),
+				),
+				# end::open-command[]
+				Ui.hstack(
+					{ align: Center, spacing: 10 },
 					[
-						Ui.text("Drop downloads, a folder or a SHA256SUMS file here", { style: Headline }),
-						Ui.text("Or paste the publisher’s SHA-256 below to check a single download.", { style: Caption1, color: SecondaryLabel }),
+						Ui.image("checkmark.seal.fill", { style: Title1, color: Accent }),
+						Ui.text("Checksum", { style: Title1, weight: Semibold }),
+						Ui.spacer(),
+						Ui.file_button("Check Signature…", { on_files: |received| AskSignatures(received), selection: MultipleFiles, icon: Symbol("signature") }),
+						Ui.button("Choose Folder…", { on_press: PickFolder, icon: Symbol("folder.badge.plus") }),
+						# Any file can have a digest, so this one has no `filters`.
+						Ui.file_button("Choose Files…", { on_files: |received| Receive(received), selection: MultipleFiles, icon: Symbol("doc.badge.plus") }),
 					],
 				),
-			),
-			# Command-V takes files that were copied in Finder, also while Expected has the
-			# focus. A copied digest still goes into the field.
-			Ui.paste_files({ on_files: |received| Receive(received), folders: Take }),
-			Ui.hstack(
-				{ align: Center, spacing: 12 },
-				[
-					Ui.text("Expected", { weight: Medium }),
-					Ui.text_field(
-						field_value,
-						{ label: "Expected SHA-256", placeholder: "Expected SHA-256", focus_name: Named("expected"), width: Fill, on_input: |text| TypeDigest(text) },
+				Ui.drop_zone(
+					{ on_drop: |received| Receive(received), folders: Take, padding: All(14), width: Fill },
+					Ui.vstack(
+						{ align: Center, spacing: 4 },
+						[
+							Ui.text("Drop downloads, a folder or a SHA256SUMS file here", { style: Headline }),
+							Ui.text("Or paste the publisher’s SHA-256 below to check a single download.", { style: Caption1, color: SecondaryLabel }),
+						],
 					),
-				],
-			),
-			notice(note(model.input)),
-			notice(refusal(model.refused, region)),
-			notice(omission(totals.left_out, region)),
-			Ui.checkbox("Only problems", { checked: only_problems, on_change: |is_on| SetOnlyProblems(is_on) }),
-			if model.page.list.rows.is_empty() {
-				Ui.box(
-					{ width: Fill, height: Fill, fill: TextBackground, border: Line({ width: 1, color: Separator }) },
-					# The scroll view gives way to a message below it, so the window keeps its size.
-					Ui.scroll({ opening_height: 270, padding: All(14) }, Ui.text(no_rows(status, only_problems), { color: SecondaryLabel })),
-				)
-			} else {
-				results(model, is_checking)
-			},
-			Ui.hstack(
-				{ align: Center, spacing: 10 },
-				[
-					Ui.text(Verdict.summary(totals, is_checking, |count| Format.integer(count, region)), { weight: Semibold, digits: Monospaced }),
-					how_far(model, is_checking),
-					# VoiceOver reads this when it changes.
-					Ui.status_text(signature_status, {}),
-					Ui.spacer(),
-					Ui.button("Clear", { on_press: Clear }),
-					Ui.submit_button("Save Report…", { enabled: can_save(status), icon: Symbol("square.and.arrow.up") }),
-				],
-			),
-			Signatures.answers(model.signatures.found),
-			# VoiceOver reads this too when it changes.
-			Ui.status_text(model.message, { text: { width: Fill, style: Caption1, overflow: Wrap } }),
-			Ui.shortcut([Ui.command_key("l")], { on_key: FocusExpected }),
-		],
+				),
+				# Command-V takes files that were copied in Finder, also while Expected has the
+				# focus. A copied digest still goes into the field.
+				Ui.paste_files({ on_files: |received| Receive(received), folders: Take }),
+				Ui.hstack(
+					{ align: Center, spacing: 12 },
+					[
+						Ui.text("Expected", { weight: Medium }),
+						Ui.text_field(
+							field_value,
+							{ label: "Expected SHA-256", placeholder: "Expected SHA-256", focus_name: Named("expected"), width: Fill, on_input: |text| TypeDigest(text) },
+						),
+					],
+				),
+				notice(note(model.input)),
+				notice(refusal(model.refused, region)),
+				notice(omission(totals.left_out, region)),
+				Ui.checkbox("Only problems", { checked: only_problems, on_change: |is_on| SetOnlyProblems(is_on) }),
+				if model.page.list.rows.is_empty() {
+					Ui.box(
+						{ width: Fill, height: Fill, fill: TextBackground, border: Line({ width: 1, color: Separator }) },
+						# The scroll view gives way to a message below it, so the window keeps its size.
+						Ui.scroll({ opening_height: 270, padding: All(14) }, Ui.text(no_rows(status, only_problems), { color: SecondaryLabel })),
+					)
+				} else {
+					results(model, is_checking)
+				},
+				Ui.hstack(
+					{ align: Center, spacing: 10 },
+					[
+						Ui.text(Verdict.summary(totals, is_checking, |count| Format.integer(count, region)), { weight: Semibold, digits: Monospaced }),
+						how_far(model, is_checking),
+						# VoiceOver reads this when it changes.
+						Ui.status_text(signature_status, {}),
+						Ui.spacer(),
+						Ui.button("Clear", { on_press: Clear }),
+						Ui.submit_button("Save Report…", { enabled: can_save(status), icon: Symbol("square.and.arrow.up") }),
+					],
+				),
+				Signatures.answers(model.signatures.found),
+				# VoiceOver reads this too when it changes.
+				Ui.status_text(model.message, { text: { width: Fill, style: Caption1, overflow: Wrap } }),
+			],
+		),
 	)
 }
 
@@ -823,7 +866,7 @@ new_round = |model, { expected, folder, refused }| {
 			signatures: no_signatures,
 			active_signs: [],
 		},
-		|wanted| { ..first_look, round: wanted.round + 1, only_problems: wanted.only_problems, change: wanted.change + 1 },
+		|wanted| { ..first_look, round: wanted.round + 1, only_problems: wanted.only_problems, change: 0 },
 	)
 }
 

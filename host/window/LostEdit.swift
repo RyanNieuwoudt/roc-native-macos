@@ -16,6 +16,8 @@ final class LostEdit {
         case field = "Your text"
         case copy = "Copy Text"
         case discard = "Discard"
+        case copyOvertaken = "The clipboard changed before copying finished. Click Copy Text to try again."
+        case copyFailed = "Couldn’t copy to the clipboard. Try again, or select the text and press Command-C."
     }
 
     let draft: EditableLabel.DraftSnapshot
@@ -23,6 +25,9 @@ final class LostEdit {
     fileprivate weak var owner: WindowHost?
     fileprivate var needsFocus = true
     fileprivate(set) var sheet: Node?
+    fileprivate var content: Node?
+    fileprivate var buttons: Node?
+    fileprivate var feedback: Node?
     fileprivate var area: Node?
     fileprivate var copy: Node?
     fileprivate var discard: Node?
@@ -37,9 +42,9 @@ final class LostEdit {
         let area = Self.element("ui-text-area", ["label": Words.field.rawValue, "value": draft.text, "width": "fixed:420", "height": "fixed:96"])
         let copy = Self.button(.copy, role: "normal"), discard = Self.button(.discard, role: "destructive")
         let buttons = Self.element("ui-hstack", ["spacing": "8"], [Self.element("ui-spacer"), discard, copy])
-        let content = Self.element("ui-vstack", ["spacing": "12", "align": "fill", "padding": "20 20 20 20"], [Self.element("ui-text", [:], [Self.text(title.rawValue)]), area, buttons])
+        let content = Self.element("ui-vstack", ["spacing": "12", "align": "fill"], [Self.element("ui-text", [:], [Self.text(title.rawValue)]), area, buttons])
         let sheet = Self.element("ui-sheet", ["label": title.rawValue], [content])
-        (self.sheet, self.area, self.copy, self.discard) = (sheet, area, copy, discard)
+        (self.sheet, self.content, self.buttons, self.area, self.copy, self.discard) = (sheet, content, buttons, area, copy, discard)
         return sheet
     }
 
@@ -191,9 +196,10 @@ extension Host {
             }
             markChildren(page, changed: sheet)
             updateEdited(owner, owner.declarationNode)
-            // Return and Space belong to the text. A button finds Shift only in a
-            // capital letter, and Command-C must copy what is selected.
-            for (node, key) in [(edit.discard, "d"), (edit.copy, "C")] {
+            // Return and Space belong to the text, and Command-C copies the selection.
+            // Command-Return copies the whole text without colliding with Show Colors (Command-Shift-C).
+            // Escape stays unbound so it never discards unsaved edits or overwrites the clipboard.
+            for (node, key) in [(edit.discard, "d"), (edit.copy, "\r")] {
                 guard let button = node?.view as? NSButton else { continue }
                 button.keyEquivalent = key
                 button.keyEquivalentModifierMask = .command
@@ -218,7 +224,15 @@ extension Host {
         guard type == "click", let sheet = edit.sheet, let editor = edit.editor else { return true }
         if edit.copy === target {
             // The sheet has the only copy.
-            guard clipboard.put([editor.string as NSString], for: clipboard.ask()) == .written else { return true }
+            switch clipboard.put([editor.string as NSString], for: clipboard.ask()) {
+            case .written: break
+            case .overtaken:
+                showLostEditFeedback(LostEdit.Words.copyOvertaken.rawValue, in: edit)
+                return true
+            case .refused:
+                showLostEditFeedback(LostEdit.Words.copyFailed.rawValue, in: edit)
+                return true
+            }
         }
         lostEdits.removeAll { $0 === edit }
         remove(sheet)
@@ -226,6 +240,26 @@ extension Host {
         if lostEdits.isEmpty { closeLostEditWindow() }
         if !turnQueue.applying { sync() }
         return true
+    }
+
+    private func showLostEditFeedback(_ message: String, in edit: LostEdit) {
+        guard let content = edit.content else { return }
+        if let feedback = edit.feedback, let text = feedback.children.first {
+            text.text = message
+            markChildren(feedback)
+        } else {
+            let feedback = LostEdit.element("ui-text", ["color": "red", "text-style": "footnote", "overflow": "wrap"], [LostEdit.text(message)])
+            if let buttons = edit.buttons { content.insert(feedback, before: buttons) } else { content.append(feedback) }
+            edit.feedback = feedback
+            makeView(feedback)
+            feedback.attrs.forEach { applyAttr(feedback, $0.key, $0.value) }
+            markChildren(feedback)
+            markChildren(content, changed: feedback)
+        }
+        if let window = edit.sheet?.sheetWindow?.window {
+            WindowHost.postAnnouncement(message, politeness: .assertive, to: window)
+        }
+        if !turnQueue.applying { sync() }
     }
 
     /// The keys of the sheet's buttons go before those of the app's menus.

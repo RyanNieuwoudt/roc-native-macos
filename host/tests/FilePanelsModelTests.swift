@@ -21,9 +21,21 @@ enum FilePanelsModelTests {
         return batch
     }
 
-    static func pick(_ id: Int, several: Bool = false, filters: String = "") -> [UInt8] {
+    static func pick(_ id: Int, several: Bool = false, filters: String = "", folders: Bool = false,
+                     prompt: String? = nil, message: String? = nil, directory: String? = nil) -> [UInt8] {
         var body: [UInt8] = [several ? 1 : 0]
         Wire.putStr(&body, filters)
+        body.append(folders ? 1 : 0)
+        if prompt != nil || message != nil || directory != nil {
+            for field in [prompt, message, directory] {
+                if let field {
+                    body.append(1)
+                    Wire.putStr(&body, field)
+                } else {
+                    body.append(0)
+                }
+            }
+        }
         return ServiceTableTests.effect(UInt64(id), kind: 59, body: body)
     }
 
@@ -174,6 +186,23 @@ enum FilePanelsModelTests {
                 }
             }
         },
+        Case("FilePanelsModelTests.mixedChoice") {
+            try ServiceTableTests.recording(.files) { host in
+                let files = try require(host.fileService, "Missing file service."), panels = ScriptedFilePanels()
+                files.filePanels = panels
+                host.apply(twoWindows())
+                try ask(pick(1, several: true, filters: ".bin", folders: true), in: 1, of: host)
+                try MainLoop.wait { !panels.opens.isEmpty }
+                guard case .open(let choice) = panels.opens[0].question else {
+                    throw CheckFailure(message: "Missing files panel.", file: #filePath, line: #line)
+                }
+                try check(choice.folders && choice.several && choice.refusal(of: [file, "host/tests/corpus"]) == nil, "The panel lost its mixed choice.")
+                panels.opens[0].choose([file, "host/tests/corpus", "host/tests/none"])
+                try MainLoop.wait { !ServiceTableTests.received.isEmpty }
+                let answer = try require(ServiceTableTests.received.first, "Missing choice answer.")
+                try check(answer.handles.count == 2, "The mixed selection did not deliver both handles.")
+            }
+        },
         // Only what the person chose holds back a quit and a step that waits for work.
         Case("FilePanelsModelTests.quitWaitsForChosenFiles") {
             try withPick { host, files, panels in
@@ -218,6 +247,21 @@ enum FilePanelsModelTests {
                     throw CheckFailure(message: "The panel took a file that its filter dims.", file: #filePath, line: #line)
                 }
                 try check(reason == "the files panel takes only .csv files, and b.txt is not one" && panels.opens.count == 1, reason)
+            }
+        },
+        Case("FilePanelsModelTests.optionalPickMetadata") {
+            try ServiceTableTests.recording(.files) { host in
+                let files = try require(host.fileService, "Missing file service."), panels = ScriptedFilePanels()
+                files.filePanels = panels
+                host.apply(twoWindows())
+                try ask(pick(1, prompt: "Choose", message: "Pick CSV", directory: "/tmp"), in: 1, of: host)
+                try MainLoop.wait { !panels.opens.isEmpty }
+                guard case .open(let choice) = panels.opens[0].question else {
+                    throw CheckFailure(message: "Expected an open panel.", file: #filePath, line: #line)
+                }
+                try check(choice.prompt == "Choose" && choice.message == "Pick CSV"
+                          && choice.directory?.path == "/tmp",
+                          "Optional pick metadata was lost on the wire.")
             }
         },
     ]

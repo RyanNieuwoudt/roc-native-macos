@@ -18,10 +18,11 @@ struct QuitNotice: Equatable {
 
     enum Choice: String { case cancel = "Cancel", stay = "Don’t Quit", quitAnyway = "Quit Anyway", ok = "OK" }
 
-    private static let app = ProcessInfo.processInfo.processName
+    @MainActor private static var app: String { Menus.appName }
 
     /// What to say while `items` are on their way, or nil when the panel on
     /// screen says it.
+    @MainActor
     static func waiting(for items: [InFlight.Item], responding: Bool, canStay: Bool) -> QuitNotice? {
         var given = 0, saves = false, waits = false, copies = false, opens = false, prints = false, writes = false
         var written: [String?] = []
@@ -50,11 +51,11 @@ struct QuitNotice: Equatable {
             let what = written.isEmpty ? "Your changes" : "\(files(written)) and other changes"
             (title, done, lost) = ("\(what) are still being saved.", "they are saved", "they are not saved")
         } else if written.isEmpty, given == 0, !copies, prints {
-            (title, done, lost) = ("The app is still printing.", "macOS has every page", "some pages may not print")
+            (title, done, lost) = ("\(app) is still printing.", "macOS has every page", "some pages may not print")
         } else if written.isEmpty, given == 0, !copies {
-            (title, done, lost) = ("The app is still opening something in another app.", "it is open", "it may not open")
+            (title, done, lost) = ("\(app) is still opening something in another app.", "it is open", "it may not open")
         } else if written.isEmpty, given == 0 {
-            (title, done, lost) = ("The app is still copying.", "it is on the clipboard", "it is not copied")
+            (title, done, lost) = ("\(app) is still copying.", "it is on the clipboard", "it is not copied")
         } else if written.isEmpty {
             (title, done, lost) = ("The files that you added are still on their way.", "they are open", "they are not added")
         } else if written.count == 1 {
@@ -62,18 +63,20 @@ struct QuitNotice: Equatable {
         } else {
             (title, done, lost) = ("\(files(written)) are still being saved.", "they are saved", "the files are not saved")
         }
-        let late = waits || (saves || opens || prints) && written.isEmpty && !writes ? "This has taken more than half a minute." : "The disk has not responded for half a minute."
-        let state = responding ? "\(app) quits when \(done)." : late
-        return .init(title: title, detail: "\(state) If you quit now, \(lost).", buttons: canStay ? [.quitAnyway, .cancel] : [.quitAnyway])
+        let late = waits || (saves || opens || prints) && written.isEmpty && !writes ? "This has taken more than 30 seconds." : "The disk has not responded for 30 seconds."
+        let state = responding ? "\(app) will quit when \(done)." : late
+        // The first button is the one that Return presses.
+        return .init(title: title, detail: "\(state) If you quit now, \(lost).", buttons: canStay ? [.cancel, .quitAnyway] : [.quitAnyway])
     }
 
+    @MainActor
     static func failed(_ failures: [Failure], canStay: Bool) -> QuitNotice {
         let unsaved = failures.filter { $0.what == .file }, unprinted = failures.filter { $0.what == .print }
         let changes = failures.contains { $0.what == .changes }
         let reason = switch unsaved.last?.reason {
-        case nil where changes: "The app could not save them."
+        case nil where changes: "\(app) could not save them."
         case nil: "macOS could not print \(unprinted.count == 1 ? "it" : "them")."
-        case 0: "The app made no file."
+        case 0: "\(app) made no file."
         case 1: "The file that it comes from has changed or can’t be read."
         case 5: "The disk is full."
         case 7: "Too many files are open."
@@ -495,27 +498,36 @@ final class NativeQuitAlert: QuitAlert {
                 // Return must not lose a file.
                 button.hasDestructiveAction = true
                 button.keyEquivalent = ""
-            case .stay:
-                // The first button has Return. A button has one key, and
-                // AppKit gives Escape only to one that is named Cancel.
+            case .stay, .cancel:
+                // The first button has Return. A button has one key, so a
+                // local monitor maps Escape to it too.
+                button.keyEquivalent = "\r"
                 escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak button] event in
-                    guard event.keyCode == 53, let button else { return event }
+                    guard event.keyCode == 53, let button, let target = button.window,
+                          event.window === target || (event.window == nil && event.windowNumber == target.windowNumber) else { return event }
                     button.performClick(nil)
                     return nil
                 }
-            case .cancel, .ok: break
+            case .ok: break
             }
         }
         // A modal loop started inside a turn or a posted callback would hold
         // back the callbacks that end it.
         MainActorHop.post { [self] in
-            defer { if let escape { NSEvent.removeMonitor(escape) } }
+            defer { removeEscapeMonitor() }
             guard !ended else { return answered(nil) }
             running = true
             NSApp.comeForward()
             let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
             running = false
             answered(!ended && notice.buttons.indices.contains(index) ? notice.buttons[index] : nil)
+        }
+    }
+
+    private func removeEscapeMonitor() {
+        if let escape {
+            NSEvent.removeMonitor(escape)
+            self.escape = nil
         }
     }
 
@@ -528,6 +540,7 @@ final class NativeQuitAlert: QuitAlert {
 
     func end() {
         ended = true
+        removeEscapeMonitor()
         guard running else { return }
         NSApp.stopModal()
         // The loop looks whether it was stopped after its next event.

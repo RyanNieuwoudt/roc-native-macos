@@ -1,53 +1,105 @@
 import AppKit
 
-/// Draws what AppKit draws in the accent colour in another colour. AppKit has no property for the colour of
-/// a progress bar. The rest of the control is grey, and so is all of it in a window behind another one. A grey stays as it
-/// is, and a pixel at the edge of the accent colour gets as much of the other one as it had of that.
+/// Draws determinate tinted progress indicators directly without per-frame bitmap
+/// scraping, preserving wide-gamut colours (such as Display P3), Graphite, Reduce
+/// Transparency, Increase Contrast, and inactive-window dimming.
+@MainActor
 enum AccentSwap {
-    /// The least difference between the parts of a colour, of 255, by which it is no grey.
-    private static let leastColor = 40.0
+    static func drawBar(tint: NSColor, in indicator: NSProgressIndicator, fraction: CGFloat) {
+        let bounds = indicator.bounds
+        guard bounds.width > 0, bounds.height > 0, let context = NSGraphicsContext.current else { return }
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let isDark = indicator.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let isActive = indicator.window.map { $0.isKeyWindow || $0.isMainWindow } ?? true
 
-    /// Runs `drawing` into a picture of its own, and puts that into `view` with `color` in the place of the accent colour.
-    @MainActor
-    static func draw(_ color: NSColor, in view: NSView, _ drawing: () -> Void) {
-        let bounds = view.bounds, scale = max(1, view.window?.backingScaleFactor ?? 1)
-        let (wide, high) = (Int((bounds.width * scale).rounded(.up)), Int((bounds.height * scale).rounded(.up)))
-        guard wide > 0, high > 0, let color = color.usingColorSpace(.sRGB), let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let picture = CGContext(data: nil, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let data = picture.data else { return drawing() }
-        picture.scaleBy(x: scale, y: scale)
-        if view.isFlipped {
-            picture.translateBy(x: 0, y: CGFloat(high) / scale)
-            picture.scaleBy(x: 1, y: -1)
+        let thickness: CGFloat = switch indicator.controlSize {
+        case .mini: 3
+        case .small: 5
+        default: 6
         }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: picture, flipped: view.isFlipped)
-        drawing()
-        NSGraphicsContext.restoreGraphicsState()
-        swap(UnsafeMutableBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: wide * high * 4),
-             for: [color.redComponent, color.greenComponent, color.blueComponent].map { Double($0) * 255 })
-        guard let image = picture.makeImage() else { return }
-        let size = NSSize(width: CGFloat(wide) / scale, height: CGFloat(high) / scale)
-        NSImage(cgImage: image, size: size).draw(in: NSRect(origin: bounds.origin, size: size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        let trackHeight = min(bounds.height, thickness)
+        let trackRect = NSRect(x: bounds.minX, y: bounds.midY - trackHeight / 2, width: bounds.width, height: trackHeight)
+        let radius = trackHeight / 2
+        let trackPath = NSBezierPath(roundedRect: trackRect, xRadius: radius, yRadius: radius)
+
+        context.saveGraphicsState()
+        defer { context.restoreGraphicsState() }
+
+        let trackColor: NSColor
+        if reduceTransparency {
+            if isDark {
+                trackColor = NSColor(srgbRed: increaseContrast ? 0.16 : 0.22,
+                                     green: increaseContrast ? 0.16 : 0.22,
+                                     blue: increaseContrast ? 0.18 : 0.24, alpha: 1)
+            } else {
+                trackColor = NSColor(srgbRed: increaseContrast ? 0.80 : 0.88,
+                                     green: increaseContrast ? 0.80 : 0.88,
+                                     blue: increaseContrast ? 0.82 : 0.89, alpha: 1)
+            }
+        } else {
+            trackColor = NSColor.labelColor.withAlphaComponent(increaseContrast ? 0.22 : (isDark ? 0.16 : 0.10))
+        }
+        trackColor.setFill()
+        trackPath.fill()
+
+        if fraction > 0 {
+            let clamped = min(1, fraction)
+            let fillWidth = min(trackRect.width, max(trackHeight, trackRect.width * clamped))
+            let fillX = indicator.userInterfaceLayoutDirection == .rightToLeft ? trackRect.maxX - fillWidth : trackRect.minX
+            let fillRect = NSRect(x: fillX, y: trackRect.minY, width: fillWidth, height: trackRect.height)
+            context.saveGraphicsState()
+            trackPath.addClip()
+            (isActive ? tint : NSColor.systemGray).setFill()
+            NSBezierPath(roundedRect: fillRect, xRadius: radius, yRadius: radius).fill()
+            context.restoreGraphicsState()
+        }
+
+        if increaseContrast {
+            let borderPath = NSBezierPath(roundedRect: trackRect.insetBy(dx: 0.5, dy: 0.5), xRadius: max(0, radius - 0.5), yRadius: max(0, radius - 0.5))
+            borderPath.lineWidth = 1
+            NSColor.secondaryLabelColor.setStroke()
+            borderPath.stroke()
+        }
     }
 
-    /// The pixels are premultiplied sRGB. The most colourful one is all accent colour.
-    static func swap(_ pixels: UnsafeMutableBufferPointer<UInt8>, for color: [Double]) {
-        var most = leastColor, accent: [Double] = []
-        for at in stride(from: 0, to: pixels.count, by: 4) {
-            let (red, green, blue) = (Double(pixels[at]), Double(pixels[at + 1]), Double(pixels[at + 2]))
-            let range = max(red, green, blue) - min(red, green, blue)
-            if range > most { (most, accent) = (range, [red, green, blue].map { $0 * 255 / Double(pixels[at + 3]) }) }
+    static func drawRing(tint: NSColor, in indicator: NSProgressIndicator, fraction: CGFloat) {
+        let bounds = indicator.bounds
+        let side = min(bounds.width, bounds.height)
+        guard side > 2, let context = NSGraphicsContext.current else { return }
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let isDark = indicator.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let isActive = indicator.window.map { $0.isKeyWindow || $0.isMainWindow } ?? true
+
+        let lineWidth: CGFloat = max(1.5, min(3, side * 0.14))
+        let radius = side / 2 - lineWidth / 2
+        let center = NSPoint(x: bounds.midX, y: bounds.midY)
+
+        context.saveGraphicsState()
+        defer { context.restoreGraphicsState() }
+
+        let trackColor: NSColor
+        if reduceTransparency {
+            trackColor = NSColor(white: isDark ? (increaseContrast ? 0.18 : 0.24) : (increaseContrast ? 0.78 : 0.88), alpha: 1)
+        } else {
+            trackColor = NSColor.labelColor.withAlphaComponent(increaseContrast ? 0.24 : (isDark ? 0.18 : 0.12))
         }
-        guard accent.count == 3 else { return }
-        let grey = accent.reduce(0, +) / 3, apart = accent.map { $0 - grey }, length = apart.reduce(0) { $0 + $1 * $1 }
-        for at in stride(from: 0, to: pixels.count, by: 4) {
-            let share = (0..<3).reduce(0) { $0 + Double(pixels[at + $1]) * apart[$1] } / length
-            guard share > 0.004 else { continue }
-            for part in 0..<3 {
-                let shown = Double(pixels[at + part]) + share * (color[part] - accent[part])
-                pixels[at + part] = UInt8(max(0, min(Double(pixels[at + 3]), shown)).rounded())
-            }
-        }
+        let track = NSBezierPath()
+        track.lineWidth = lineWidth
+        track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360, clockwise: false)
+        trackColor.setStroke()
+        track.stroke()
+
+        guard fraction > 0 else { return }
+        let startAngle: CGFloat = 90
+        let sweep = min(1, fraction) * 360
+        let endAngle = indicator.isFlipped ? startAngle + sweep : startAngle - sweep
+        let arc = NSBezierPath()
+        arc.lineWidth = lineWidth
+        arc.lineCapStyle = .round
+        arc.appendArc(withCenter: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: !indicator.isFlipped)
+        (isActive ? tint : NSColor.systemGray).setStroke()
+        arc.stroke()
     }
 }

@@ -23,6 +23,7 @@ import pf.Signals exposing [OrderedTable]
 import pf.Sqlite
 import pf.Tea exposing [Cmd, Sub, View]
 import pf.TeaUi as Ui
+import pf.Versioned
 import pf.Worker
 import time.GregorianDate
 import Look
@@ -75,7 +76,7 @@ Model : {
 	draft : Str,
 	early : List(Str),
 	links : List(Target),
-	notes : Dict(U64, Str),
+	notes : Versioned(Dict(U64, Str)),
 	filter : Todos.Filter,
 	loading : Loading,
 	unsaved : Todos.Unsaved,
@@ -83,6 +84,7 @@ Model : {
 	leaving : Ui.AlertPresentation,
 	not_postponed : U64,
 	reminders : Reminders.Round,
+	reminders_rev : U64,
 	message : Str,
 	calendar_clock : CalendarClock,
 	selected_only : [One(U64), NotOne],
@@ -133,7 +135,7 @@ initial_model = |boot| {
 	draft: "",
 	early: [],
 	links: [],
-	notes: Dict.empty(),
+	notes: Versioned.new(1, Dict.empty()),
 	filter: All,
 	loading: Reading,
 	unsaved: Todos.Unsaved.none,
@@ -141,6 +143,7 @@ initial_model = |boot| {
 	leaving: Dismissed,
 	not_postponed: 0,
 	reminders: Reminders.Round.none,
+	reminders_rev: 0,
 	message: "",
 	calendar_clock: calendar_reading(boot),
 	selected_only: NotOne,
@@ -166,8 +169,21 @@ subscriptions = |model| Tea.subs([
 	Tea.guard_leave(at_risk(model) != ""),
 ])
 
+EffectSnapshot : {
+	unsaved_job : U64,
+	reminder_round : U64,
+	reminder_step : Reminders.Step,
+	was_shown : Bool,
+}
+
 update : Model, Msg -> (Model, Cmd(Msg))
 update = |before, msg| {
+	was_effects = {
+		unsaved_job: before.unsaved.job,
+		reminder_round: before.reminders.round,
+		reminder_step: before.reminders.step,
+		was_shown: Todos.has_any(before.filter, { open: before.open, total: before.todos.len() }),
+	}
 	started = { ..before, todos_patch: Same }
 	(after, direct_cmd) = match msg {
 		Loaded(answer) => apply_loaded_cmd(started, answer)
@@ -211,29 +227,28 @@ update = |before, msg| {
 		IslandEvent(event) => apply_island_event(started, event)
 		NoOp => (started, Tea.none())
 	}
-	settle_effects(before, after, direct_cmd)
+	settle_effects(was_effects, after, direct_cmd)
 }
 
 ## Reconcile derived side effects (save worker, reminders round, press-news notifications)
 ## whenever `update` transitions from `before` to `after`.
-settle_effects : Model, Model, Cmd(Msg) -> (Model, Cmd(Msg))
+settle_effects : EffectSnapshot, Model, Cmd(Msg) -> (Model, Cmd(Msg))
 settle_effects = |before, after, direct_cmd| {
 	save_cmd =
-		if after.unsaved.job != before.unsaved.job and !after.unsaved.sent.is_empty() {
+		if after.unsaved.job != before.unsaved_job and !after.unsaved.sent.is_empty() {
 			Tea.send(Shelf.save.ask(after.unsaved.sent), |answer| Saved(answer))
 		} else {
 			Tea.none()
 		}
 	reminder_cmd =
-		if after.reminders.round != before.reminders.round or after.reminders.step != before.reminders.step {
+		if after.reminders.round != before.reminder_round or after.reminders.step != before.reminder_step {
 			reminder_step_cmd(after.reminders.step)
 		} else {
 			Tea.none()
 		}
-	was_shown = Todos.has_any(before.filter, { open: before.open, total: before.todos.len() })
 	now_shown = Todos.has_any(after.filter, { open: after.open, total: after.todos.len() })
 	synced_after =
-		if !was_shown and now_shown {
+		if !before.was_shown and now_shown {
 			{ ..after, todos_patch: Reset }
 		} else {
 			after
@@ -283,7 +298,7 @@ apply_loaded_cmd = |model, answer| match answer.map_ok(|found| Todos.all_from_ce
 		}
 		($cur, Tea.batch($cmds))
 	}
-	Ok(Err(NotATask)) => ({ ..model, loading: Failed("This version of To-Do can't read one of the tasks, so it changes none. Open them with the version that saved them.") }, Tea.none())
+	Ok(Err(NotATask)) => ({ ..model, loading: Failed("This version of To-Do can’t read one of the tasks, so it changes none. Open them with the version that saved them.") }, Tea.none())
 	Err(problem) => ({ ..model, loading: Failed(explain(problem)) }, Tea.none())
 }
 
@@ -403,7 +418,7 @@ presses_in = |links| links.count_if(
 explain : Worker.Error(Str) -> Str
 explain = |problem| match problem {
 	Failed(why) => why
-	_ => "The tasks can't be read or written."
+	_ => "The tasks can’t be read or written."
 }
 
 calendar_reading : App.Boot -> CalendarClock
@@ -448,13 +463,28 @@ apply_island_event = |model, event| match event {
 	Retitle(id, typed) => (edit_by_id(model, id, |was| Todos.retitle(was, typed)), Tea.none())
 	Remove(id) => (apply_removed(model, id), Tea.none())
 	OpenDetails(id) => match model.todos.get(id) {
-		Ok(task) => ({ ..model, notes: if (model.notes.contains(id)) model.notes else model.notes.insert(id, task.notes) }, Tea.none())
+		Ok(task) =>
+			if model.notes.value().contains(id) {
+				(model, Tea.none())
+			} else {
+				(notes, notes_token) = model.notes.take()
+				({ ..model, notes: Versioned.commit(notes_token, notes.insert(id, task.notes)) }, Tea.none())
+			}
 		Err(_) => (model, Tea.none())
 	}
-	CloseDetails(id) => ({ ..model, notes: model.notes.remove(id) }, Tea.none())
-	DiscardDetails(id) => ({ ..model, notes: model.notes.remove(id) }, Tea.none())
-	WriteNotes(id, notes) => ({ ..model, notes: model.notes.insert(id, notes) }, Tea.none())
-	SaveNotes(id) => match model.notes.get(id) {
+	CloseDetails(id) => {
+		(notes, notes_token) = model.notes.take()
+		({ ..model, notes: Versioned.commit(notes_token, notes.remove(id)) }, Tea.none())
+	}
+	DiscardDetails(id) => {
+		(notes, notes_token) = model.notes.take()
+		({ ..model, notes: Versioned.commit(notes_token, notes.remove(id)) }, Tea.none())
+	}
+	WriteNotes(id, text) => {
+		(notes, notes_token) = model.notes.take()
+		({ ..model, notes: Versioned.commit(notes_token, notes.insert(id, text)) }, Tea.none())
+	}
+	SaveNotes(id) => match model.notes.value().get(id) {
 		Ok(notes) => (edit_by_id(model, id, |was| { ..was, notes }), Tea.none())
 		Err(_) => (model, Tea.none())
 	}
@@ -488,7 +518,7 @@ at_risk : Model -> Str
 at_risk = |model| match (model.unsaved.trouble, model.loading) {
 	(Trouble(why), _) => why
 	(_, Failed(why)) if !model.early.is_empty() or presses_in(model.links) > 0 => why
-	_ => if (model.notes.to_list().any(|(id, typed)| model.todos.get(id).map_ok(|task| task.notes != typed) == Ok(Bool.True))) "The notes of a task are not saved." else ""
+	_ => if (model.notes.value().to_list().any(|(id, typed)| model.todos.get(id).map_ok(|task| task.notes != typed) == Ok(Bool.True))) "The notes of a task are not saved." else ""
 }
 
 quit_detail : Str -> Str
@@ -796,7 +826,11 @@ apply_reminder_answer = |model, answer| {
 		Ok(Stopped) => model.reminders.stopped()
 		Err(SampleFailed) => model.reminders.stopped()
 	}
-	{ ..model, reminders: next_round }
+	reminders_rev = match answer {
+		Ok(Permitted(_)) | Ok(Looked(_)) | Ok(Refused(_)) => model.reminders_rev + 1
+		_ => model.reminders_rev
+	}
+	{ ..model, reminders: next_round, reminders_rev }
 }
 
 permitted : Try(Notifications.Permission, Notifications.Error) -> ReminderAnswer
@@ -956,13 +990,12 @@ task_list = |model, counts| Ui.vstack(
 			),
 		),
 		if Todos.has_any(model.filter, counts) {
-			rnotes = reminder_notes_for(model)
 			# tag::todos-island[]
 			Tea.lazy(
-				island_lazy_key(model, rnotes),
+				island_lazy_key(model),
 				|| Tea.island({
 					key: "todos-list",
-					props: island_props(model, rnotes),
+					props: island_props(model, reminder_notes_for(model)),
 					mount: TaskListIsland.mount,
 					on_emit: |event| IslandEvent(event),
 				}),
@@ -977,11 +1010,12 @@ task_list = |model, counts| Ui.vstack(
 )
 
 reminder_notes_for : Model -> Dict(U64, Reminders.Note)
-reminder_notes_for = |model|
-	if model.notes.is_empty() {
+reminder_notes_for = |model| {
+	notes = model.notes.value()
+	if notes.is_empty() {
 		Dict.empty()
 	} else {
-		model.notes.to_list().fold(
+		notes.to_list().fold(
 			Dict.empty(),
 			|acc, (id, _)| match model.todos.get(id) {
 				Ok(task) => acc.insert(id, Reminders.note(task, model.reminders))
@@ -989,12 +1023,11 @@ reminder_notes_for = |model|
 			},
 		)
 	}
-
-island_lazy_key : Model, Dict(U64, Reminders.Note) -> Str
-island_lazy_key = |model, rnotes| {
-	notes_key = if (model.notes.is_empty()) "" else Str.inspect((model.notes, rnotes))
-	"${model.todos_rev.to_str()}|${model.sync_seq.to_str()}|${Todos.filter_name(model.filter)}|${model.select_cmd.seq.to_str()}|${GregorianDate.to_text(model.calendar_clock.today)}|${GregorianDate.to_text(model.calendar_clock.next_morning)}|${Str.inspect(model.calendar_clock.region)}|${notes_key}"
 }
+
+island_lazy_key : Model -> Str
+island_lazy_key = |model|
+	"${model.todos_rev.to_str()}|${model.sync_seq.to_str()}|${Todos.filter_name(model.filter)}|${model.select_cmd.seq.to_str()}|${GregorianDate.to_text(model.calendar_clock.today)}|${GregorianDate.to_text(model.calendar_clock.next_morning)}|${Str.inspect(model.calendar_clock.region)}|${model.notes.rev().to_str()}|${model.reminders_rev.to_str()}"
 
 island_props : Model, Dict(U64, Reminders.Note) -> TaskListIsland.Props
 island_props = |model, rnotes| {
@@ -1013,7 +1046,7 @@ island_props = |model, rnotes| {
 		todos_rev: model.todos_rev,
 		todos_sync,
 		filter: model.filter,
-		notes: model.notes,
+		notes: model.notes.value(),
 		reminder_notes: rnotes,
 		today: model.calendar_clock.today,
 		next_morning: model.calendar_clock.next_morning,

@@ -63,7 +63,8 @@ final class MediaService: ServiceHandler {
             increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast,
             reduceMotion: workspace.accessibilityDisplayShouldReduceMotion,
             reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency,
-            invertColors: workspace.accessibilityDisplayShouldInvertColors)
+            invertColors: workspace.accessibilityDisplayShouldInvertColors,
+            differentiateWithoutColor: workspace.accessibilityDisplayShouldDifferentiateWithoutColor)
     }
 
     /// The system says that a setting changed, perhaps one the app does not ask for.

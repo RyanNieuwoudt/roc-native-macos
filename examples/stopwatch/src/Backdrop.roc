@@ -1,3 +1,4 @@
+import pf.SystemFacts
 import pf.TeaUi as Ui
 
 ## Folds of coloured light behind the whole window. They drift, and flow while a clock runs.
@@ -23,13 +24,31 @@ Backdrop := [].{
 	)
 
 	# end::backdrop[]
-	## A part of the page that lets the backdrop through.
-	card : Ui.View(msg) -> Ui.View(msg)
-	card = |content| Ui.overlay(
-		{ sized_by: Foreground, vertical: Fill, padding: Axes({ horizontal: 14, vertical: 10 }) },
-		Ui.box({ fill: Solid(Backdrop.shade(glass)), opacity: 0.5, radius: 12, width: Fill, height: Fill }, Ui.empty()),
-		content,
-	)
+	## Use opaque system colors when Reduce Transparency or Increase Contrast is on.
+	solid : SystemFacts -> Bool
+	solid = |facts| facts.contrast == Increased or facts.transparency == Reduced
+
+	## A part of the page that lets the backdrop through, or turns opaque when asked.
+	card : SystemFacts, Ui.View(msg) -> Ui.View(msg)
+	card = |facts, content| {
+		backing =
+			if Backdrop.solid(facts) {
+				Ui.box({ fill: WindowBackground, border: Line({ color: Separator, width: 1 }), radius: 12, width: Fill, height: Fill }, Ui.empty())
+			} else {
+				Ui.box({ fill: Solid(Backdrop.shade(glass)), opacity: 0.5, radius: 12, width: Fill, height: Fill }, Ui.empty())
+			}
+		Ui.overlay(
+			{ sized_by: Foreground, vertical: Fill, padding: Axes({ horizontal: 14, vertical: 10 }) },
+			backing,
+			content,
+		)
+	}
+
+	label_for : SystemFacts -> Ui.Color
+	label_for = |facts| if (Backdrop.solid(facts)) Label else Backdrop.label
+
+	secondary_for : SystemFacts -> Ui.Color
+	secondary_for = |facts| if (Backdrop.solid(facts)) SecondaryLabel else Backdrop.secondary
 
 	label : Ui.Color
 	label = Backdrop.shade(ink)

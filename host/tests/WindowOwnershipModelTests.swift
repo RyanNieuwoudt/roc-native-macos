@@ -406,6 +406,35 @@ enum WindowOwnershipModelTests {
                 try MainLoop.wait { exits == 1 }
             }
         },
+        Case("WindowOwnershipModelTests.quitOnLastCloseFalseKeepsAppAlive") {
+            try AlertTests.withHost { host in
+                var exits = 0
+                host.terminateApplication = { exits += 1 }
+                host.apply([0] + AlertTests.elem("ui-windows", 1, in: 0)
+                           + AlertTests.attr("quit-on-last-close", "false", at: 1)
+                           + document(10, title: "Only"))
+                host.apply([0] + AlertTests.remove(10))
+                try check(host.canTurn() && host.documentWindows.isEmpty && !host.lifecycle.quitOnLastClose && exits == 0,
+                          "Closing the last window ended the app despite quit-on-last-close=false.")
+                let requests = OpenRequests()
+                try check(!host.reopen(requests) && requests.waiting.map(\.asked) == [.reopened],
+                          "Reopening with no open windows did not queue Reopened.")
+                host.apply([0] + document(20, title: "Again"))
+                try check(host.canTurn() && host.documentWindows.count == 1 && host.documentWindows[0].window.title == "Again",
+                          "Could not open a new window after closing the last one.")
+                host.apply([0] + AlertTests.remove(20))
+                try check(host.canTurn() && host.documentWindows.isEmpty && exits == 0,
+                          "Closing the reopened window ended the app.")
+                host.lifecycleCommands.append(.quit)
+                host.settleWindowLifecycle()
+                try MainLoop.wait { exits == 1 }
+            }
+        },
+        Case("WindowOwnershipModelTests.rejectsInvalidQuitOnLastClose", fatalMessage: "ui-windows: invalid quit-on-last-close \"maybe\"") {
+            HostSplitTests.makeHost().apply([0] + AlertTests.elem("ui-windows", 1, in: 0)
+                                            + AlertTests.attr("quit-on-last-close", "maybe", at: 1)
+                                            + document(10, title: "Only"))
+        },
     ]
 
     private static let ownershipCases: [Case] = [

@@ -3,6 +3,7 @@ import pf.Files exposing [File]
 import pf.Format
 import pf.SystemFacts
 import pf.TeaUi as Ui
+import pf.Versioned
 import pf.Worker
 import logic.Eq
 import logic.Leave
@@ -81,6 +82,7 @@ Store := [].{
 		playback : {
 			player : Media.Player,
 			queue : Queue(Track),
+			queue_rev : U64,
 			wanted : Wanted,
 			volume : I64,
 			measured : { track : U64, db : I64 },
@@ -102,7 +104,7 @@ Store := [].{
 			shader_status : Ui.ShaderStatus,
 		},
 		presets : {
-			mine : List(Preset.Doc),
+			mine : Versioned(List(Preset.Doc)),
 			chosen : Str,
 			editor : Editor,
 			importing : Importing,
@@ -265,6 +267,7 @@ Store := [].{
 		playback: {
 			player: { ..Media.stopped, generation: Queue.generation(Store.first_queue) },
 			queue: Store.first_queue,
+			queue_rev: 0,
 			wanted: NothingWanted,
 			volume: Prefs.defaults.volume,
 			measured: { track: 0, db: -60 },
@@ -286,7 +289,7 @@ Store := [].{
 			shader_status: NoShader,
 		},
 		presets: {
-			mine: [],
+			mine: Versioned.new(1, []),
 			chosen: Prefs.defaults.preset,
 			editor: Store.editing(Library.default),
 			importing: NotImporting,
@@ -318,6 +321,7 @@ Store := [].{
 			playback: {
 				player: { ..Media.stopped, generation: Queue.generation(queue) },
 				queue,
+				queue_rev: 0,
 				wanted: NothingWanted,
 				volume: saved_prefs.volume,
 				measured: { track: 0, db: -60 },
@@ -339,7 +343,7 @@ Store := [].{
 				shader_status: NoShader,
 			},
 			presets: {
-				mine,
+				mine: Versioned.new(1, mine),
 				chosen: chosen.id,
 				editor: Store.editing(chosen),
 				importing: NotImporting,
@@ -464,7 +468,7 @@ Store := [].{
 			}
 		}
 		DeletePromptAsked => {
-			deleting = match Library.find(model.presets.mine, model.presets.chosen) {
+			deleting = match Library.find(model.presets.mine.value(), model.presets.chosen) {
 				Ok(preset) => Removing({ id: preset.id, name: preset.name })
 				Err(_) => Keeping
 			}
@@ -740,9 +744,9 @@ Store := [].{
 	not_opened = |why|
 		match why {
 			NoDisk(disk) => "the disk ${disk} is not connected"
-			FileGone => "macOS can't find the file. If you still have it, add it again"
+			FileGone => "macOS can’t find the file. If you still have it, add it again"
 			Missing => "Music has no record of where the file is. Add it again"
-			NotPermitted => "macOS doesn't let Music read the file. Add it again"
+			NotPermitted => "macOS doesn’t let Music read the file. Add it again"
 			TooManyHandles => "Music has too many files open. Quit Music and open it again"
 			_ => "the file could not be read. Try again, or add it again"
 		}
@@ -845,7 +849,11 @@ Store := [].{
 			LyricFile => {
 				updated = {
 					..model,
-					playback: { ..model.playback, queue: Queue.changed(model.playback.queue, entry, |t| { ..t, lyrics: Reading(file.name()) }) },
+					playback: {
+						..model.playback,
+						queue: Queue.changed(model.playback.queue, entry, |t| { ..t, lyrics: Reading(file.name()) }),
+						queue_rev: model.playback.queue_rev + 1,
+					},
 					lyrics: { ..model.lyrics, reads: model.lyrics.reads.drop_if(|r| r.entry == entry).append({ entry, file }) },
 					window: { ..model.window, notice: "Reading ${file.name()}…" },
 				}
@@ -927,11 +935,17 @@ Store := [].{
 	## player that was playing is told to play it. A song of an earlier launch
 	## is opened first, and `song_opened` loads it.
 	moved : Model, Queue(Track), Queue(Track) -> Step
-	moved = |model, before, after|
+	moved = |model, before, after| {
+		tracked =
+			if Queue.generation(before) != Queue.generation(after) or Queue.len(before) != Queue.len(after) {
+				{ ..model, playback: { ..model.playback, queue_rev: model.playback.queue_rev + 1 } }
+			} else {
+				model
+			}
 		if Queue.generation(before) == Queue.generation(after) {
-			pure(model)
+			pure(tracked)
 		} else {
-			player = model.playback.player
+			player = tracked.playback.player
 			match Queue.current(after) {
 				Ok(entry) => {
 					chosen = { ..player, position_ms: 0, duration_ms: 0, generation: Queue.generation(after), status: if (player.status == Playing) Playing else Stopped }
@@ -940,26 +954,27 @@ Store := [].{
 						Err(NotOpen) => [Stop]
 					}
 					updated = Store.opening_of({
-						..model,
-						playback: { ..model.playback, player: chosen },
-						lyrics: { ..model.lyrics, reading_all: Bool.False },
+						..tracked,
+						playback: { ..tracked.playback, player: chosen },
+						lyrics: { ..tracked.lyrics, reading_all: Bool.False },
 					})
 					with_out(updated, told.map(|c| Audio(c)))
 				}
 				Err(_) => with_out(
 					{
-						..model,
+						..tracked,
 						playback: {
-							..model.playback,
+							..tracked.playback,
 							player: { ..Media.stopped, generation: Queue.generation(after), reset: player.reset },
 							wanted: NothingWanted,
 						},
-						lyrics: { ..model.lyrics, wanted: NothingWanted },
+						lyrics: { ..tracked.lyrics, wanted: NothingWanted },
 					},
 					[Audio(Stop)],
 				)
 			}
 		}
+	}
 
 	## A queue move: the queue after it, then the load.
 	queue_moved : Model, (Queue(Track) -> Queue(Track)) -> Step
@@ -1283,7 +1298,7 @@ Store := [].{
 	## editor is open, so every edit is seen as it is made; otherwise the
 	## chosen one.
 	shown : Model -> Preset.Doc
-	shown = |model| if (model.window.panel == "Editor") model.presets.editor.draft else Library.find(model.presets.mine, model.presets.chosen) ?? Library.default
+	shown = |model| if (model.window.panel == "Editor") model.presets.editor.draft else Library.find(model.presets.mine.value(), model.presets.chosen) ?? Library.default
 
 	## What the surface said its shaders are doing. A stage that does not
 	## compile is named, with its line and message, in the notice; the
@@ -1345,7 +1360,7 @@ Store := [].{
 	## The chosen preset, and the editor follows, so it always edits what is chosen.
 	chose : Model, Str -> Model
 	chose = |model, id|
-		match Library.find(model.presets.mine, id) {
+		match Library.find(model.presets.mine.value(), id) {
 			Ok(preset) => {
 				..model,
 				presets: { ..model.presets, chosen: preset.id, editor: Store.editing(preset) },
@@ -1458,10 +1473,10 @@ Store := [].{
 	saved : Model -> Model
 	saved = |model| {
 		editor = model.presets.editor
-		match Store.prepare_save(model.presets.mine, editor, SaveAs) {
+		match Store.prepare_save(model.presets.mine.value(), editor, SaveAs) {
 			Ok({ mine: kept, saved: preset }) => {
 				..model,
-				presets: { ..model.presets, mine: kept, chosen: preset.id, editor: Store.editing(preset) },
+				presets: { ..model.presets, mine: model.presets.mine.replace(kept), chosen: preset.id, editor: Store.editing(preset) },
 				window: { ..model.window, notice: "Saved ${preset.name}." },
 			}
 			Err(problems) => { ..model, presets: { ..model.presets, editor: { ..editor, problems } } }
@@ -1514,7 +1529,7 @@ Store := [].{
 		if decision == Keep {
 			return pure(model)
 		}
-		match (Store.prepare_save(model.presets.mine, editor, SaveOnClose), decision) {
+		match (Store.prepare_save(model.presets.mine.value(), editor, SaveOnClose), decision) {
 			(Ok({ mine: kept, saved: preset }), SaveThenLoad(wanted)) => {
 				updated = {
 					..model,
@@ -1528,7 +1543,7 @@ Store := [].{
 					},
 					presets: {
 						..model.presets,
-						mine: kept,
+						mine: model.presets.mine.replace(kept),
 						chosen: match wanted {
 							Blank | Import(_) => preset.id
 							_ => model.presets.chosen
@@ -1564,10 +1579,10 @@ Store := [].{
 	duplicated : Model -> Model
 	duplicated = |model| {
 		editor = model.presets.editor
-		match if (editor.valid_text) Library.duplicated(model.presets.mine, editor.draft) else Err(editor.problems) {
+		match if (editor.valid_text) Library.duplicated(model.presets.mine.value(), editor.draft) else Err(editor.problems) {
 			Ok({ mine: kept, saved: copy }) => {
 				..model,
-				presets: { ..model.presets, mine: kept, chosen: copy.id, editor: Store.editing(copy) },
+				presets: { ..model.presets, mine: model.presets.mine.replace(kept), chosen: copy.id, editor: Store.editing(copy) },
 				window: { ..model.window, notice: "Saved ${copy.name}." },
 			}
 			Err(problems) => Store.set_panel(
@@ -1587,11 +1602,12 @@ Store := [].{
 		if Library.is_builtin(id) {
 			set_notice(model, "Built-in presets cannot be deleted.")
 		} else {
+			(mine, mine_token) = model.presets.mine.take()
 			{
 				..model,
 				presets: {
 					..model.presets,
-					mine: Library.removed(model.presets.mine, id),
+					mine: Versioned.commit(mine_token, Library.removed(mine, id)),
 					chosen: Library.default.id,
 					editor: Store.editing(Library.default),
 				},
@@ -1628,12 +1644,12 @@ Store := [].{
 				pure(set_notice(done, "Could not import ${name}: ${why}."))
 			}
 			Ok(preset) =>
-				match Library.saved_as(done.presets.mine, preset, preset.name) {
+				match Library.saved_as(done.presets.mine.value(), preset, preset.name) {
 					Ok({ mine: kept, saved: added }) =>
 						Store.replace(
 							{
 								..done,
-								presets: { ..done.presets, mine: kept },
+								presets: { ..done.presets, mine: done.presets.mine.replace(kept) },
 								window: { ..done.window, notice: "Imported ${added.name}." },
 							},
 							Preset(added.id),
@@ -1756,7 +1772,7 @@ expect {
 	text_step = Store.edited_text(started, Preset.encode({ ..Library.ember_tunnel, id: Library.blank.id, name: Library.blank.name }))
 	named = Store.named_as(text_step, "Ember Tunnel")
 	saved = Store.saved(named)
-	mine = saved.presets.mine
+	mine = saved.presets.mine.value()
 	round_trip = Store.chose(Store.chose(saved, Library.scope.id), Library.ember_tunnel.id)
 	mine == [Library.ember_tunnel]
 		and saved.presets.chosen == "user.ember-tunnel"
@@ -1786,7 +1802,7 @@ expect {
 	typed = "{\"version\": 2}"
 	after_text = Store.edited_text(Store.chose(Store.initial, Library.scope.id), typed)
 	after = Store.duplicated(after_text)
-	after.presets.editor == after_text.presets.editor and after.presets.mine == []
+	after.presets.editor == after_text.presets.editor and after.presets.mine.value() == []
 }
 
 ## Save on close emits the edited preset and selected ID before requesting exit.
@@ -1819,7 +1835,7 @@ expect {
 	kept = { ..editor, problems: [{ field: "name", problem: "is longer than 40 UTF-8 bytes" }] }
 	save_as = Store.saved({ ..Store.initial, presets: { ..Store.initial.presets, editor } })
 	quit = Store.save_and_close(asking(editor))
-	save_as.presets.mine == []
+	save_as.presets.mine.value() == []
 		and save_as.presets.editor == kept
 		and quit.model.window.leave == Open
 		and quit.model.presets.editor == kept

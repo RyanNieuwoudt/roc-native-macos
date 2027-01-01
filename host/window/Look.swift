@@ -88,9 +88,8 @@ extension Host {
     }
 
     /// The font a text's `text-style`, `font-size`, `weight` and `design`
-    /// name. The style's own font when nothing overrides it; otherwise the
-    /// system face at the style's (or the fixed) size, in the named weight
-    /// (`standard` being the style's: bold for a headline, else regular).
+    /// name. When `weight` is `standard`, preserves the text style's AppKit
+    /// weight, symbolic traits, and optical size while applying design or size.
     static func font(_ attrs: [String: String], in fonts: FontScope) -> NSFont {
         let styleWord = attrs["text-style"] ?? "body"
         let base = NSFont.preferredFont(forTextStyle: textStyle(styleWord))
@@ -99,9 +98,10 @@ extension Host {
         if let packaged = attrs["font"] { return PackagedFonts.font(packaged, size: size) }
         let weightWord = attrs["weight"] ?? "standard"
         let design = fonts.design(attrs["design"])
-        if weightWord == "standard" && design == "proportional" && sizeWord == "standard" { return base }
-        let weight = weightWord == "standard" && styleWord == "headline" ? "bold" : weightWord
-        return FontWords.font(size: size, weight: weight, design: design)
+        if weightWord == "standard" {
+            return FontScope.styled(base, size: size, design: design)
+        }
+        return FontWords.font(size: size, weight: weightWord, design: design)
     }
 
     static func textAlignment(_ word: String) -> NSTextAlignment {

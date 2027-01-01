@@ -129,6 +129,33 @@ private final class CornerDrag {
     }
 }
 
+extension NSWindow {
+    /// Wait until the window server knows this window's current frame, so posted
+    /// mouse events round-trip back to the same window coordinates.
+    func syncWindowServerFrame() {
+        guard isVisible, windowNumber > 0 else { return }
+        CATransaction.flush()
+        let probe = NSPoint(x: 100, y: 100)
+        let trackingMode = RunLoop.Mode("NSEventTrackingRunLoopMode")
+        let deadline = HostClock.now() + 1_000_000_000
+        var pause = timespec(tv_sec: 0, tv_nsec: 2_000_000)
+        while HostClock.now() < deadline {
+            guard let event = NSEvent.mouseEvent(
+                with: .mouseMoved, location: probe, modifierFlags: [], timestamp: 0,
+                windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+            ) else { return }
+            NSApp.postEvent(event, atStart: true)
+            if let got = NSApp.nextEvent(matching: .mouseMoved, until: nil, inMode: trackingMode, dequeue: true),
+               got.windowNumber == windowNumber,
+               abs(got.locationInWindow.x - probe.x) < 0.5,
+               abs(got.locationInWindow.y - probe.y) < 0.5 {
+                return
+            }
+            nanosleep(&pause, nil)
+        }
+    }
+}
+
 extension WindowHost {
     /// Give the window this content size as a person does. Says so when it stops at
     /// another width than the page allows.

@@ -42,15 +42,16 @@ enum MediaServiceTests {
     static let cases: [Case] = [
         Case("MediaServiceTests.systemFactQueries") {
             let allOn = MediaFacts(dark: true, increaseContrast: true, reduceMotion: true,
-                                   reduceTransparency: true, invertColors: true)
+                                   reduceTransparency: true, invertColors: true, differentiateWithoutColor: true)
             let allOff = MediaFacts(dark: false, increaseContrast: false, reduceMotion: false,
-                                    reduceTransparency: false, invertColors: false)
+                                    reduceTransparency: false, invertColors: false, differentiateWithoutColor: false)
             for (enabled, disabled) in [
                 ("(PREFERS-color-scheme: Dark )", light),
                 ("(prefers-contrast: more)", "(prefers-contrast: no-preference)"),
                 (motion, "(prefers-reduced-motion: no-preference)"),
                 ("(prefers-reduced-transparency: reduce)", "(prefers-reduced-transparency: no-preference)"),
                 ("(inverted-colors: inverted)", "(inverted-colors: none)"),
+                ("(prefers-differentiate-without-color: differentiate)", "(prefers-differentiate-without-color: no-preference)"),
             ] {
                 try check(allOn.matches(enabled) == true && allOn.matches(disabled) == false,
                           "The enabled system setting did not match \(enabled).")

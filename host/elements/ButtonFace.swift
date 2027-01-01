@@ -10,14 +10,17 @@ struct ButtonFace {
         var color: NSColor
 
         /// The look in a window that is behind another one. AppKit takes the accent colour out of its
-        /// controls there, so a strong colour turns into a grey on which the title can be read as well.
+        /// controls there, so strong colours turn grey and soft fills and borders are muted.
         var behind: Look {
-            guard fill.colors.contains(where: ButtonFace.isStrong) else { return self }
             var look = self
             switch fill {
-            case let .color(fill): look.fill = .color(ButtonFace.grey(fill, under: color))
-            case let .gradient(colors, direction): look.fill = .gradient(colors.map { ButtonFace.grey($0, under: color) }, direction)
+            case let .color(fill):
+                look.fill = .color(ButtonFace.isStrong(fill) ? ButtonFace.grey(fill, under: color) : ButtonFace.soften(fill))
+            case let .gradient(colors, direction):
+                let strong = colors.contains(where: ButtonFace.isStrong)
+                look.fill = .gradient(colors.map { strong ? ButtonFace.grey($0, under: color) : ButtonFace.soften($0) }, direction)
             }
+            look.border = ButtonFace.dim(border)
             return look
         }
     }
@@ -70,8 +73,9 @@ struct ButtonFace {
     static let disabledOpacity = 0.45
 
     @MainActor
-    func color(for cell: NSButtonCell) -> NSColor {
-        let color = cell.isHighlighted ? (pressed ?? look).color : look.color
+    func color(for cell: NSButtonCell, in view: NSView? = nil) -> NSColor {
+        var color = cell.isHighlighted ? (pressed ?? look).color : look.color
+        if let view, Self.isBehind(view) { color = Self.dimTitle(color) }
         return cell.isEnabled ? color : color.withAlphaComponent(color.alphaComponent * Self.disabledOpacity)
     }
 
@@ -97,7 +101,8 @@ struct ButtonFace {
     func draw(in rect: NSRect, _ cell: NSButtonCell, _ view: NSView) {
         guard let context = NSGraphicsContext.current?.cgContext, rect.width > 0, rect.height > 0 else { return }
         let held = cell.isHighlighted, own = held ? pressed ?? look : look
-        let look = Self.isBehind(view) ? own.behind : own
+        let isBehind = Self.isBehind(view)
+        let look = isBehind ? own.behind : own
         let mirrored = view.userInterfaceLayoutDirection == .rightToLeft
         context.saveGState()
         defer { context.restoreGState() }
@@ -127,7 +132,9 @@ struct ButtonFace {
         context.restoreGState()
         var line = look.border
         // A button without a line gets one with increased contrast, as those of AppKit do.
-        if case .none = line, NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast { line = .solid(look.color, 1) }
+        if case .none = line, NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+            line = .solid(isBehind ? Self.dimTitle(look.color) : look.color, 1)
+        }
         let width: Double
         switch line {
         case .none, .sides: return
@@ -181,6 +188,48 @@ struct ButtonFace {
         return NSColor(srgbRed: shown, green: shown, blue: shown, alpha: color.usingColorSpace(.sRGB)?.alphaComponent ?? 1)
     }
 
+    /// Blends a colour toward its luminance-matching grey, optionally scaling alpha.
+    static func soften(_ color: NSColor, amount: CGFloat = 0.45, alphaScale: CGFloat = 1) -> NSColor {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return color }
+        let lum = CGFloat(luminance(rgb))
+        let grey: CGFloat = lum <= 0.0031308 ? lum * 12.92 : 1.055 * pow(lum, 1 / 2.4) - 0.055
+        func mix(_ part: CGFloat) -> CGFloat { part + (grey - part) * amount }
+        return NSColor(srgbRed: mix(rgb.redComponent), green: mix(rgb.greenComponent), blue: mix(rgb.blueComponent), alpha: rgb.alphaComponent * alphaScale)
+    }
+
+    /// Mutes a border for an inactive window.
+    static func dim(_ border: Stroke) -> Stroke {
+        switch border {
+        case .none: return .none
+        case let .solid(color, width): return .solid(soften(color, amount: 0.6, alphaScale: 0.75), width)
+        case let .dashed(color, width): return .dashed(soften(color, amount: 0.6, alphaScale: 0.75), width)
+        case let .sides(colors, widths):
+            let dimmed: SideColors
+            switch colors {
+            case let .all(color): dimmed = .all(soften(color, amount: 0.6, alphaScale: 0.75))
+            case let .each(top, leading, bottom, trailing):
+                dimmed = .each(
+                    top: soften(top, amount: 0.6, alphaScale: 0.75),
+                    leading: soften(leading, amount: 0.6, alphaScale: 0.75),
+                    bottom: soften(bottom, amount: 0.6, alphaScale: 0.75),
+                    trailing: soften(trailing, amount: 0.6, alphaScale: 0.75))
+            }
+            return .sides(dimmed, widths)
+        }
+    }
+
+    /// Gently mutes a title or template icon behind an inactive window while keeping contrast readable.
+    static func dimTitle(_ color: NSColor) -> NSColor {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return color }
+        let lum = CGFloat(luminance(rgb))
+        let grey: CGFloat = lum <= 0.0031308 ? lum * 12.92 : 1.055 * pow(lum, 1 / 2.4) - 0.055
+        func mix(_ part: CGFloat) -> CGFloat {
+            let muted = part + (grey - part) * 0.5
+            return muted + (0.5 - muted) * 0.08
+        }
+        return NSColor(srgbRed: mix(rgb.redComponent), green: mix(rgb.greenComponent), blue: mix(rgb.blueComponent), alpha: rgb.alphaComponent)
+    }
+
     /// The relative luminance of a colour, by WCAG 2.
     static func luminance(_ color: NSColor) -> Double {
         guard let color = color.usingColorSpace(.sRGB) else { return 0 }
@@ -188,9 +237,12 @@ struct ButtonFace {
         return 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
     }
 
+    private static let gradientSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     private static func gradient(_ colors: [NSColor], _ direction: GradientDirection, _ rect: NSRect, _ context: CGContext, mirrored: Bool, flipped: Bool) {
-        guard let first = colors.first,
-              let gradient = CGGradient(colorsSpace: nil, colors: (colors.count == 1 ? [first, first] : colors).map(\.cgColor) as CFArray, locations: nil) else { return }
+        let resolved = (colors.count == 1 ? colors + colors : colors).compactMap { $0.usingColorSpace(.sRGB)?.cgColor }
+        guard resolved.count >= 2, let space = gradientSpace,
+              let gradient = CGGradient(colorsSpace: space, colors: resolved as CFArray, locations: nil) else { return }
         let (start, end) = direction.ends(mirrored: mirrored)
         func place(_ point: CGPoint) -> CGPoint { CGPoint(x: rect.minX + point.x * rect.width, y: rect.minY + (flipped ? 1 - point.y : point.y) * rect.height) }
         context.drawLinearGradient(gradient, start: place(start), end: place(end), options: [])
@@ -201,17 +253,61 @@ struct ButtonFace {
         return NSAttributedString(string: title.string, attributes: title.attributes(at: 0, effectiveRange: nil).merging([.foregroundColor: color]) { $1 })
     }
 
+    private struct TintedImageKey: Hashable {
+        let imageID: ObjectIdentifier
+        let width: CGFloat
+        let height: CGFloat
+        let rgba: Int
+    }
+
+    private struct TintedImageEntry {
+        weak var source: NSImage?
+        let r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat
+        let image: NSImage
+    }
+
+    private static let maxCachedImages = 64
+    @MainActor private static var tintedImages: [TintedImageKey: TintedImageEntry] = [:]
+    @MainActor private static var tintedImageOrder: [TintedImageKey] = []
+
+    private static func cacheRGBA(_ color: NSColor) -> (Int, CGFloat, CGFloat, CGFloat, CGFloat)? {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+        func byte(_ v: CGFloat) -> Int { Int(max(0, min(255, (v * 255).rounded()))) }
+        let code = (byte(rgb.redComponent) << 24) | (byte(rgb.greenComponent) << 16) | (byte(rgb.blueComponent) << 8) | byte(rgb.alphaComponent)
+        return (code, rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent)
+    }
+
     /// A template has only a shape, which takes the colour.
+    @MainActor
     static func image(_ image: NSImage, _ color: NSColor) -> NSImage {
         guard image.isTemplate else { return image }
-        return NSImage(size: image.size, flipped: false) { rect in
+        let cgColor = color.cgColor
+        let rgba = cacheRGBA(color)
+        let key = rgba.map {
+            TintedImageKey(imageID: ObjectIdentifier(image), width: image.size.width, height: image.size.height, rgba: $0.0)
+        }
+        if let key, let rgba, let cached = tintedImages[key] {
+            if cached.source === image && cached.r == rgba.1 && cached.g == rgba.2 && cached.b == rgba.3 && cached.a == rgba.4 { return cached.image }
+            tintedImages.removeValue(forKey: key)
+            tintedImageOrder.removeAll { $0 == key }
+        }
+        let tinted = NSImage(size: image.size, flipped: false) { rect in
             image.draw(in: rect)
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.setBlendMode(.sourceIn)
-            context.setFillColor(color.cgColor)
+            context.setFillColor(cgColor)
             context.fill(rect)
             return true
         }
+        if let key, let rgba {
+            if tintedImages.count >= maxCachedImages, let oldest = tintedImageOrder.first {
+                tintedImageOrder.removeFirst()
+                tintedImages.removeValue(forKey: oldest)
+            }
+            tintedImages[key] = TintedImageEntry(source: image, r: rgba.1, g: rgba.2, b: rgba.3, a: rgba.4, image: tinted)
+            tintedImageOrder.append(key)
+        }
+        return tinted
     }
 }
 
@@ -221,10 +317,11 @@ private protocol FacedCell: NSButtonCell {
     var watch: FaceWatch? { get set }
 }
 
-/// Draws a face again when its window goes behind another one or comes back.
+/// Draws a face again when its window moves or accessibility display options change.
 @MainActor
 private final class FaceWatch: NSObject {
     private weak var button: NSButton?
+    private var displayObserver: DisplayOptionsObserver?
 
     init(_ button: NSButton) {
         self.button = button
@@ -232,7 +329,10 @@ private final class FaceWatch: NSObject {
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(windowMoved(_:)), name: name, object: nil)
         }
+        displayObserver = DisplayOptionsObserver { [weak self] in self?.button?.needsDisplay = true }
     }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
 
     @objc private func windowMoved(_ note: Notification) {
         guard let button, let window = button.window, note.object as? NSWindow === window else { return }
@@ -300,12 +400,12 @@ final class FaceCell: NSButtonCell, FacedCell {
     }
 
     override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in view: NSView) -> NSRect {
-        super.drawTitle(face.map { ButtonFace.title(title, $0.color(for: self)) } ?? title, withFrame: frame, in: view)
+        super.drawTitle(face.map { ButtonFace.title(title, $0.color(for: self, in: view)) } ?? title, withFrame: frame, in: view)
     }
 
     override func drawImage(_ image: NSImage, withFrame frame: NSRect, in view: NSView) {
         guard let face, image.isTemplate else { return super.drawImage(image, withFrame: frame, in: view) }
-        ButtonFace.image(image, face.color(for: self)).draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        ButtonFace.image(image, face.color(for: self, in: view)).draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
     override func drawFocusRingMask(withFrame frame: NSRect, in view: NSView) {
@@ -339,17 +439,17 @@ final class FacePopupCell: NSPopUpButtonCell, FacedCell {
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: points, weight: .semibold)) else { return }
         let size = arrows.size, inset = place.height / 2 + 2
         let x = view.userInterfaceLayoutDirection == .rightToLeft ? place.minX + inset - size.width / 2 : place.maxX - inset - size.width / 2
-        ButtonFace.image(arrows, face.color(for: self)).draw(in: NSRect(x: x, y: place.midY - size.height / 2, width: size.width, height: size.height),
-                                                             from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        ButtonFace.image(arrows, face.color(for: self, in: view)).draw(in: NSRect(x: x, y: place.midY - size.height / 2, width: size.width, height: size.height),
+                                                                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
     override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in view: NSView) -> NSRect {
-        super.drawTitle(face.map { ButtonFace.title(title, $0.color(for: self)) } ?? title, withFrame: frame, in: view)
+        super.drawTitle(face.map { ButtonFace.title(title, $0.color(for: self, in: view)) } ?? title, withFrame: frame, in: view)
     }
 
     override func drawImage(_ image: NSImage, withFrame frame: NSRect, in view: NSView) {
         guard let face, image.isTemplate else { return super.drawImage(image, withFrame: frame, in: view) }
-        ButtonFace.image(image, face.color(for: self)).draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        ButtonFace.image(image, face.color(for: self, in: view)).draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
     override func drawFocusRingMask(withFrame frame: NSRect, in view: NSView) {

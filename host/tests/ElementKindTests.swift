@@ -138,6 +138,7 @@ enum ElementKindTests {
         case ("ui-vstack", "align"), ("ui-form", "align"), ("ui-wrap", "align"): "align_down"
         case ("ui-split", "divider-tint"): "tint"
         case ("ui-wrap", "line-align"): "line_align"
+        case ("ui-sheet", "resizable"): "sheet_resizable"
         case ("ui-tile", _), ("ui-sheet", _), ("ui-status-item", _): nil
         case ("ui-labeled", "placement"): "placement"
         case ("ui-labeled", _): nil
@@ -184,9 +185,18 @@ enum ElementKindTests {
         case ("ui-date-picker", "style"), ("ui-time-picker", "style"): "picker_style"
         case ("ui-toolbar", "style"): "toolbar_style"
         case ("ui-toolbar", "display"): "toolbar_display"
+        case ("ui-toolbar", "id"): "toolbar_id"
+        case ("ui-toolbar", "customizable"): "toolbar_customizable"
+        case ("ui-menu-item", "always-enabled"): "always_enabled"
+        case ("ui-window", "represented-url"): "represented_url"
+        case ("ui-list", "allows-empty-selection"), ("ui-outline", "allows-empty-selection"): "allows_empty_selection"
+        case ("ui-outline", "selection"): "outline_selection"
         case ("ui-alert", "style"): "alert_style"
+        case ("ui-alert", "suppression"): "suppression"
+        case ("ui-alert", "suppressed"): "suppressed"
         case (_, "grid-tint"): "tint"
         case ("ui-popover", "edge"): "popover_edge"
+        case ("ui-popover", "behavior"): "popover_behavior"
         case ("ui-popover", "background"): "pane_background"
         case ("ui-surface", "shader-warp"), ("ui-surface", "shader-composite"), ("ui-surface", "shader-params"), ("ui-surface", "shader-colors"): "shader"
         case ("ui-surface", "background"): "background"
@@ -786,9 +796,10 @@ enum ElementKindTests {
                 words.append(String(describing: (scroll.documentView as? NSTextView)?.insertionPointColor))
                 words.append("\((scroll.documentView as? NSTextView)?.enabledTextCheckingTypes == 0)")
             case let list as ListBox:
-                words += ["\(String(describing: list.displayedSort))"] + (try kept(list, ["filter"]))
+                words += ["\(String(describing: list.displayedSort))", "\(list.table.allowsEmptySelection)"] + (try kept(list, ["filter"]))
                 words.append(rows(list.table, list.rowViews))
-            case let outline as OutlineBox: words.append(rows(outline.table, outline.rowViews))
+            case let outline as OutlineBox:
+                words.append("\(outline.allowsMultipleSelection) \(outline.table.allowsEmptySelection) \(rows(outline.table, outline.rowViews))")
             case let surface as Surface: words.append("\(surface.radius) \(surface.fill) \(surface.alphaValue) \(surface.backdrop != nil)")
             case let surface as DrawingSurface:
                 _ = surface.reconcileAccessibility()
@@ -800,24 +811,31 @@ enum ElementKindTests {
                 host.announcer.endBatch { _, _, _ in }
                 host.setAttr(node, "text", "\(node.attrs["text"] ?? "") again")
                 host.announcer.endBatch { _, text, politeness in words.append("says \(text), \(politeness)") }
+            case "ui-window":
+                host.updateWindowDeclaration()
+                words.append("\(host.primaryWindow.declaration?.representedURL?.absoluteString ?? "")")
+            case "ui-sheet":
+                words.append("\(node.sheetWindow?.window.styleMask.contains(.resizable) == true)")
             case "ui-alert", "ui-alert-button":
                 let alert = node.name == "ui-alert" ? node : try require(node.parent, "Missing alert parent.")
                 if alert.alertButtons.isEmpty { _ = insert(host, "ui-alert-button", in: alert) }
                 let native = WindowHost.nativeAlert(alert, buttons: alert.alertButtons)
-                words.append("\(native.alertStyle.rawValue) \(native.informativeText) \(native.buttons.map(\.hasDestructiveAction)) \(WindowHost.alertKeys(alert.alertButtons))")
+                let suppression = native.showsSuppressionButton ? "\(native.suppressionButton?.title ?? "") \(native.suppressionButton?.state.rawValue ?? -1)" : "hidden"
+                words.append("\(native.alertStyle.rawValue) \(native.informativeText) \(native.buttons.map(\.hasDestructiveAction)) \(WindowHost.alertKeys(alert.alertButtons)) \(suppression)")
             case "ui-pane":
                 host.updateWindowDeclaration()
                 let panes = try require(host.primaryWindow.panes, "Missing panes.")
                 words.append("\(panes.has("sidebar")) \(panes.has("inspector")) \(panes.isCollapsed(node)) \(panes.pane(of: node)?.fill?.description ?? "none")")
             case "ui-row": words.append("section \(ListBox.isSectionWord(node.attrs["kind"]))")
-            case "ui-popover": words.append("\(node.popoverEdge(for: NSView()).rawValue) \(node.popoverFill ?? "none")")
+            case "ui-popover": words.append("\(node.popoverEdge(for: NSView()).rawValue) \(node.popoverFill ?? "none") \(node.popoverBehavior.rawValue)")
             case "ui-menu-item":
                 let item = try require(host.menuMirror.item(node), "Missing menu item.")
-                words.append("\(item.title) \(item.isEnabled) \(item.state.rawValue) \(item.image != nil)")
+                words.append("\(item.title) \(item.isEnabled) \(item.state.rawValue) \(item.image != nil) \(node.attrs["always-enabled"] == "true")")
             case "ui-toolbar":
                 let owner = host.primaryWindow
                 owner.toolbar.reconcile()
-                words.append("\(owner.window.toolbarStyle.rawValue) \(String(describing: owner.window.toolbar?.displayMode.rawValue))")
+                let toolbar = owner.window.toolbar
+                words.append("\(owner.window.toolbarStyle.rawValue) \(String(describing: toolbar?.displayMode.rawValue)) \(toolbar?.allowsUserCustomization == true) \(toolbar?.identifier == "main")")
             case "ui-toolbar-item", "ui-toolbar-menu":
                 if node.name == "ui-toolbar-menu", node.children.isEmpty { _ = insert(host, "ui-menu", in: node) }
                 let owner = host.primaryWindow
@@ -1026,7 +1044,7 @@ enum ElementKindTests {
                 layout: [("columns", "one"), ("column-order", "fixed"), ("remember", "forget"), ("style", "plain"),
                          ("stripes", "striped"), ("section-headers", "scrolling"), ("opening-height", "91"), ("border", "none"), ("grid", "dashed none"), ("grid-tint", "purple"), ("min-row-height", "40"), ("tint", "purple"), ("selection-shape", "pill"), ("filter", "a"),
                          ("window-start", "0"), ("view-rows", "3")],
-                paint: [("label", "List"), ("selection", "many"), ("sort", "none"), ("background", "teal")]) { host, node, view in
+                paint: [("label", "List"), ("selection", "many"), ("allows-empty-selection", "false"), ("sort", "none"), ("background", "teal")]) { host, node, view in
             host.refresh(node)
             return view.table.style == .plain && view.table.usesAlternatingRowBackgroundColors
                 && view.table.gridStyleMask == .dashedHorizontalGridLineMask && (view.table as? ListTable)?.heights.least == 40
@@ -1035,7 +1053,7 @@ enum ElementKindTests {
         },
         Fixture("outline", OutlineBox.self, layout: [("columns", "one"), ("style", "plain"), ("stripes", "striped"), ("opening-height", "91"), ("border", "none"),
                                                     ("grid", "solid none"), ("grid-tint", "purple"), ("min-row-height", "40"), ("tint", "purple"), ("selection-shape", "pill")],
-                paint: [("label", "Outline"), ("background", "teal")]) { host, node, view in
+                paint: [("label", "Outline"), ("selection", "many"), ("allows-empty-selection", "false"), ("background", "teal")]) { host, node, view in
             host.refresh(node)
             return view.table.style == .plain && view.table.accessibilityLabel() == "Outline" && view.borderType == .noBorder
                 && view.table.backgroundColor == .systemTeal && view.table.usesAlternatingRowBackgroundColors
@@ -1251,6 +1269,7 @@ enum ElementKindTests {
                 && host.documentWindows.count == 1 && host.window(of: document) === host.documentWindows.first
         },
         Fixture("window", model: [("window-title", "text:Kind suite"), ("subtitle", "Window declaration"),
+                                  ("represented-url", "file:///tmp/example.txt"),
                                   ("scheme", "dark"), ("background", "opaque"), ("title-bar", "standard"),
                                   ("min-size", "100,80"), ("max-size", "800,600"),
                                   ("startup-position", "centered"), ("startup-size", "320,200"),
@@ -1285,13 +1304,14 @@ enum ElementKindTests {
             host.refresh(node)
             return host.primaryWindow.backdrop === view && node.layoutName == nil && child.view?.superview === view
         },
-        Fixture("sheet", Stack.self, layout: stackLayout, model: [("label", "Change title")]) { host, node, view in
+        Fixture("sheet", Stack.self, layout: stackLayout, paint: [("resizable", "true")], model: [("label", "Change title")]) { host, node, view in
             let child = text(host, "Sheet body", in: node)
             host.refresh(node)
             return host.primaryWindow.sheets.ordered.first?.node === node && node.sheetWindow?.root === node
                 && host.shownView(node) == nil && view.arrangedSubviews.first === child.view && node.item?.stack?.spacing == 19
         },
-        Fixture("alert", model: [("style", "critical"), ("detail", "This action removes the file.")]) { host, node in
+        Fixture("alert", model: [("style", "critical"), ("detail", "This action removes the file."),
+                                 ("suppression", "true"), ("suppressed", "true")]) { host, node in
             let child = Node(.text)
             child.text = "Delete file?"
             node.append(child)
@@ -1347,7 +1367,7 @@ enum ElementKindTests {
             let popover = try require(node.parent, "Missing popover.")
             return host.shownNode(node) === child && host.shownNode(popover) === child
         },
-        Fixture("popover", paint: [("presentation", "presented"), ("background", "solid:teal")], model: [("label", "Details"), ("edge", "trailing")]) { host, node in
+        Fixture("popover", paint: [("presentation", "presented"), ("background", "solid:teal"), ("behavior", "semitransient")], model: [("label", "Details"), ("edge", "trailing")]) { host, node in
             let anchor = insert(host, "ui-popover-anchor", in: node)
             let child = text(host, "Anchor", in: anchor)
             _ = text(host, "Popover content", in: node)
@@ -1443,13 +1463,13 @@ enum ElementKindTests {
             let native = host.menuMirror.item(node)
             return native?.title == "Testing" && native?.submenu?.title == "Testing"
         },
-        Fixture("menu-item", model: commandWords + [("checked", "true"), ("keymap-down", "pa----P1:q")]) { host, node in
+        Fixture("menu-item", model: commandWords + [("checked", "true"), ("keymap-down", "pa----P1:q"), ("always-enabled", "true")]) { host, node in
             let item = host.menuMirror.item(node)
             return item?.title == "Run" && item?.state == .on && item?.isEnabled == false
                 && item?.image != nil && item?.keyEquivalent == "q"
         },
         Fixture("menu-separator") { host, node in host.menuMirror.item(node)?.isSeparatorItem == true },
-        Fixture("toolbar", model: [("style", "expanded"), ("display", "icon-and-label")]) { host, node in
+        Fixture("toolbar", model: [("id", "main"), ("customizable", "true"), ("style", "expanded"), ("display", "icon-and-label")]) { host, node in
             let owner = host.primaryWindow
             let item = insert(host, "ui-toolbar-item", in: node)
             host.setAttr(item, "key", "run")

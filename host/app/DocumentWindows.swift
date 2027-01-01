@@ -105,6 +105,11 @@ extension Host {
                 fatal("Ui.windows must be the outermost element")
             }
             if !launched && documentWindows.isEmpty { fatal("Ui.windows must open at least one window at launch") }
+            let quitWord = group.attrs["quit-on-last-close"] ?? "true"
+            guard quitWord == "true" || quitWord == "false" else {
+                fatal("ui-windows: invalid quit-on-last-close \(Host.quote(quitWord))")
+            }
+            lifecycle.quitOnLastClose = quitWord == "true"
             for child in group.children { checkGroupChild(child) }
             for owner in documentWindows {
                 guard let declaration = owner.declarationNode, declaration.listeners["close-request"] != nil else {

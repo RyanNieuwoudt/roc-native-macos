@@ -861,7 +861,7 @@ readout = |chart, plot, pointer, room, numbers| match (plot, pointer) {
 	(Plot(on), Over(at)) if at.x >= on.left and at.x <= on.right and at.y >= on.top and at.y <= on.bottom => match chart {
 		Charts.Chart.(Bars(data)) if !data.categories.is_empty() and !data.series.is_empty() => {
 			bar = bar_under(data, on, at.x)
-			[Stroke(bar_shape(bar.area, bar.value), { color: Label, width: Value(1) })].concat(
+			[Stroke(bar_shape(bar.area, bar.value), Look.Pen.({ color: Label, width: Value(1) }))].concat(
 				box({ x: bar.area.x + bar.area.width / 2, y: bar.area.y }, { name: bar.name, value: value_text(numbers.y)(bar.value) }, room),
 			)
 		}

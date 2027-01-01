@@ -7,7 +7,7 @@
         (vstack :views 2 _
           (form :views 4 _ _
             (form-grid :columns (trailing fill) :rows 7 :height _
-              (form-row _ (tooltip "" (text-field "")))
+              (form-row _ (text-field ""))
               _ _ _ _ (form-row (labeled "Tags" :placement leading (token-field "Tags" :tokens ())))
               (form-row (vstack :views 2 _ (text-area ""))))
             _))))
@@ -18,13 +18,13 @@
     (await-work)
     (expect-visible (text "Enter a name."))
     (expect-focused (text-field "Name"))
-    (expect-accessible (text-field "Name") :label "Name" :help "Enter a name.")
+    (expect-accessible (text-field "Name") :label "Name")
     (expect-announcement 1 "Enter a name.")
     (expect-tree (sheet "New Contact") (sheet "New Contact" :width _ :height _
         (vstack :views 2 _
           (form :views 4 _ _
             (form-grid :columns (trailing fill) :rows 8 :height _
-              (form-row _ (tooltip "Enter a name." (text-field "   ")))
+              (form-row _ (text-field "   "))
               (form-row (text "Enter a name." :color red :text-style caption1))
               _ _ _ _ (form-row (labeled "Tags" :placement leading (token-field "Tags" :tokens ())))
               (form-row (vstack :views 2 _ (text-area ""))))
@@ -40,7 +40,7 @@
         (vstack :views 2 _
           (form :views 4 _ _
             (form-grid :columns (trailing fill) :rows 7 :height _
-              (form-row _ (tooltip "" (text-field _)))
+              (form-row _ (text-field _))
               _ _ _ _ _ _)
             _))))
     (fill (text-field "Name") "Mina Example")

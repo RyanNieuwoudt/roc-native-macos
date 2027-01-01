@@ -6,7 +6,7 @@
     (expect-text (within (status-bar) (text "12 of 204")) "12 of 204")
     (expect-accessible (within (status-bar) (button "Sync")) :role button :label "Sync")
     (window-size 350 300)
-    (expect-dump (window :width 440 :height 577 :title "Status"
+    (expect-dump (window :width 456 :height 577 :title "Status"
                    (vstack :views 1
                      (vstack :views 3
                        (shortcut)
@@ -19,7 +19,7 @@
                        (text "Ready" :color secondary-label :text-style footnote)
                        (button "Sync")))))
     (screen-size 600 300)
-    (expect-dump (window :width 440 :height 300 :content-height 548 :title "Status"
+    (expect-dump (window :width 456 :height 300 :content-height 548 :title "Status"
                    (vstack :views 1
                      (vstack :views 3
                        (shortcut)

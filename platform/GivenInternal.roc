@@ -9,8 +9,8 @@ import ServiceWire
 ## What the user gives the app in one pick, drop or paste, and how it gets to a handler.
 GivenInternal := [].{
 
-	## What the user gave in one pick, drop or paste. `folders` is for a drop zone or a
-	## `Ui.paste_files` with `folders: Take`, and is empty everywhere else. `refused` counts
+	## What the user gave in one pick, drop or paste. `folders` contains folders when
+	## the receiver has `folders: Take`. `refused` counts
 	## the other things that did not arrive: folders where none are taken, files that
 	## cannot be read, pictures that are too large, and what there is no room for: the page may hold 4,096 files and
 	## folders together, and gets folders until the app has 192 open. Tell the user when it is not zero.
@@ -86,18 +86,41 @@ GivenInternal := [].{
 	}
 }
 
-## `multiple:u8 filters:str`, as a file button's attributes.
+## `multiple:u8 filters:str folders:u8`, optionally followed by `prompt`, `message`,
+## and `directory` presence fields (`0` or `1 + str`).
 pick_payload : FileInternal.PickFilesProps -> List(U8)
-pick_payload = |FileInternal.PickFilesProps.({ selection, filters })| {
+pick_payload = |FileInternal.PickFilesProps.({ selection, filters, folders, prompt, message, directory })| {
 	several = match selection {
 		SingleFile => 0
 		MultipleFiles => 1
 	}
-	ServiceWire.put_str([several], FileInternal.filter_words(filters))
+	base = ServiceWire.put_str([several], FileInternal.filter_words(filters)).append(if (folders == Take) 1 else 0)
+	if prompt.is_empty() and message.is_empty() and directory.is_empty() {
+		base
+	} else {
+		base
+			|> put_presence(prompt)
+			|> put_presence(message)
+			|> put_presence(directory)
+	}
 }
 
-expect pick_payload({}) == [0, 0, 0, 0, 0]
-expect pick_payload({ selection: MultipleFiles, filters: ["csv", Audio] }) == ServiceWire.put_str([1], ".csv\naudio")
+put_presence : List(U8), Str -> List(U8)
+put_presence = |bytes, text|
+	if (text.is_empty()) bytes.append(0) else ServiceWire.put_str(bytes.append(1), text)
+
+## Default pick payload omits optional prompt, message, and directory fields.
+expect pick_payload({}) == [0, 0, 0, 0, 0, 0]
+
+## Multiple selection with filters and folders appends the folders flag.
+expect pick_payload({ selection: MultipleFiles, filters: ["csv", Audio], folders: Take }) == ServiceWire.put_str([1], ".csv\naudio").append(1)
+
+## Presence-encoded prompt, message, and directory follow the base payload when any is set.
+expect pick_payload({ prompt: "Choose", directory: "/tmp" })
+	== ServiceWire.put_str([0], "").append(0)
+		|> put_presence("Choose")
+		|> put_presence("")
+		|> put_presence("/tmp")
 
 pick_outcome : EngineHost.ServiceOutcome -> Try(GivenInternal.PickFilesResult, GivenInternal.PickFilesError)
 pick_outcome = |outcome| match outcome {

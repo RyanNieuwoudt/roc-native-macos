@@ -1,7 +1,7 @@
 // Hover: `Ui.hover`'s enter and leave, from one window-level tracking area.
 //
 // No view gets a tracking area of its own. The window's content view owns
-// one (`.mouseMoved`, `.activeAlways`, `.inVisibleRect`); each mouse move
+// one (`.mouseMoved`, `.activeInActiveApp`, `.inVisibleRect`); each mouse move
 // AppKit delivers is hit-tested once, from the deepest view under the pointer
 // up to the nearest node, and up the node tree to collect the elements that
 // listen for `hover`. Leave and enter go only to the elements that left or
@@ -42,7 +42,7 @@ class ContentView: NSView {
     func trackPointer(_ enable: Bool) {
         if enable, pointerTracking == nil {
             let area = NSTrackingArea(
-                rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
                 owner: self, userInfo: nil)
             pointerTracking = area
             addTrackingArea(area)
@@ -54,16 +54,47 @@ class ContentView: NSView {
 
     required init?(coder: NSCoder) { fatal("ContentView is not archived") }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        for name in [NSWindow.didResignKeyNotification, NSWindow.didResignMainNotification] {
+            center.removeObserver(self, name: name, object: nil)
+            if let window { center.addObserver(self, selector: #selector(windowLeftPointer), name: name, object: window) }
+        }
+        if window == nil { windowHost?.pointerLeft() }
+    }
+
+    @objc private func windowLeftPointer() {
+        if live { windowHost?.pointerLeft() }
+    }
+
     // A spec run is driven by its steps alone (`move`, `hover`, `leave`),
     // never by wherever the person's pointer happens to be.
     private var live: Bool { Settings.current.pointer == .live }
 
+    private var acceptsLivePointer: Bool {
+        guard live, let windowHost, let window else { return false }
+        let active = window.isKeyWindow || windowHost.window.isKeyWindow
+        return active && windowHost.attachedSheet == nil && !windowHost.hasAttachedSheet && !windowHost.isHidden && !windowHost.window.isMiniaturized
+    }
+
     override func mouseMoved(with event: NSEvent) {
         guard live else { return }
+        guard acceptsLivePointer else {
+            windowHost?.pointerLeft()
+            return
+        }
         windowHost?.host?.movement.pointerIsFree()
         windowHost?.pointer(at: event.locationInWindow, time: event.timestamp, in: self)
     }
-    override func mouseEntered(with event: NSEvent) { if live { windowHost?.pointer(at: event.locationInWindow, time: event.timestamp, in: self) } }
+    override func mouseEntered(with event: NSEvent) {
+        guard live else { return }
+        guard acceptsLivePointer else {
+            windowHost?.pointerLeft()
+            return
+        }
+        windowHost?.pointer(at: event.locationInWindow, time: event.timestamp, in: self)
+    }
     override func mouseExited(with event: NSEvent) { if live { windowHost?.pointerLeft() } }
 }
 
@@ -71,6 +102,10 @@ extension WindowHost {
     /// The pointer is at `point`, in window coordinates, moved by an event
     /// at `time` (`systemUptime`; a driven move is now).
     func pointer(at point: NSPoint, time: Double = HostClock.seconds(HostClock.now()), in source: NSView? = nil) {
+        guard attachedSheet == nil, !hasAttachedSheet, !isHidden, !window.isMiniaturized else {
+            pointerLeft()
+            return
+        }
         probes.report { $0.pointerMoved(eventTime: time, at: $1) }
         guard let content = source ?? window.contentView, let frame = content.superview else { return }
         let hit = content.hitTest(frame.convert(point, from: nil))

@@ -115,6 +115,8 @@ final class StatusItem: NSObject {
     private weak var host: Host?
     private let icon: StatusIcon
     private var applied: [String: String] = [:]
+    private var enabled = true
+    private var opensMenu = false
 
     fileprivate init(_ node: Node, inMenuBar: Bool, of host: Host) {
         (self.node, self.host) = (node, host)
@@ -126,6 +128,17 @@ final class StatusItem: NSObject {
         button.imagePosition = .imageOnly
         // The title often counts, and the items beside it should stay where they are.
         button.font = .monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
+        updateEnabled()
+    }
+
+    func updateEnabled() {
+        guard let host else {
+            place.button.isEnabled = enabled
+            return
+        }
+        // Keep menu status items clickable so always-enabled entries remain reachable under a sheet.
+        let refused = !opensMenu && host.refusesCommands(at: node)
+        place.button.isEnabled = enabled && !refused
     }
 
     fileprivate func set(_ name: String, _ value: String) {
@@ -134,9 +147,11 @@ final class StatusItem: NSObject {
         let button = place.button
         switch name {
         case "opens":
-            guard value == "menu" else {
+            opensMenu = value == "menu"
+            guard opensMenu else {
                 place.menu = nil
                 (button.target, button.action) = (self, #selector(press))
+                updateEnabled()
                 return
             }
             let menu = LocalMenu()
@@ -144,6 +159,10 @@ final class StatusItem: NSObject {
             menu.declaration = { [weak node] in node.flatMap(ContextMenuKind.declaration) }
             (button.target, button.action) = (nil, nil)
             place.menu = menu
+            updateEnabled()
+        case "enabled":
+            enabled = value != "false"
+            updateEnabled()
         case "icon": icon.show(value)
         case "label":
             button.toolTip = value
@@ -176,7 +195,7 @@ final class StatusItem: NSObject {
     @objc private func press() {
         guard let host, let id = host.route(node), let listener = node.listeners["click"] else { return }
         let owner = host.window(of: node)
-        guard !host.refusesCommands(at: node) else { return host.ignore("click", .unavailable, in: owner) }
+        guard enabled, !host.refusesCommands(at: node) else { return host.ignore("click", .unavailable, in: owner) }
         // Click: no modifiers, not a link.
         host.send(id, listener.handler, [0, 0], sheetID: owner?.sheetID)
     }
@@ -210,5 +229,9 @@ final class StatusItems {
     func remove(_ node: Node) {
         guard let index = all.firstIndex(where: { $0.node === node }) else { return }
         all.remove(at: index).leave()
+    }
+
+    func refreshAvailability() {
+        for item in all { item.updateEnabled() }
     }
 }

@@ -53,14 +53,29 @@ class ProgressIndicator: NSProgressIndicator {
     private let notifications: NotificationCenter
     private var observingMotion = false
     private var animating = false
+    private var tintDisplayObserver: DisplayOptionsObserver?
+    private var observingWindow = false
 
     var tint: NSColor? {
-        didSet { if tint != oldValue { needsDisplay = true } }
+        didSet {
+            guard tint != oldValue else { return }
+            updateTintObservers()
+            needsDisplay = true
+        }
     }
 
     override func draw(_ dirty: NSRect) {
-        guard let tint else { return super.draw(dirty) }
-        AccentSwap.draw(tint, in: self) { super.draw(bounds) }
+        guard let tint, !isIndeterminate else { return super.draw(dirty) }
+        let fraction = maxValue > minValue ? CGFloat(max(0, min(1, (doubleValue - minValue) / (maxValue - minValue)))) : 0
+        switch style {
+        case .bar: AccentSwap.drawBar(tint: tint, in: self, fraction: fraction)
+        case .spinning: AccentSwap.drawRing(tint: tint, in: self, fraction: fraction)
+        @unknown default: super.draw(dirty)
+        }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     init(style: Style, reduceMotion: @escaping () -> Bool = {
@@ -103,6 +118,35 @@ class ProgressIndicator: NSProgressIndicator {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         updateAnimation()
+        updateTintObservers()
+    }
+
+    @objc private func windowStateChanged(_ note: Notification) {
+        guard let window, note.object as? NSWindow === window else { return }
+        needsDisplay = true
+    }
+
+    private func updateTintObservers() {
+        let shouldObserve = tint != nil && window != nil
+        if shouldObserve {
+            if tintDisplayObserver == nil {
+                tintDisplayObserver = DisplayOptionsObserver { [weak self] in self?.needsDisplay = true }
+            }
+        } else {
+            tintDisplayObserver = nil
+        }
+        let names = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification]
+        if observingWindow {
+            for name in names { NotificationCenter.default.removeObserver(self, name: name, object: nil) }
+            observingWindow = false
+        }
+        if shouldObserve, let window {
+            for name in names {
+                NotificationCenter.default.addObserver(self, selector: #selector(windowStateChanged(_:)), name: name, object: window)
+            }
+            observingWindow = true
+        }
     }
 
     @objc private nonisolated func displayOptionsChanged(_: Notification) {

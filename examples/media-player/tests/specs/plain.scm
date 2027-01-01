@@ -7,13 +7,13 @@
     (expect-visible (text "Added 1 song; 1 file left out."))
     (click (button "Next"))
     (toggle (checkbox "Lyrics"))
-    (files (file-button "Add lyrics…") "tests/fixtures/verses.txt")
+    (files (file-button "Add Lyrics…") "tests/fixtures/verses.txt")
     (await-work)
     (expect-visible (text "Read the words of verses.txt."))
     (choose (segmented) "Queue")
     (expect-dump (window :width 760 :height 840 :title _
                    (vstack :views 1
-                     (vstack :views 8
+                     (vstack :views 7
                        (hstack :views 7
                          (asset-image icon.png :pixels 1024x1024 :width 30 :height 30)
                          (text "Music" :text-style title2 :weight bold)
@@ -21,7 +21,7 @@
                          (spacer)
                          (hstack :views 2
                            (text "" :color red :text-style caption1)
-                           (file-button "Add lyrics…"))
+                           (file-button "Add Lyrics…"))
                          (hstack :views 2
                            (tooltip "Make lyrics smaller"
                              (button "Smaller Lyrics"))
@@ -44,7 +44,7 @@
                              (spacer)
                              (text "Simple visuals" :color secondary-label :text-style caption1))
                            (text "Using Orb Garden" :color secondary-label :text-style caption1)
-                           (list :rows 16 :with-views 8 :selected 14 :height 190 :visible-from 0 :visible-to 7
+                           (list :rows 16 :with-views 9 :selected 14 :height 214 :visible-from 0 :visible-to 8
                              (row :views 1
                                (text "Scope"))
                              (row :views 1
@@ -101,5 +101,4 @@
                                    (tooltip "Remove clicks"
                                      (button "Remove clicks"))))))))
                        (status-text "Read the words of verses.txt." :color secondary-label :text-style callout)
-                       (shortcut)
                        (shortcut)))))))

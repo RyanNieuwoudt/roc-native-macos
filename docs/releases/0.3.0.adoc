@@ -1,0 +1,47 @@
+= roc-native-macos 0.3.0
+
+`roc-native-macos 0.3.0` targets [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) and pins `roc-signals 0.12.0-rc1`. It delivers a comprehensive macOS Human Interface Guidelines (HIG) pass across the native host, platform APIs, and examples; introduces pure-Roc data, forms, geometry, and vector drawing-surface capabilities; and adds O(1) `Versioned` memoization and in-place TEA updates.
+
+Apps built with the platform run on Apple silicon and Intel Macs running macOS 15 or later, and cross-compile from macOS, Linux, or Windows with no Xcode, Swift, Zig, or Apple SDK required. Read the [manual](https://lukewilliamboswell.github.io/roc-native-macos/) and searchable [API reference](https://lukewilliamboswell.github.io/roc-native-macos/api/), download the [examples archive]({examples-url}) (9 complete apps with specs and fixtures), or reference the [platform bundle]({platform-url}) directly.
+
+== Install
+
+Install the `macos` app tool once, then create and run a project from any directory:
+
+[source,sh]
+----
+roc install macos {tool-url}
+roc run macos init my-app
+cd my-app
+roc run macos run
+----
+
+Use `roc run macos init --simple my-counter` for a single-module TEA starter. To reference the platform directly in an app header without the tool, use the [platform bundle]({platform-url}).
+
+== Highlights
+
+=== macOS Human Interface Guidelines (HIG) remediation
+
+* **Windows, toolbars, menus, and app lifecycle:** Added `App.windows_with({ quit_on_last_close })` for multi-window apps that stay running when the last window closes, `represented_url` on `Ui.window` for native title-bar proxy icons, integer-aligned centered opening for single-window apps, live toolbar customization (`id`, `customizable`) with preserved visibility across updates, standard menu separators and the `Settings…` (`⌘,`) slot, and proper app names in QuitWait prompts.
+* **Alerts, sheets, popovers, and Dock:** Destructive alert actions no longer bind Return by default; added explicit `Default` button roles, `AlertSuppression` ("Do not ask again"), `SheetProps.resizable`, `PopoverBehavior` (`Transient`, `Semitransient`, `ApplicationDefined`), and Reduce Motion-aware Dock tile animation.
+* **Appearance, typography, and accessibility:** Added `SystemFacts.differentiate` (`differentiateWithoutColor`), live Increase Contrast redraws across controls and headers, preserved AppKit text-style weight/traits/optical sizing, blend-free `ColumnHeader` rendering, RTL keyboard navigation for `Split` and `RadioGroup`, `Outline` selection parity and `allows_empty_selection`, list sort-column type-to-select, `SurfaceAccessibility` value-change announcements, and foreground notification delivery.
+* **Input, drag-and-drop, and file panels:** Added mixed file-and-folder open panels, drag-source operation negotiation, multi-row `RowDrag` with combined masks, non-modal `DragSourceView` hit-testing, scoped undo tracking, hover guards for sheets and minimized windows, and stable key-view loops.
+
+=== Pure-Roc data, forms, geometry, and surface drawing
+
+* **Pure-Roc data and forms modules:** Exposed `Radix`, `Evidence`, `Reports`, `MarkIds`, `Geometry`, and the `Forms` suite (`Forms`, `FormsChoice`, `FormsDateRange`, `FormsHistory` with O(1) in-place `UndoStack`, `FormsMask`, `FormsValidation`), documented in the new Data and Forms chapter of the manual.
+* **Vector drawing surfaces:** Added stroke styles (width, line cap, line join, miter limit, dash pattern and phase), fill rules (nonzero and even-odd), clip regions, and SF Symbol marks across `Look`, `TeaUi`, `SignalsUi`, Core Graphics, and Metal, including dashed border redraws on resize.
+
+=== TEA performance, `Versioned` memoization, and UI parity
+
+* **In-place TEA updates:** Eliminated `Model` retention across TEA `update` turns so unique (`rc == 1`) model updates mutate in place without copying, guarded by the `tea-update-in-place-constant` benchmark.
+* **`Versioned(a)` memoization:** Added `pf.Versioned`, `Tea.memo`, and `Tea.lazy_versioned` for O(1) change-tracked memoized views, adopted across `media-player`, `todos`, `counter`, `stopwatch`, and `checksum`.
+* **Shared UI attributes and Protocol 28 parity:** Consolidated attribute encoding into internal `UiAttrs`, unified sibling keying on `Tea.keyed`, removed the unused `ui_gen` codegen prototype, and added a Protocol 28 differential mount-parity oracle covering all 92 shared builders across `TeaUi` and `SignalsUi`.
+* **Example polish and reliability:** Refined visual layouts in `contacts`, `design-system`, and `media-player`; kept controlled observatory captures strictly within turns; fixed drag-out `inFlight` completion ordering, `token_field` Quint model parity, and skipped-spec reporting in `scripts/bundle.roc`.
+
+== Breaking changes from 0.2.0
+
+* **Alert Return binding and roles:** A `Destructive` button at index 0 no longer binds Return automatically; declare an explicit `Default` button role where Return should trigger an action (at most one `Default` button per alert).
+* **`SystemFacts`:** `SystemFacts.Facts` gains the `differentiate : Bool` field (6th media query bit).
+* **`TeaUi` keying:** Removed `NodeKey` in favor of `Tea.keyed` for keyed sibling reconciliation.
+* **Default single-window placement:** Single-window apps using the default `System` startup position now open centered on screen rather than cascaded from `.zero`.

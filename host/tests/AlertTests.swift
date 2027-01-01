@@ -131,7 +131,7 @@ enum AlertTests {
         }
     }
 
-    static let cases: [Case] = [
+    private static let baseCases: [Case] = [
         Case("AlertTests.specUsesViewlessTreeAndBlocksOutsideActions") {
             try withHost { host in
                 let outside = elem("ui-button", 90, in: 0) + text("Outside", 91, in: 90)
@@ -237,7 +237,7 @@ enum AlertTests {
                 let first = sheets.alerts[0]
                 try check(first.messageText == "First" && first.informativeText == "Read carefully." && first.alertStyle == .warning,
                           "AppKit did not receive the alert text or style.")
-                try check(first.buttons.map(\.keyEquivalent) == ["\r", "\u{1b}"] && first.buttons[0].hasDestructiveAction,
+                try check(first.buttons.map(\.keyEquivalent) == ["", "\u{1b}"] && first.buttons[0].hasDestructiveAction,
                           "AppKit did not receive the declared keys and destructive role.")
                 host.apply([0] + remove(20))
                 try check(owner.attachedSheet === first.window && sheets.count == 1, "Removing a queued alert disturbed the visible sheet.")
@@ -273,7 +273,7 @@ enum AlertTests {
                     try check(sheet.messageText == message && sheet.informativeText == detail, "The sheet kept its old text.")
                 }
                 try check(owner.attachedSheet === sheet.window && sheets.alerts.count == 1, "The text opened another sheet.")
-                try check(sheet.buttons.map(\.keyEquivalent) == ["\r", "\u{1b}"], "The new text took the keys of the buttons.")
+                try check(sheet.buttons.map(\.keyEquivalent) == ["", "\u{1b}"], "The new text took the keys of the buttons.")
 
                 // A change of the buttons takes another sheet.
                 host.apply([0] + setText("Delete All", at: 13))
@@ -381,6 +381,107 @@ enum AlertTests {
                 try MainLoop.wait { owner.window.attachedSheet == nil && owner.focusResponder === host.node(90).view }
                 try check(owner.focusSheetCount == 0 && events.count == 1,
                           "The owner's native focus did not move to the next control after the final sheet closed.")
+            }
+        },
+    ]
+
+    static let cases: [Case] = baseCases + extraCases
+
+    private static let extraCases: [Case] = [
+        Case("AlertTests.safeReturnBindingAndDefaultRole") {
+            try withSheets { host, owner, sheets in
+                // Destructive index 0 must not receive Return.
+                var batch = [0] + alert("Delete?", id: 10, firstRole: "destructive")
+                // Normal index 0 still receives Return when no default button is declared.
+                batch += alert("Save?", id: 20, firstRole: "normal")
+                // Explicit default role receives Return independently of index.
+                batch += elem("ui-alert", 30, in: 0)
+                batch += text("Replace?", 31, in: 30)
+                batch += button("Delete", "destructive", 32, in: 30)
+                batch += button("Keep Both", "default", 34, in: 30)
+                batch += button("Cancel", "cancel", 36, in: 30)
+                // Cancel at index 0 with explicit default at index 1 must give Return to index 1.
+                batch += elem("ui-alert", 40, in: 0)
+                batch += text("Proceed?", 41, in: 40)
+                batch += button("Cancel", "cancel", 42, in: 40)
+                batch += button("Proceed", "default", 44, in: 40)
+                host.apply(batch)
+                try check(sheets.alerts.count == 4, "Expected all four alerts to submit.")
+                try check(sheets.alerts[0].buttons.map(\.keyEquivalent) == ["", "\u{1b}"],
+                          "Destructive button at index 0 must not bind Return.")
+                try check(sheets.alerts[1].buttons.map(\.keyEquivalent) == ["\r", "\u{1b}"],
+                          "Normal button at index 0 should keep Return.")
+                try check(sheets.alerts[2].buttons.map(\.keyEquivalent) == ["", "\r", "\u{1b}"],
+                          "Explicit default button at index 1 should bind Return.")
+                try check(sheets.alerts[3].buttons.map(\.keyEquivalent) == ["\u{1b}", "\r"],
+                          "Cancel at index 0 with explicit default at index 1 should keep separate Escape and Return keys.")
+
+                // Verify alertKey does not route Return to Cancel when an explicit default exists,
+                // and does not trigger a destructive button at index 0.
+                let destructiveReturn = try require(
+                    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                     windowNumber: sheets.alerts[0].window.windowNumber, context: nil,
+                                     characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36),
+                    "Expected Return event."
+                )
+                try check(!owner.alertKey(destructiveReturn), "alertKey must not claim Return for destructive index 0.")
+                host.apply([0] + remove(10) + remove(20) + remove(30))
+                let cancelDefaultReturn = try require(
+                    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                     windowNumber: sheets.alerts[3].window.windowNumber, context: nil,
+                                     characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36),
+                    "Expected Return event."
+                )
+                try check(!owner.alertKey(cancelDefaultReturn),
+                          "alertKey must not hijack Return for Cancel when an explicit default button exists.")
+            }
+        },
+        Case("AlertTests.suppressionCheckboxAndListener") {
+            try withSheets { host, owner, sheets in
+                var listenSuppress: [UInt8] = [11]
+                Wire.putU32(&listenSuppress, 10)
+                Wire.putU32(&listenSuppress, 210)
+                Wire.putStr(&listenSuppress, "suppress")
+                listenSuppress.append(5)
+                Wire.putU32(&listenSuppress, 0)
+
+                var batch: [UInt8] = [0]
+                batch += alert("Delete?", id: 10, firstRole: "normal")
+                batch += attr("suppression", "Don’t ask again", at: 10)
+                batch += listenSuppress
+                batch += alert("Default label?", id: 20, firstRole: "normal")
+                batch += attr("suppression", "true", at: 20)
+                batch += attr("suppressed", "true", at: 20)
+                host.apply(batch)
+
+                let custom = sheets.alerts[0]
+                let defaultLabel = sheets.alerts[1]
+                try check(custom.showsSuppressionButton && custom.suppressionButton?.title == "Don’t ask again",
+                          "Custom suppression title was not applied.")
+                try check(defaultLabel.showsSuppressionButton && defaultLabel.suppressionButton?.title != "true",
+                          "suppression=\"true\" should keep AppKit's default checkbox title.")
+                try check(defaultLabel.suppressionButton?.state == .on,
+                          "suppressed=\"true\" should initialize the suppression checkbox as checked.")
+
+                // Toggling locally and updating messageText must preserve the user's checkbox state.
+                custom.suppressionButton?.state = .on
+                host.apply([0] + setText("Delete this item?", at: 11))
+                try check(custom.suppressionButton?.state == .on,
+                          "Refreshing alert text reset the suppression checkbox state.")
+
+                sheets.answer(custom, button: 0)
+                try MainLoop.wait { events.count == 2 }
+                try check(events[0] == QueuedEvent(node: 10, handler: 210, payload: [1]),
+                          "Expected suppress event with true payload before click.")
+                try check(events[1] == QueuedEvent(node: 12, handler: 112, payload: []),
+                          "Expected unit click event after suppress event.")
+                _ = owner
+            }
+        },
+        Case("AlertTests.rejectsTwoDefaultButtons", fatalMessage: "ui-alert: expected at most one default button") {
+            try withHost { host in
+                let batch = elem("ui-alert", 1, in: 0) + button("A", "default", 2, in: 1) + button("B", "default", 4, in: 1)
+                host.apply([0] + batch)
             }
         },
         Case("AlertTests.rejectsOrphanButton", fatalMessage: "ui-alert-button: expected a ui-alert parent") {

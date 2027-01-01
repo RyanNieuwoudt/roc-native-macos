@@ -1,3 +1,4 @@
+import pf.Tea
 import pf.TeaUi as Ui
 import Samples
 import State
@@ -46,13 +47,15 @@ Layout := [].{
 					Ui.list(
 						{ label: "Parts", style: FullWidth, grid: { rows: Solid }, min_row_height: 34, tint: Tinted(theme.palette.brand_bezel), border: NoBorder, background: Clear, width: Fill, height: Fixed(136) },
 						parts.map(
-							|{ title, pages: page_nums }| Ui.row(
-								{
-									key: Key(title),
-									selected: if (sample.part == title) Selected else Unselected,
-									on_select: Handled(LayoutChanged({ ..sample, part: title })),
-								},
-								[Ui.text(title, {}), Ui.spacer(), Ui.text(page_nums, { ..theme.rows.type.quiet, digits: Monospaced })],
+							|{ title, pages: page_nums }| Tea.keyed(
+								title,
+								Ui.row(
+									{
+										selected: if (sample.part == title) Selected else Unselected,
+										on_select: Handled(LayoutChanged({ ..sample, part: title })),
+									},
+									[Ui.text(title, {}), Ui.spacer(), Ui.text(page_nums, { ..theme.rows.type.quiet, digits: Monospaced })],
+								),
 							),
 						),
 					),

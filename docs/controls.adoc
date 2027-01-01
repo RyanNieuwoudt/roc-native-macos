@@ -277,3 +277,36 @@ Move the caret after the 2 and type 9. The field now shows `1293 45`
 with the caret after the 9. The formatter counts the first byte of each
 Unicode scalar in the UTF-8 text. A pasted tea emoji (`U+1F375`) advances
 the original offset by one even though it occupies four bytes.
+
+[stage=star]
+[#validate-record]
+== Validate a record and report every error
+
+Combine per-field checks from xref:data.adoc#forms[`Forms.Check`] with Roc's
+record-builder syntax (such as `{ name: Forms.Check.required(...), email: Forms.Check.email(...) }.Forms.Check`)
+so every `FieldError` is collected in field order rather than stopping at the
+first failure. Call `checked.to_try()` to obtain the validated record on submit,
+or `Forms.visible_feedback(meta, { mode, check: checked, field })` to show a
+field's message according to `OnSubmit`, `OnBlur` or `OnChange`.
+
+[stage=star]
+[#rank-options]
+== Rank options
+
+Call `Forms.prepare_options(options)` once to ASCII-lowercase option labels
+and keywords, then call `Forms.filter_options(ranked, { query, limit })` on
+each search change. It scores ASCII subsequences and retains only the top
+`limit` matches in a bounded min-heap, making it safe to keep `ranked` in a
+worker job for large option lists. See xref:data.adoc#forms[`FormsChoice`].
+
+[stage=star]
+[#export-table-csv]
+== Export a table as CSV
+
+Validate and freeze report data with xref:data.adoc#reports[`Reports.freeze`],
+then pass the snapshot to `Reports.table(snapshot)` to get `{ header, rows }`
+ready for CSV encoding. `Reports.freeze` prefixes `'` to headings, keys, labels
+and `Text` cells that start with `=`, `+`, `-`, `@`, `\t` or `\r` (including
+after leading whitespace) to guard against spreadsheet formula injection, while
+formatting `Amount(Dec)` cells directly so negative numbers remain numeric. Run
+`Reports.freeze` in a `Worker.task` for large datasets.

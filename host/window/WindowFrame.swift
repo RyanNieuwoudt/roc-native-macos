@@ -119,6 +119,7 @@ struct WindowDeclaration {
 
     let title: String
     let subtitle: String
+    let representedURL: NSURL?
     let minimum: NSSize
     let maximum: NSSize
     let position: Position
@@ -141,6 +142,17 @@ struct WindowDeclaration {
             fatal("ui-window: invalid window-title \(Host.quote(title))")
         }
         subtitle = attrs["subtitle"] ?? ""
+        if let word = attrs["represented-url"], !word.isEmpty {
+            if word.hasPrefix("/") {
+                representedURL = NSURL(fileURLWithPath: word)
+            } else if let url = NSURL(string: word), url.scheme != nil {
+                representedURL = url
+            } else {
+                fatal("ui-window: invalid represented-url \(Host.quote(word))")
+            }
+        } else {
+            representedURL = nil
+        }
         minimum = Self.bounds("min-size", attrs, open: 0)
         maximum = Self.bounds("max-size", attrs, open: CGFloat.greatestFiniteMagnitude)
         let position = attrs["startup-position"] ?? "system"

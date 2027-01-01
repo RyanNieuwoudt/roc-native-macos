@@ -132,10 +132,13 @@ final class RadioGroup: NSView, LayoutMeasuring, ChoiceControl {
     }
 
     func move(from button: RadioButton, key: String) -> Bool {
+        let leftToRight = userInterfaceLayoutDirection == .leftToRight
         let offset: Int
         switch key {
-        case "ArrowLeft", "ArrowUp": offset = -1
-        case "ArrowRight", "ArrowDown": offset = 1
+        case "ArrowUp": offset = -1
+        case "ArrowDown": offset = 1
+        case "ArrowLeft": offset = leftToRight ? -1 : 1
+        case "ArrowRight": offset = leftToRight ? 1 : -1
         default: return false
         }
         guard let index = buttons.firstIndex(where: { $0 === button }) else { return false }
