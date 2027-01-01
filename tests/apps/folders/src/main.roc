@@ -94,6 +94,8 @@ Action : [ListDir(Bool), OpenFile, OpenFolder, Hold]
 
 Msg : [
 	ChooseFolder,
+	ChooseMixed,
+	MixedChosen(Try(Files.PickFilesResult, Files.PickFilesError)),
 	FolderChosen(Try(Files.PickFolderResult, Files.PickFolderError)),
 	Given(Files.Received),
 	SetPath(Str),
@@ -108,6 +110,10 @@ init = || ({ path: "", folder: Nothing, asked: Idle, lines: [], answer: "Nothing
 
 update : Model, Msg -> (Model, Tea.Cmd(Msg))
 update = |model, msg| match msg {
+	ChooseMixed => (model, Tea.send(Files.pick_files({ selection: MultipleFiles, filters: ["txt"], folders: Take }), |answer| MixedChosen(answer)))
+	MixedChosen(Ok(PickedFiles(received))) => update(model, Given(received))
+	MixedChosen(Ok(Canceled)) => ({ ..model, answer: "Canceled" }, Tea.none())
+	MixedChosen(Err(why)) => ({ ..model, answer: "No files: ${Str.inspect(why)}" }, Tea.none())
 	# tag::pick-folder[]
 	ChooseFolder => (model, Tea.send(Files.pick_folder(), |answer| FolderChosen(answer)))
 	FolderChosen(Ok(PickedFolder(folder))) => ({ ..model, folder: Held(folder), answer: "Chose ${folder.name()}" }, Tea.none())
@@ -160,6 +166,8 @@ view = |model|
 		{ spacing: 10, align: Fill, padding: All(12), width: AtLeast(420) },
 		[
 			Ui.button("Choose Folder…", { on_press: ChooseFolder }),
+			Ui.button("Choose Mixed…", { on_press: ChooseMixed }),
+			Ui.file_button("Choose Mixed Button…", { on_files: |received| Given(received), selection: MultipleFiles, filters: ["txt"], folders: Take }),
 			# tag::drop-folders[]
 			Ui.drop_zone({ on_drop: |received| Given(received), folders: Take }, Ui.text("Drop files or folders", {})),
 			Ui.paste_files({ on_files: |received| Given(received), folders: Take }),

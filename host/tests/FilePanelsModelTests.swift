@@ -21,9 +21,10 @@ enum FilePanelsModelTests {
         return batch
     }
 
-    static func pick(_ id: Int, several: Bool = false, filters: String = "") -> [UInt8] {
+    static func pick(_ id: Int, several: Bool = false, filters: String = "", folders: Bool = false) -> [UInt8] {
         var body: [UInt8] = [several ? 1 : 0]
         Wire.putStr(&body, filters)
+        body.append(folders ? 1 : 0)
         return ServiceTableTests.effect(UInt64(id), kind: 59, body: body)
     }
 
@@ -172,6 +173,23 @@ enum FilePanelsModelTests {
                     try check(ServiceTableTests.received.map(\.bytes) == [Wire.serviceAnswer(tag: 75, record, handleCount: 0, last: true)],
                               "The choice of \(paths) came as \(ServiceTableTests.received).")
                 }
+            }
+        },
+        Case("FilePanelsModelTests.mixedChoice") {
+            try ServiceTableTests.recording(.files) { host in
+                let files = try require(host.fileService, "Missing file service."), panels = ScriptedFilePanels()
+                files.filePanels = panels
+                host.apply(twoWindows())
+                try ask(pick(1, several: true, filters: ".bin", folders: true), in: 1, of: host)
+                try MainLoop.wait { !panels.opens.isEmpty }
+                guard case .open(let choice) = panels.opens[0].question else {
+                    throw CheckFailure(message: "Missing files panel.", file: #filePath, line: #line)
+                }
+                try check(choice.folders && choice.several && choice.refusal(of: [file, "host/tests/corpus"]) == nil, "The panel lost its mixed choice.")
+                panels.opens[0].choose([file, "host/tests/corpus", "host/tests/none"])
+                try MainLoop.wait { !ServiceTableTests.received.isEmpty }
+                let answer = try require(ServiceTableTests.received.first, "Missing choice answer.")
+                try check(answer.handles.count == 2, "The mixed selection did not deliver both handles.")
             }
         },
         // Only what the person chose holds back a quit and a step that waits for work.

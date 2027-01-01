@@ -1710,7 +1710,7 @@ extension Host {
                 guard let button = node.view as? NSButton, button.isEnabled else {
                     return .failed("\(Host.describe(parts)) is not an enabled file button", nil)
                 }
-                if let refusal = FileChoice(of: node).refusal(of: paths) { return .failed("\(Host.describe(parts)) \(refusal)", nil) }
+                if let refusal = FileChoice(of: node).refusal(of: paths.map(scratched)) { return .failed("\(Host.describe(parts)) \(refusal)", nil) }
             }
             if picking { deliverFiles(withoutAccessTo: paths.map(scratched), type: "change", at: node) } else { specDrop(paths, at: node) }
         } else {
@@ -1730,7 +1730,7 @@ extension Host {
             guard node.view != nil else {
                 return .failed("the \(usesButton ? "file button" : "drop zone") is not drawn, so scroll it into view first", nil)
             }
-            if usesButton, let refusal = FileChoice(of: node).refusal(of: f) { return .failed("the file button \(refusal)", nil) }
+            if usesButton, let refusal = FileChoice(of: node).refusal(of: f.map(scratched)) { return .failed("the file button \(refusal)", nil) }
             if picking { deliverFiles(withoutAccessTo: f.map(scratched), type: usesButton ? "change" : "drop", at: node) } else { specDrop(f, at: node) }
         }
         return .next

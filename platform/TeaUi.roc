@@ -2447,6 +2447,7 @@ TeaUi := [].{
 		on_files : Files.Received -> msg,
 		selection : [SingleFile, MultipleFiles] ?? SingleFile,
 		filters : List(Files.FileFilter) ?? [],
+		folders : [Refuse, Take] ?? Refuse,
 		bezel : Bezel ?? Push,
 		tint : Tint ?? Standard,
 		icon : Icon ?? NoIcon,
@@ -2457,7 +2458,8 @@ TeaUi := [].{
 		key : NodeKey ?? NoKey,
 	}
 
-	## A button that opens an open panel. Requires `Grants.files`.
+	## A button that opens an open panel. With `folders: Take` it accepts folders
+	## as well as files; filters apply only to files. Requires `Grants.files`.
 	file_button : Str, FileButtonProps(msg) -> View(msg)
 	file_button = |title, props|
 		elem(
@@ -2465,7 +2467,8 @@ TeaUi := [].{
 			props.key,
 			button_attrs("normal", [], { enabled: Bool.True, bezel: props.bezel, tint: props.tint, icon: props.icon, title_display: props.title_display, size: props.size, width: props.width, height: Auto, squeeze: props.squeeze, focus_name: props.focus_name })
 				|> add_set("multiple", Look.bool_word(props.selection == MultipleFiles), "false")
-				|> add_set("filters", FileInternal.filter_words(props.filters), ""),
+				|> add_set("filters", FileInternal.filter_words(props.filters), "")
+				|> add_set("folders", Look.folders_word(props.folders), "refuse"),
 			[],
 			[on_files("change", props.on_files)],
 			props.focus_name,

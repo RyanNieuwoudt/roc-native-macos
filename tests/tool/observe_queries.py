@@ -516,6 +516,17 @@ def controlled_capture(capture, path, duration, allocation_status):
         capture.backup(db)
         # Simulate a pair of earlier captures without paint instrumentation.
         db.execute("DELETE FROM measurement_status WHERE family = 'paint'")
+        # Keep every update inside the turn that owned it after turns shrink to duration.
+        db.execute(
+            "UPDATE syncs SET (start_ns, end_ns) = ("
+            "SELECT t.start_ns, t.start_ns + 1 FROM turns AS t "
+            "WHERE t.tick_id = syncs.tick_id AND t.start_ns <= syncs.start_ns AND syncs.end_ns <= t.end_ns "
+            "ORDER BY t.start_ns DESC, t.id DESC LIMIT 1"
+            ") WHERE EXISTS ("
+            "SELECT 1 FROM turns AS t "
+            "WHERE t.tick_id = syncs.tick_id AND t.start_ns <= syncs.start_ns AND syncs.end_ns <= t.end_ns"
+            ")"
+        )
         db.execute("UPDATE ticks SET end_ns = start_ns + ?1, cpu_ns = ?1", (duration,))
         db.execute("UPDATE turns SET end_ns = start_ns + ?1, cpu_ns = ?1, engine_cpu_ns = MIN(engine_ns, ?1), alloc_bytes = 512, alloc_calls = 4", (duration,))
         db.execute(
@@ -896,8 +907,20 @@ def check_findings(capture, directory):
 
 def check_rises(capture, directory):
     before, after = directory / "earlier.db", directory / "later.db"
-    for path in (before, after):
-        comparable_capture(capture, path)
+    # Simulate a busy Mac where the first and third events took longer than the
+    # synthetic turn times below (16 ms and 2 ms), so controlled_capture must
+    # keep every update inside its turn.
+    with closing(sqlite3.connect(":memory:")) as busy:
+        capture.backup(busy)
+        events = busy.execute("SELECT id, tick_id, start_ns FROM turns WHERE kind='event' ORDER BY start_ns, id LIMIT 3").fetchall()
+        for (turn_id, tick_id, start_ns), took_ms in ((events[0], 25), (events[2], 5)):
+            took_ns = took_ms * MS
+            busy.execute("UPDATE turns SET end_ns=? WHERE id=?", (start_ns + took_ns, turn_id))
+            busy.execute("UPDATE ticks SET end_ns=? WHERE id=?", (start_ns + took_ns, tick_id))
+            busy.execute("UPDATE syncs SET start_ns=?, end_ns=? WHERE tick_id=?", (start_ns + took_ns - 2, start_ns + took_ns - 1, tick_id))
+        busy.commit()
+        for path in (before, after):
+            comparable_capture(busy, path)
     with closing(sqlite3.connect(before)) as db:
         db.row_factory = sqlite3.Row
         db.execute("ATTACH DATABASE ? AS other", (str(after),))
@@ -913,11 +936,6 @@ def check_rises(capture, directory):
             set_turn(db, turn, b, schema="other")
             return rows()
 
-        # On a busy Mac the turn itself took longer than some of the times below. Its update still
-        # belongs to it if it comes at once.
-        (update,) = db.execute("SELECT id FROM main.syncs WHERE tick_id=?", (turn["tick_id"],)).fetchone()
-        for schema in ("main", "other"):
-            db.execute(f"UPDATE {schema}.syncs SET start_ns=?, end_ns=? WHERE id=?", (turn["start_ns"], turn["start_ns"] + 1, update))
         assert rows(None) == {(None, None, None)}, "a recording does not rise against its copy"
         assert took(16, 31) == set(), "a miss under twice its target can be a busy Mac"
         assert took(16, 32) == {("fails", "new miss", "whole turn")}
@@ -960,6 +978,7 @@ def check_rises(capture, directory):
 
         # An operation the earlier recording counted and never saw is new
         # work. One it did not count is named, and is no rise.
+        (update,) = db.execute("SELECT id FROM main.syncs WHERE tick_id=?", (turn["tick_id"],)).fetchone()
         listed = db.execute("SELECT value FROM main.metadata WHERE key='work_counters'").fetchone()[0].split(",")
         assert {"list-reload", "view-measure"} <= set(listed), listed
         db.execute("DELETE FROM main.sync_work WHERE op IN ('list-reload', 'view-measure')")
