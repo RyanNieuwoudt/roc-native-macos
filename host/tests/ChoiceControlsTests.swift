@@ -17,17 +17,21 @@ enum ChoiceControlsTests {
                     let control = try require(node.view as? any ChoiceControl, "Missing native choices.")
                     let native = try require(node.view as? NSControl, "Missing native control.")
                     let action = try require(native.action, "Missing native action.")
-                    func pick(_ index: Int) {
+                    @MainActor func pick(_ index: Int) {
                         control.choose(index)
                         NSApp.sendAction(action, to: native.target, from: native)
                     }
-                    func visibility(_ word: String) { host.apply([0] + AlertTests.attr("visibility", word, at: 2)) }
+                    @MainActor func visibility(_ word: String) { host.apply([0] + AlertTests.attr("visibility", word, at: 2)) }
                     host.setAttr(node, "choices", indexed("First", "Second", "Third"))
                     host.setAttr(node, "value", "0")
+                    // Keep the earlier gesture waiting even while the menu-close post runs.
+                    host.requests.begin(901, kind: 0, handler: nil, allowsUpdates: false)
+                    let loads = Set(host.requests.open(since: 0))
+                    host.loads[1] = loads
                     let waiting = try require(host.keepPlace(of: native) {}, "The earlier gesture did not wait.")
                     pick(1)
                     try check(host.waits(node) && events.isEmpty, "The accepted choice did not wait.")
-                    func hideAndReturn() {
+                    @MainActor func hideAndReturn() {
                         visibility("hidden")
                         pick(2)
                         visibility("visible")
@@ -43,7 +47,9 @@ enum ChoiceControlsTests {
                         control.whileChoosing { hideAndReturn() }
                     }
                     try MainLoop.wait { !control.choosing.isActive }
-                    try check(control.chosenIndex == 1, "The interrupted \(name) did not restore the accepted pending choice.")
+                    try check(control.chosenIndex == 1 && host.waits(node) && events.isEmpty,
+                              "The interrupted \(name) did not restore the accepted pending choice.")
+                    for request in loads { host.requests.finish(request) }
                     host.release(waiting)
                     try MainLoop.wait { host.pending.posted == 0 }
                     try check(events == [event("1")], "Hiding dropped an accepted choice or let the interrupted choice through.")
