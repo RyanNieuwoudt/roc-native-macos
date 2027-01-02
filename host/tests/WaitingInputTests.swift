@@ -745,17 +745,26 @@ enum WaitingInputTests {
         /// Both Returns and the letter between them arrive before input is
         /// released. The second Return must see the letter in the editor.
         func validateAnOpenLabel() throws {
-            try begin(late: false)
+            try begin(late: true)
             let node = id(Text.label)
             let field = try require(host.node(node).view as? EditableLabel, "Missing inline field.")
             host.apply([0] + listen("edit-departure", 13, at: node))
             let editor = try edit(.label)
             editor.selectedRange = NSRange(location: 3, length: 0)
-            let wait = try require(host.keepPlace(of: field, {}), "Input did not wait.")
+            let list = try require(host.node(id(List.first)).view as? ListBox, "Missing the list that waits.")
+            let wait = try require(host.keepPlace(of: list, {}), "Input did not wait.")
+            defer {
+                load(List.allCases)
+                if wait.waits { host.release(wait) }
+            }
             try key("\r", 36)
+            try check(wait.waits, "The wait ended after the first Return.")
             try key("x")
+            try check(wait.waits, "The wait ended after the letter.")
             try key("\r", 36)
+            try check(wait.waits, "The wait ended after the second Return.")
             try check(heard[0]?.isEmpty != false, "An event overtook the wait.")
+            load(List.allCases)
             host.release(wait)
             try settle()
             try check(heard[0] == ["commit \(node) ABC", "commit \(node) ABCx"], "Unexpected turns: \(heard[0] ?? []).")
