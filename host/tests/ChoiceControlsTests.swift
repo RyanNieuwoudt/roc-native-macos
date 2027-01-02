@@ -58,6 +58,36 @@ enum ChoiceControlsTests {
                 }
             }
         },
+        Case("ChoiceControlsTests.ineligibleNumberCallbacks") {
+            try withControl("level", listens: "change") { host, node in
+                let level = try require(node.view as? InputLevelIndicator, "Missing level.")
+                host.setAttr(node, "value", "5")
+                for disabled in [false, true] {
+                    host.setAttr(node, "editable", disabled ? "" : nil)
+                    host.setAttr(node, "enabled", disabled ? "false" : nil)
+                    level.doubleValue = 7
+                    try check(level.sendAction(level.action, to: level.target), "The ineligible level callback did not reach its handler.")
+                    try check(level.doubleValue == 5 && events.isEmpty, "The ineligible level callback changed its value or sent an event.")
+                }
+                host.setAttr(node, "enabled", nil)
+                host.setAttr(node, "editable", "")
+                level.doubleValue = 7
+                try check(level.sendAction(level.action, to: level.target), "The eligible level callback did not reach its handler.")
+                try check(level.doubleValue == 5 && events == [event("7")], "The eligible level callback did not deliver its event.")
+            }
+            try withControl("stepper", listens: "change") { host, node in
+                let stepper = try require(node.view as? InputStepper, "Missing stepper.")
+                host.setAttr(node, "value", "5")
+                host.setAttr(node, "enabled", "false")
+                stepper.doubleValue = 1
+                try check(stepper.sendAction(stepper.action, to: stepper.target), "The disabled stepper callback did not reach its handler.")
+                try check(stepper.doubleValue == 0 && events.isEmpty, "The disabled stepper callback changed its value or sent an event.")
+                host.setAttr(node, "enabled", nil)
+                stepper.doubleValue = 1
+                try check(stepper.sendAction(stepper.action, to: stepper.target), "The enabled stepper callback did not reach its handler.")
+                try check(stepper.doubleValue == 0 && events == [event("6")], "The enabled stepper callback did not deliver its event.")
+            }
+        },
         Case("ChoiceControlsTests.hiddenNumberActionsDoNotChangeTheControl") {
             for name in ["slider", "stepper", "level"] {
                 try withControl(name, listens: name == "slider" ? "input" : "change", retained: true) { host, node in

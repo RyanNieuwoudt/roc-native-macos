@@ -105,7 +105,8 @@ final class InputStepper: NSStepper {
     private var press: NumberPress?
 
     override var acceptsFirstResponder: Bool { isEnabled }
-    var acceptsValueInput: Bool { isEnabled && !isHiddenOrHasHiddenAncestor && press?.interrupted != true }
+    private var acceptsCallback: Bool { !isHiddenOrHasHiddenAncestor && press?.interrupted != true }
+    var acceptsValueInput: Bool { isEnabled && acceptsCallback }
 
     func apply(_ number: WholeControlValue, step: Int64, wraps: Bool, waits: Bool) {
         let previous = self.number.value
@@ -141,7 +142,7 @@ final class InputStepper: NSStepper {
     }
 
     override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
-        guard acceptsValueInput else { doubleValue = 0; return false }
+        guard acceptsCallback else { doubleValue = 0; return false }
         return sendTrackedAction(press?.event, continuous: true) { super.sendAction(action, to: target) }
     }
 
@@ -175,7 +176,8 @@ final class InputLevelIndicator: NSLevelIndicator {
     private var press: NumberPress?
 
     override var acceptsFirstResponder: Bool { isEditable && isEnabled }
-    var acceptsValueInput: Bool { isEditable && isEnabled && !isHiddenOrHasHiddenAncestor && press?.interrupted != true }
+    private var acceptsCallback: Bool { !isHiddenOrHasHiddenAncestor && press?.interrupted != true }
+    var acceptsValueInput: Bool { isEditable && isEnabled && acceptsCallback }
 
     // Native ranges can use offsets from the lower endpoint.
     private var offsetMaximum: Double?
@@ -263,7 +265,7 @@ final class InputLevelIndicator: NSLevelIndicator {
     }
 
     override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
-        guard acceptsValueInput else { restoreValue(); return false }
+        guard acceptsCallback else { restoreValue(); return false }
         return sendTrackedAction(press?.event, continuous: isContinuous) { super.sendAction(action, to: target) }
     }
 
